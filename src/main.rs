@@ -55,11 +55,12 @@ fn preview(stages: &[Stage]) {
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let shell = Shell::builder()
+    let mut shell = Shell::builder()
         .profile(ProfileLoadBehavior::Skip)
         .rc(RcLoadBehavior::Skip)
         .build()
         .await?;
+    eprintln!("sheath: permission previews only. Commands run without a sandbox.");
     while let Some(line) = prompt("sheath$ ")? {
         match line.trim() {
             "" => continue,
@@ -73,10 +74,29 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 continue;
             }
         };
-        match plan::inspect(&shell, &program) {
-            Ok(stages) if !stages.is_empty() => preview(&stages),
-            Ok(_) => {}
-            Err(error) => eprintln!("sheath: {error}"),
+        let stages = match plan::inspect(&shell, &program) {
+            Ok(stages) if stages.is_empty() => continue,
+            Ok(stages) => stages,
+            Err(error) => {
+                eprintln!("sheath: {error}");
+                continue;
+            }
+        };
+        preview(&stages);
+        if stages.iter().any(Stage::needs_confirmation) {
+            let Some(answer) = prompt("Run anyway? [y/N] ")? else {
+                break;
+            };
+            if !answer.trim().eq_ignore_ascii_case("y") {
+                eprintln!("sheath: cancelled");
+                continue;
+            }
+        }
+
+        // Execute the same AST only after every stage has passed review.
+        let params = shell.default_exec_params();
+        if let Err(error) = shell.run_program(program, &params).await {
+            eprintln!("sheath: {error}");
         }
     }
     Ok(())
