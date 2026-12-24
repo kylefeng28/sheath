@@ -77,7 +77,7 @@ fn review_before_any_stage_or_truncation() {
 
 #[test]
 fn unknown_commands_require_explicit_consent() {
-    let (out, log) = run("uname\n\nuname\nU\nuname\n");
+    let (out, log) = run("getconf ARG_MAX\n\ngetconf ARG_MAX\nU\ngetconf ARG_MAX\n");
     assert_eq!(out.lines().count(), 1, "{log}");
     assert_eq!(log.matches("unable to determine permissions").count(), 3);
 }
@@ -142,7 +142,7 @@ echo ok
 #[test]
 fn builtin_state_and_conditional_review() {
     let (out, log) = run(
-        "cd src\npwd\nwhich echo\nexport EXAMPLE='two words'\nU\necho \"$EXAMPLE\"\nU\nif false; then rm unused; else echo selected; fi\nif uname; then echo bad; else echo bad; fi\nn\n",
+        "cd src\npwd\nwhich echo\nexport EXAMPLE='two words'\nU\necho \"$EXAMPLE\"\nU\nif false; then rm unused; else echo selected; fi\nif getconf ARG_MAX; then echo bad; else echo bad; fi\nn\n",
     );
     if automatic("pwd").is_empty() {
         assert_eq!(out, "two words\n", "{log}");
@@ -209,8 +209,9 @@ fn explicit_paths_do_not_inherit_builtin_trust() {
 
 #[test]
 fn unsandboxed_execution_requires_exact_uppercase_u() {
-    let (out, log) =
-        run("uname\nno\nuname\nn\nuname\n\nuname\nu\nuname\nY\nuname\nyes\nuname\nU\n");
+    let (out, log) = run(
+        "getconf ARG_MAX\nno\ngetconf ARG_MAX\nn\ngetconf ARG_MAX\n\ngetconf ARG_MAX\nu\ngetconf ARG_MAX\nY\ngetconf ARG_MAX\nyes\ngetconf ARG_MAX\nU\n",
+    );
     assert_eq!(out.lines().count(), 1, "{log}");
     assert_eq!(log.matches("sheath: cancelled").count(), 6);
     assert_eq!(log.matches("[U] unsandboxed").count(), 7);

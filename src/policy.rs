@@ -97,7 +97,10 @@ struct Rule {
     any_arg: Vec<String>,
     #[serde(default)]
     first_only: bool,
+    syntax: Option<crate::operands::Syntax>,
     flags: Option<String>,
+    #[serde(default)]
+    value_flags: String,
     #[serde(default)]
     long_flags: Vec<String>,
     #[serde(default)]
@@ -128,10 +131,22 @@ impl Rule {
             if !arg.starts_with('-') || arg == "-" {
                 break;
             }
-            if !self.long_flags.contains(arg) && !arg[1..].chars().all(|c| flags.contains(c)) {
-                return Err(());
-            }
             args = rest;
+            if self.long_flags.contains(arg) {
+                continue;
+            }
+            let mut options = arg[1..].chars();
+            while let Some(c) = options.next() {
+                if !flags.contains(c) {
+                    return Err(());
+                }
+                if self.value_flags.contains(c) {
+                    if options.as_str().is_empty() {
+                        args = args.get(1..).ok_or(())?;
+                    }
+                    break;
+                }
+            }
         }
         if args.iter().any(|s| s.starts_with('-') && s != "-") {
             return Err(());
@@ -319,7 +334,11 @@ impl Policy {
             Some(role) => &self.roles[role],
             None => rule.caps.as_ref().unwrap(),
         };
-        let Ok(mut paths) = rule.operands(args) else {
+        let parsed = match rule.syntax {
+            Some(syntax) => syntax.parse(args),
+            None => rule.operands(args).map(|paths| (paths, None)),
+        };
+        let Ok((mut paths, extra)) = parsed else {
             return unknown();
         };
         let mut access = vec![];
@@ -330,15 +349,28 @@ impl Policy {
             access.extend(dest.iter().map(|&cap| self.access(cwd, cap, Some(last))));
             paths = sources;
         }
-        for &cap in caps {
-            if paths.is_empty() {
+        for cap in caps.iter().copied().chain(extra) {
+            if cap == Cap::ReadFile
+                && paths.is_empty()
+                && (rule.flags.is_some() || rule.syntax.is_some())
+            {
+                continue;
+            }
+            if cap == Cap::RunScript {
+                access.push(self.access(cwd, cap, None));
+            } else if paths.is_empty() {
                 let default = rule
                     .default_path
                     .as_ref()
                     .map(|p| home(Path::new(p)).to_string_lossy().into_owned());
                 access.push(self.access(cwd, cap, default.as_deref()));
             } else {
-                access.extend(paths.iter().map(|path| self.access(cwd, cap, Some(path))));
+                access.extend(
+                    paths
+                        .iter()
+                        .filter(|path| cap != Cap::ReadFile || *path != "-")
+                        .map(|path| self.access(cwd, cap, Some(path))),
+                );
             }
         }
         (rule.role.clone(), access)
@@ -453,5 +485,50 @@ deny_write = ["/sample"]
         );
         assert_eq!(p.classify(Path::new("/"), "cat", &[]).1[0].cap, ReadMeta);
         assert!(Policy::merge(DEFAULT, "[sandbox]\ndeny_writes = []").is_err());
+    }
+
+    #[test]
+    fn common_reads_and_find_predicates() {
+        assert_eq!(classify("less", &[]), []);
+        assert_eq!(classify("less", &["-R", "log"]), [ReadFile]);
+        assert_eq!(classify("df", &["-h"]), [ReadMeta]);
+        assert_eq!(classify("man", &["3", "printf"]), [ReadFile]);
+        assert_eq!(classify("head", &["-n", "10", "log"]), [ReadFile]);
+        assert_eq!(classify("date", &["010112002025"]), [Unknown]);
+        let args = ["-L", "src", "-name", "*.rs", "-type", "f", "-print"].map(String::from);
+        let (_, access) = Policy::parse(DEFAULT)
+            .unwrap()
+            .classify(Path::new("/"), "find", &args);
+        assert_eq!(access.len(), 2);
+        assert!(
+            access
+                .iter()
+                .all(|a| a.cap.read_only() && a.target.as_deref() == Some("src"))
+        );
+        assert_eq!(classify("find", &[".", "-okdir", "echo"]), [RunCommand]);
+        assert_eq!(classify("find", &[".", "-fprint", "out"]), [WriteFile]);
+    }
+
+    #[test]
+    fn filters_distinguish_expressions_from_files() {
+        assert_eq!(classify("sed", &["-n", "1p"]), []);
+        assert_eq!(classify("awk", &["-F:", "{print $1}", "input"]), [ReadFile]);
+        assert_eq!(
+            classify("sed", &["-E", "-e", "s/x/y/g", "file"]),
+            [ReadFile]
+        );
+        for args in [
+            vec!["-i", "", "s/x/y/", "file"],
+            vec!["-i.bak", "s/x/y/", "file"],
+            vec!["--in-place", "s/x/y/", "file"],
+        ] {
+            assert_eq!(classify("sed", &args), [ReadFile, WriteFile]);
+        }
+        assert_eq!(
+            classify("awk", &["-i", "inplace", "{print}", "file"]),
+            [ReadFile, WriteFile]
+        );
+        assert_eq!(classify("awk", &["{system($1)}"]), [RunScript]);
+        assert_eq!(classify("sed", &["w output"]), [RunScript]);
     }
 }
