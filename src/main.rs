@@ -118,16 +118,7 @@ async fn start(worker: Option<Program>) -> Result<u8, Box<dyn std::error::Error>
         if program.complete_commands.is_empty() {
             continue;
         }
-        status = match run(
-            &policy,
-            &mut shell,
-            &mut approvals,
-            choice.as_ref(),
-            false,
-            program,
-        )
-        .await
-        {
+        status = match run(&policy, &mut shell, &mut approvals, &choice, false, program).await {
             Ok(code) => code,
             Err((code, message)) => {
                 eprintln!("sheath: {message}");
@@ -148,7 +139,7 @@ async fn run(
     policy: &Policy,
     shell: &mut Shell,
     approvals: &mut rustyline::DefaultEditor,
-    choice: Option<&sandbox::Backend>,
+    choice: &selector::Choice,
     condition: bool,
     mut program: Program,
 ) -> Result<u8, (u8, String)> {
@@ -204,15 +195,21 @@ async fn run(
             ));
         }
     }
-    let mut launcher = if manual || stages.iter().all(builtins::runs_in_shell) {
-        None
-    } else {
-        Some(sandbox::Launcher::select(policy, shell, &stages, choice).map_err(|e| (1, e))?)
+    let local = manual || stages.iter().all(builtins::runs_in_shell);
+    let unsandboxed = !local && matches!(choice, selector::Choice::Unsandboxed);
+    let mut launcher = match choice {
+        selector::Choice::Sandbox(backend) if !local => Some(
+            sandbox::Launcher::select(policy, shell, &stages, backend.as_ref())
+                .map_err(|e| (1, e))?,
+        ),
+        _ => None,
     };
-    preview::preview(
-        &stages,
-        launcher.as_ref().map(sandbox::Launcher::label).as_deref(),
-    );
+    let label = if unsandboxed {
+        Some("UNSANDBOXED · full user access".to_owned())
+    } else {
+        launcher.as_ref().map(sandbox::Launcher::label)
+    };
+    preview::preview(&stages, label.as_deref());
     let confirm_required = if manual {
         stages[0].always_prompt
     } else {
@@ -221,7 +218,9 @@ async fn run(
             .any(|stage| stage.needs_confirmation(launcher.is_some()))
     };
     if confirm_required {
-        let confirm = if launcher.is_some() {
+        let confirm = if unsandboxed {
+            "Run? [N] no (default) / [U] unsandboxed > "
+        } else if launcher.is_some() {
             "Run? [N] no (default) / [y] sandbox / [U] unsandboxed > "
         } else {
             "Run? [N] no (default) / [y] run in shell > "
@@ -230,7 +229,7 @@ async fn run(
             eprint!("{confirm}");
         }
         match approvals.readline(confirm) {
-            Ok(answer) if answer.trim() == "y" => {}
+            Ok(answer) if !unsandboxed && answer.trim() == "y" => {}
             Ok(answer) if answer.trim() == "U" => launcher = None,
             Ok(_) | Err(ReadlineError::Interrupted | ReadlineError::Eof) => {
                 return Err((130, "cancelled".into()));

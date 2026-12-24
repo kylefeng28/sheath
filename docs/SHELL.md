@@ -128,6 +128,10 @@ to move and **Enter** to apply the highlighted choice.
    while nono is selected. Quoted values stay together. Variables and shell
    commands aren't expanded. Omit the final `--` and program.
 3. **Seatbelt** selects the built-in macOS fallback.
+4. **Unsandboxed** runs this line with your full user privileges. Press **↑**
+   from Default to reach it. The prompt shows `[UNSANDBOXED]` until submission.
+   Commands that require review need uppercase `U` to proceed. A configured
+   sandbox cannot waive that review when running unsandboxed.
 
 Press **Ctrl-T** in the picker to replace a simple command with an editable
 `nono run` command. **Default** uses the configured nono profile and **nono**

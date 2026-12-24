@@ -26,38 +26,45 @@ impl ConditionalEventHandler for CaptureCursor {
     }
 }
 
+// Only an interactive choice can bypass the configured sandbox.
+pub enum Choice {
+    Sandbox(Option<Backend>),
+    Unsandboxed,
+}
+
 pub async fn readline(
     editor: &mut Editor,
     prompt: &str,
     policy: &Policy,
     shell: &mut Shell,
-) -> Result<(String, Option<Backend>)> {
+) -> Result<(String, Choice)> {
     let cursor = Arc::new(AtomicUsize::new(SUBMITTED));
     editor.bind_sequence(
         Event::KeySeq(vec![KeyEvent::ctrl('X'), KeyEvent::ctrl('P')]),
         EventHandler::Conditional(Box::new(CaptureCursor(cursor.clone()))),
     );
-    let mut choice: Option<Backend> = None;
+    let mut choice = Choice::Sandbox(None);
     let mut buffer = String::new();
     let mut pos = 0;
     loop {
         let label = match &choice {
-            Some(backend) => format!("[{}] {prompt}", backend.label()),
-            None => prompt.to_owned(),
+            Choice::Sandbox(Some(backend)) => format!("[{}] {prompt}", backend.label()),
+            Choice::Sandbox(None) => prompt.to_owned(),
+            Choice::Unsandboxed => format!("[UNSANDBOXED] {prompt}"),
         };
         buffer = editor.readline_with_initial(&label, buffer.split_at(pos))?;
         pos = cursor.swap(SUBMITTED, Ordering::Relaxed);
         if pos == SUBMITTED {
             return Ok((buffer, choice));
         }
-        match choose(choice.as_ref()) {
+        match choose(&choice) {
             Ok(Action::Apply(selection)) => choice = selection,
             Ok(Action::Insert(selection)) => {
                 match nono_line(policy, shell, &buffer, selection.as_ref()).await {
                     Ok(line) => {
                         buffer = line;
                         pos = buffer.len();
-                        choice = None;
+                        choice = Choice::Sandbox(None);
                     }
                     Err(e) => eprintln!("sheath: {e}"),
                 }
@@ -69,7 +76,7 @@ pub async fn readline(
 }
 
 enum Action {
-    Apply(Option<Backend>),
+    Apply(Choice),
     Insert(Option<Backend>),
 }
 
@@ -117,9 +124,16 @@ async fn nono_line(
 
 // All rows have the same display width across repaints, so rustyline
 // can keep the edit cursor in place while the selection moves.
+const OPTIONS: [&str; 4] = [
+    "Default (configured rules)",
+    "nono",
+    "Seatbelt",
+    "Unsandboxed (full user access)",
+];
+
 struct Picker {
     selected: Arc<AtomicUsize>,
-    prompts: [String; 3],
+    prompts: [String; OPTIONS.len()],
 }
 
 impl Prompt for Picker {
@@ -135,13 +149,14 @@ struct Navigate {
 
 impl ConditionalEventHandler for Navigate {
     fn handle(&self, _: &Event, _: RepeatCount, _: bool, _: &EventContext<'_>) -> Option<Cmd> {
-        let next = (self.selected.load(Ordering::Relaxed) as isize + self.delta).rem_euclid(3);
+        let next = (self.selected.load(Ordering::Relaxed) as isize + self.delta)
+            .rem_euclid(OPTIONS.len() as isize);
         self.selected.store(next as usize, Ordering::Relaxed);
         Some(Cmd::Repaint)
     }
 }
 
-fn choose(current: Option<&Backend>) -> Result<Action> {
+fn choose(current: &Choice) -> Result<Action> {
     let mut menu = DefaultEditor::new()?;
     let insert = Arc::new(AtomicUsize::new(SUBMITTED));
     menu.bind_sequence(
@@ -149,25 +164,23 @@ fn choose(current: Option<&Backend>) -> Result<Action> {
         EventHandler::Conditional(Box::new(CaptureCursor(insert.clone()))),
     );
     let (index, mut input) = match current {
-        None => (0, String::new()),
-        Some(Backend::Nono { profile, args }) => {
+        Choice::Sandbox(None) => (0, String::new()),
+        Choice::Sandbox(Some(Backend::Nono { profile, args })) => {
             let flags = profile
                 .iter()
                 .flat_map(|p| ["-p", p.as_str()])
                 .chain(args.iter().map(String::as_str));
             (1, shell_words::join(flags))
         }
-        Some(Backend::Seatbelt) => (2, String::new()),
+        Choice::Sandbox(Some(Backend::Seatbelt)) => (2, String::new()),
+        Choice::Unsandboxed => (3, String::new()),
     };
     let original = input.clone();
     let picker = Picker {
         selected: Arc::new(AtomicUsize::new(index)),
         prompts: std::array::from_fn(|active| {
             let mut prompt = String::new();
-            for (i, name) in ["Default (configured rules)", "nono", "Seatbelt"]
-                .iter()
-                .enumerate()
-            {
+            for (i, name) in OPTIONS.iter().enumerate() {
                 let marker = if active == i { ">" } else { " " };
                 prompt.push_str(&format!("{marker} {name}\n"));
             }
@@ -193,22 +206,34 @@ fn choose(current: Option<&Backend>) -> Result<Action> {
     );
     loop {
         input = menu.readline_with_initial(&picker, (&input, ""))?;
-        let action = if insert.swap(SUBMITTED, Ordering::Relaxed) == SUBMITTED {
-            Action::Apply
-        } else {
-            Action::Insert
-        };
-        match picker.selected.load(Ordering::Relaxed) {
-            0 | 2 if !input.trim().is_empty() && input != original => {
-                eprintln!("sheath: select nono to apply flags or clear the field");
-            }
-            0 => return Ok(action(None)),
-            1 => match nono(&input) {
-                Ok(backend) => return Ok(action(Some(backend))),
-                Err(e) => eprintln!("sheath: {e}"),
-            },
-            _ => return Ok(action(Some(Backend::Seatbelt))),
+        let inserting = insert.swap(SUBMITTED, Ordering::Relaxed) != SUBMITTED;
+        let selected = picker.selected.load(Ordering::Relaxed);
+        if selected != 1 && !input.trim().is_empty() && input != original {
+            eprintln!("sheath: select nono to apply flags or clear the field");
+            continue;
         }
+        let backend = match selected {
+            0 => None,
+            1 => match nono(&input) {
+                Ok(backend) => Some(backend),
+                Err(e) => {
+                    eprintln!("sheath: {e}");
+                    continue;
+                }
+            },
+            2 => Some(Backend::Seatbelt),
+            3 if inserting => {
+                eprintln!("sheath: select nono to insert a nono command");
+                continue;
+            }
+            3 => return Ok(Action::Apply(Choice::Unsandboxed)),
+            _ => unreachable!(),
+        };
+        return Ok(if inserting {
+            Action::Insert(backend)
+        } else {
+            Action::Apply(Choice::Sandbox(backend))
+        });
     }
 }
 
