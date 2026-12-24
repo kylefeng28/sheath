@@ -7,12 +7,31 @@ use brush_parser::word::{
     self, Parameter, ParameterExpr, TildeExpr, WordPiece, WordPieceWithSource,
 };
 
-use crate::policy::{Stage, classify};
+use crate::policy::{Cap, Origin, Policy, Stage};
+use std::{env, fs, os::unix::fs::PermissionsExt, path::PathBuf};
+
+pub fn lookup(shell: &Shell, name: &str) -> Option<PathBuf> {
+    let executable = |path: &PathBuf| {
+        fs::metadata(path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    };
+    if name.contains('/') {
+        let path = shell.absolute_path(name);
+        return executable(&path).then_some(path);
+    }
+    let path = shell.env().get_str("PATH", shell)?;
+    env::split_paths(path.as_ref())
+        .map(|dir| shell.absolute_path(dir.join(name)))
+        .find(executable)
+}
 
 const UNSUPPORTED: &str =
-    "expected one foreground pipeline of simple commands with optional < and > redirects";
+    "expected one foreground pipeline of simple commands with optional <, > and >> redirects";
 
-pub async fn inspect(shell: &mut Shell, program: &mut Program) -> Result<Vec<Stage>, String> {
+pub async fn inspect(
+    policy: &Policy,
+    shell: &mut Shell,
+    program: &mut Program,
+) -> Result<Vec<Stage>, String> {
     let [list] = program.complete_commands.as_mut_slice() else {
         return if program.complete_commands.is_empty() {
             Ok(vec![])
@@ -38,15 +57,28 @@ pub async fn inspect(shell: &mut Shell, program: &mut Program) -> Result<Vec<Sta
         let Command::Simple(simple) = command else {
             return Err(UNSUPPORTED.into());
         };
-        let name = expand_one(shell, simple.word_or_name.as_mut().ok_or(UNSUPPORTED)?).await?;
-        if name.is_empty() || name.contains('/') || name.starts_with('~') {
-            return Err("expected a command name in PATH".into());
+        if simple
+            .prefix
+            .iter()
+            .flat_map(|p| &p.0)
+            .any(|item| !matches!(item, Item::IoRedirect(_)))
+        {
+            return Err("prefix assignments are unsupported".into());
         }
-        let executable = shell
-            .find_executables_in_path(&name)
-            .next()
-            .ok_or_else(|| format!("{name:?}: command not found"))?;
-
+        let mut sensitive = Vec::new();
+        let word = simple.word_or_name.as_mut().ok_or(UNSUPPORTED)?;
+        let name = expand_one(shell, word, &mut sensitive).await?;
+        let (executable, origin) = if shell.builtins().get(&name).is_some() {
+            (PathBuf::from(&name), Origin::Builtin)
+        } else {
+            let path =
+                lookup(shell, &name).ok_or_else(|| format!("{name:?}: command not found"))?;
+            // Bypass Brush's name cache and execute the path that was checked.
+            word.value =
+                single_quote(path.to_str().ok_or("non-UTF8 executable path")?).into_owned();
+            let origin = policy.origin(&path);
+            (path, origin)
+        };
         let mut args = Vec::new();
         let mut input = None;
         let mut output = None;
@@ -54,16 +86,25 @@ pub async fn inspect(shell: &mut Shell, program: &mut Program) -> Result<Vec<Sta
         let suffix = simple.suffix.iter_mut().flat_map(|s| &mut s.0);
         for part in prefix.chain(suffix) {
             match part {
-                Item::Word(word) => args.extend(expand(shell, word).await?),
+                Item::Word(word) | Item::AssignmentWord(_, word) => {
+                    args.extend(expand(shell, word, &mut sensitive).await?)
+                }
                 Item::IoRedirect(IoRedirect::File(None, kind, Target::Filename(word))) => {
-                    let path = expand_one(shell, word).await?;
+                    let path = expand_one(shell, word, &mut sensitive).await?;
                     if path.starts_with("/dev/tcp/") || path.starts_with("/dev/udp/") {
                         return Err("network redirects are unsupported".into());
                     }
                     match kind {
                         Kind::Read if input.is_none() && index == 0 => input = Some(path),
-                        Kind::Write if output.is_none() && index + 1 == count => {
-                            output = Some(path)
+                        Kind::Write | Kind::Append if output.is_none() && index + 1 == count => {
+                            output = Some((
+                                if matches!(kind, Kind::Append) {
+                                    Cap::AppendFile
+                                } else {
+                                    Cap::WriteFile
+                                },
+                                path,
+                            ))
                         }
                         _ => return Err("unsupported or conflicting redirection".into()),
                     }
@@ -73,18 +114,38 @@ pub async fn inspect(shell: &mut Shell, program: &mut Program) -> Result<Vec<Sta
         }
         // Freeze the split fields so execution cannot re-expand a dynamic variable.
         if let Some(suffix) = &mut simple.suffix {
-            suffix.0.retain(|part| !matches!(part, Item::Word(_)));
+            suffix.0.retain(|part| matches!(part, Item::IoRedirect(_)));
             suffix.0.extend(
                 args.iter()
                     .map(|arg| Item::Word(single_quote(arg).into_owned().into())),
             );
         }
+        sensitive.retain(|var| !policy.safe_env.contains(var));
+        sensitive.sort();
+        sensitive.dedup();
+        let cwd = shell.working_dir();
+        let tool = executable
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or_default();
+        let (role, mut access) = policy.classify(cwd, tool, &args);
+        if let Some(path) = input {
+            let mut a = policy.access(cwd, Cap::ReadFile, Some(&path));
+            a.redirect = true;
+            access.push(a);
+        }
+        if let Some((cap, path)) = output {
+            let mut a = policy.access(cwd, cap, Some(&path));
+            a.redirect = true;
+            access.push(a);
+        }
         stages.push(Stage {
-            access: classify(&executable, &args),
             executable,
+            origin,
             args,
-            input,
-            output,
+            role,
+            access,
+            sensitive,
         });
     }
     Ok(stages)
@@ -92,24 +153,31 @@ pub async fn inspect(shell: &mut Shell, program: &mut Program) -> Result<Vec<Sta
 
 // Validate recursively before calling Brush. In particular, substitutions
 // inside double quotes or parameter operators must never run during preview.
-fn allowed(parts: &[WordPieceWithSource], quoted: bool) -> bool {
+fn allowed(parts: &[WordPieceWithSource], quoted: bool, vars: &mut Vec<String>) -> bool {
     parts.iter().all(|part| match &part.piece {
         WordPiece::Text(text) => quoted || !text.contains(['*', '?', '[', '{']),
         WordPiece::SingleQuotedText(_)
         | WordPiece::EscapeSequence(_)
         | WordPiece::TildeExpansion(TildeExpr::Home) => true,
-        WordPiece::DoubleQuotedSequence(inner) => allowed(inner, true),
+        WordPiece::DoubleQuotedSequence(inner) => allowed(inner, true, vars),
         WordPiece::ParameterExpansion(ParameterExpr::Parameter {
-            parameter: Parameter::Named(_),
+            parameter: Parameter::Named(name),
             indirect: false,
-        }) => true,
+        }) => {
+            vars.push(name.clone());
+            true
+        }
         _ => false,
     })
 }
 
-async fn expand(shell: &mut Shell, word: &Word) -> Result<Vec<String>, String> {
+async fn expand(
+    shell: &mut Shell,
+    word: &Word,
+    vars: &mut Vec<String>,
+) -> Result<Vec<String>, String> {
     let pieces = word::parse(&word.value, &shell.parser_options()).map_err(|e| e.to_string())?;
-    if !allowed(&pieces, false) {
+    if !allowed(&pieces, false, vars) {
         return Err(format!("unsupported expansion in {:?}", word.value));
     }
     shell
@@ -118,8 +186,12 @@ async fn expand(shell: &mut Shell, word: &Word) -> Result<Vec<String>, String> {
         .map_err(|e| e.to_string())
 }
 
-async fn expand_one(shell: &mut Shell, word: &mut Word) -> Result<String, String> {
-    let fields = expand(shell, word).await?;
+async fn expand_one(
+    shell: &mut Shell,
+    word: &mut Word,
+    vars: &mut Vec<String>,
+) -> Result<String, String> {
+    let fields = expand(shell, word, vars).await?;
     let [value]: [String; 1] = fields
         .try_into()
         .map_err(|_| "expected exactly one command name or redirect path")?;
