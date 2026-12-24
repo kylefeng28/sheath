@@ -30,7 +30,7 @@ fn read_pipeline_does_not_prompt() {
     let (out, log) = run("echo 'hello world' | grep hello\nexit\n");
     assert_eq!(out, "hello world\n", "{log}");
     assert!(log.contains("stdin <- pipe 1"));
-    assert!(!log.contains("[y/N]"));
+    assert!(!log.contains("[y] sandbox"));
 }
 
 #[test]
@@ -42,19 +42,19 @@ fn review_before_any_stage_or_truncation() {
     std::fs::write(&file, "original").unwrap();
 
     let (_, log) = run(&format!("echo new | cat > '{path}'\nn\n"));
-    assert_eq!(log.matches("[y/N]").count(), 1);
+    assert_eq!(log.matches("[y] sandbox").count(), 1);
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "original");
 
-    let (out, log) = run(&format!("echo new | cat > '{path}'\ny\ncat < '{path}'\n"));
+    let (out, log) = run(&format!("echo new | cat > '{path}'\nU\ncat < '{path}'\n"));
     assert_eq!(out, "new\n", "{log}");
-    assert_eq!(log.matches("[y/N]").count(), 1);
+    assert_eq!(log.matches("[y] sandbox").count(), 1);
     std::fs::remove_file(file).unwrap();
     std::fs::remove_dir(dir).unwrap();
 }
 
 #[test]
 fn unknown_commands_require_explicit_consent() {
-    let (out, log) = run("uname\n\nuname\ny\nuname\n");
+    let (out, log) = run("uname\n\nuname\nU\nuname\n");
     assert_eq!(out.lines().count(), 1, "{log}");
     assert_eq!(log.matches("unable to determine permissions").count(), 3);
 }
@@ -66,14 +66,14 @@ fn reject_unreviewed_syntax_and_missing_commands() {
     );
     assert_eq!(out, "ok\n", "{log}");
     assert!(log.contains("command not found"));
-    assert!(!log.contains("[y/N]"));
+    assert!(!log.contains("[y] sandbox"));
 }
 
 #[test]
 fn preview_and_execution_agree_on_quoted_and_split_fields() {
     let (out, log) = run(
         r#"$CMD ~ ~/dir "${HOME}/dir" '$HOME' "~" $WORDS "$WORDS" $SHEATH_UNSET "$SHEATH_UNSET"
-y
+U
 echo "$RANDOM"
 "#,
     );
@@ -98,7 +98,7 @@ fn expand_redirects_before_approval() {
     assert!(log.contains(r#"read "/tmp/test home/input""#), "{log}");
     assert!(log.contains(r#"truncate "/tmp/test home/output""#), "{log}");
     assert!(log.contains("expected exactly one"), "{log}");
-    assert_eq!(log.matches("[y/N]").count(), 1);
+    assert_eq!(log.matches("[y] sandbox").count(), 1);
 }
 
 #[test]
@@ -116,7 +116,7 @@ echo ok
 #[test]
 fn builtin_state_and_conditional_review() {
     let (out, log) = run(
-        "cd src\npwd\nwhich echo\nexport EXAMPLE='two words'\ny\necho \"$EXAMPLE\"\ny\nif false; then rm unused; else echo selected; fi\nif uname; then echo bad; else echo bad; fi\nn\n",
+        "cd src\npwd\nwhich echo\nexport EXAMPLE='two words'\nU\necho \"$EXAMPLE\"\nU\nif false; then rm unused; else echo selected; fi\nif uname; then echo bad; else echo bad; fi\nn\n",
     );
     assert!(
         out.ends_with("/src\necho (builtin)\ntwo words\nselected\n"),
@@ -124,18 +124,18 @@ fn builtin_state_and_conditional_review() {
     );
     assert!(log.contains("shell syntax"));
     assert!(!log.contains("delete_file"));
-    assert_eq!(log.matches("[y/N]").count(), 3, "{log}");
+    assert_eq!(log.matches("[y] sandbox").count(), 3, "{log}");
 }
 
 #[test]
 fn wrapper_and_protected_reads_require_consent() {
     let (out, log) = run(
-        "command -v echo\ncommand echo child\ny\nfind . -exec echo {} \\;\nn\ncat /etc/example\nn\n",
+        "command -v echo\ncommand echo child\nU\nfind . -exec echo {} \\;\nn\ncat /etc/example\nn\n",
     );
     assert_eq!(out, "echo (builtin)\nchild\n", "{log}");
     assert_eq!(log.matches("run_command").count(), 2);
     assert!(log.contains("[protected]"));
-    assert_eq!(log.matches("[y/N]").count(), 3, "{log}");
+    assert_eq!(log.matches("[y] sandbox").count(), 3, "{log}");
     assert!(!log.contains('\x1b'));
 }
 
@@ -148,7 +148,7 @@ fn append_preserves_existing_bytes() {
         .unwrap();
     let path = file.to_str().unwrap();
     let (_, log) = run(&format!(
-        "echo denied >> '{path}'\nn\necho second >> '{path}'\ny\n"
+        "echo denied >> '{path}'\nn\necho second >> '{path}'\nU\n"
     ));
     assert_eq!(log.matches("append_file").count(), 2, "{log}");
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "first\nsecond\n");
@@ -162,7 +162,7 @@ fn explicit_paths_do_not_inherit_builtin_trust() {
     let file = dir.join("echo");
     std::os::unix::fs::symlink("/bin/echo", &file).unwrap();
     let (out, log) = run(&format!(
-        "cd '{}'\n./echo denied\nn\n./echo approved\ny\n/bin/echo system\n",
+        "cd '{}'\n./echo denied\nn\n./echo approved\nU\n/bin/echo system\n",
         dir.display()
     ));
     assert_eq!(out, "approved\nsystem\n", "{log}");
@@ -170,4 +170,127 @@ fn explicit_paths_do_not_inherit_builtin_trust() {
     assert!(log.contains("system  \"/bin/echo\""));
     std::fs::remove_file(file).unwrap();
     std::fs::remove_dir(dir).unwrap();
+}
+
+#[test]
+fn unsandboxed_execution_requires_exact_uppercase_u() {
+    let (out, log) =
+        run("uname\nno\nuname\nn\nuname\n\nuname\nu\nuname\nY\nuname\nyes\nuname\nU\n");
+    assert_eq!(out.lines().count(), 1, "{log}");
+    assert_eq!(log.matches("sheath: cancelled").count(), 6);
+    assert_eq!(log.matches("[U] unsandboxed").count(), 7);
+}
+
+#[test]
+fn sandbox_worker_consumes_ast_separately_from_stdin() {
+    use command_fds::{CommandFdExt, FdMapping};
+    let shell = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(
+            brush_core::Shell::builder()
+                .profile(brush_core::ProfileLoadBehavior::Skip)
+                .rc(brush_core::RcLoadBehavior::Skip)
+                .build(),
+        )
+        .unwrap();
+    let program = shell
+        .parse_string("/bin/cat | /usr/bin/grep selected")
+        .unwrap();
+    let (reader, mut writer) = std::io::pipe().unwrap();
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_sheath"));
+    cmd.arg("--sandbox-worker")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .fd_mappings(vec![FdMapping {
+            parent_fd: reader.into(),
+            child_fd: 3,
+        }])
+        .unwrap();
+    let mut child = cmd.spawn().unwrap();
+    drop(cmd);
+    serde_json::to_writer(&mut writer, &program).unwrap();
+    drop(writer);
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"skip\nselected\n")
+        .unwrap();
+    let result = child.wait_with_output().unwrap();
+    assert!(result.status.success(), "{:?}", result);
+    assert_eq!(result.stdout, b"selected\n");
+}
+
+#[test]
+fn sandbox_never_falls_back_to_unrestricted_execution() {
+    let home = std::env::temp_dir().join(format!("sheath-home-{}", std::process::id()));
+    let config = home.join(".config/sheath");
+    std::fs::create_dir(&home).unwrap();
+    std::fs::create_dir_all(&config).unwrap();
+    let secret = home.join("blocked");
+    let config_file = config.join("config.toml");
+    std::fs::write(&config_file, "[sandbox]\ndeny_read_write = ['~/blocked']\n").unwrap();
+    std::fs::write(&secret, "unmodified").unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_sheath"))
+        .env("HOME", &home)
+        .env_remove("SHEATH_POLICY")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"echo changed | cat > ~/blocked\ny\ncat < ~/blocked\ny\necho continued\n")
+        .unwrap();
+    let result = child.wait_with_output().unwrap();
+    let log = String::from_utf8_lossy(&result.stderr);
+    assert!(result.status.success(), "{log}");
+    assert_eq!(result.stdout, b"continued\n", "{log}");
+    assert_eq!(log.matches("[protected]").count(), 2, "{log}");
+    assert_eq!(std::fs::read_to_string(&secret).unwrap(), "unmodified");
+    std::fs::remove_file(secret).unwrap();
+    std::fs::remove_file(config_file).unwrap();
+    std::fs::remove_dir(config).unwrap();
+    std::fs::remove_dir(home.join(".config")).unwrap();
+    std::fs::remove_dir(home).unwrap();
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "requires macOS with sandbox_apply permission"]
+fn seatbelt_allows_normal_output_but_blocks_writing_documents() {
+    let home = std::env::temp_dir().join(format!("sheath-live-{}", std::process::id()));
+    std::fs::create_dir(&home).unwrap();
+    std::fs::create_dir(home.join("Documents")).unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_sheath"))
+        .env("HOME", &home)
+        .env_remove("SHEATH_POLICY")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"echo ok | cat > ~/ok\ny\necho blocked > ~/Documents/blocked\ny\n")
+        .unwrap();
+    let result = child.wait_with_output().unwrap();
+    assert!(result.status.success(), "{result:?}");
+    assert!(!home.join("Documents/blocked").exists());
+    assert_eq!(
+        std::fs::read_to_string(home.join("ok")).ok().as_deref(),
+        Some("ok\n"),
+        "{result:?}"
+    );
+    std::fs::remove_file(home.join("ok")).unwrap();
+    std::fs::remove_dir(home.join("Documents")).unwrap();
+    std::fs::remove_dir(home).unwrap();
 }

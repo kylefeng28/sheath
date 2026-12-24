@@ -3,6 +3,7 @@ mod editor;
 mod plan;
 mod policy;
 mod preview;
+mod sandbox;
 
 use brush_core::{ProfileLoadBehavior, RcLoadBehavior, Shell};
 use brush_parser::ast::{Command, CompoundCommand, CompoundList, Program};
@@ -10,9 +11,19 @@ use policy::{Policy, Stage};
 use rustyline::error::ReadlineError;
 use std::io::IsTerminal;
 
-#[tokio::main(flavor = "current_thread")]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let policy = Policy::load()?;
+fn main() -> Result<std::process::ExitCode, Box<dyn std::error::Error>> {
+    let worker = if std::env::args_os().nth(1).as_deref() == Some(sandbox::WORKER.as_ref()) {
+        Some(sandbox::read_program()?)
+    } else {
+        None
+    };
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    Ok(runtime.block_on(start(worker))?.into())
+}
+
+async fn start(worker: Option<Program>) -> Result<u8, Box<dyn std::error::Error>> {
     let mut builder = Shell::builder();
     for &name in builtins::NAMES {
         builder = builder.builtin(
@@ -26,7 +37,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .rc(RcLoadBehavior::Skip)
         .build()
         .await?;
-    eprintln!("sheath: permission previews only. Commands run without a sandbox.");
+    if let Some(program) = worker {
+        let params = shell.default_exec_params();
+        return Ok(shell.run_program(program, &params).await?.exit_code.into());
+    }
+    let policy = Policy::load()?;
+    eprintln!(
+        "sheath: automatic reads run unsandboxed. Choose y for Seatbelt or U for full access."
+    );
     let mut editor = editor::new()?;
     let mut status: u8 = 0;
     loop {
@@ -79,7 +97,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             std::env::set_current_dir(shell.working_dir())?;
         }
     }
-    Ok(())
+    Ok(0)
 }
 
 // A declined condition aborts the whole statement. Only normal nonzero
@@ -118,12 +136,18 @@ async fn run(
         })?;
     preview::preview(&stages);
     if stages.iter().any(Stage::needs_confirmation) {
-        const CONFIRM: &str = "Run anyway? [y/N] ";
+        const CONFIRM: &str = "Run? [N] no (default) / [y] sandbox / [U] unsandboxed > ";
         if !std::io::stdin().is_terminal() {
             eprint!("{CONFIRM}");
         }
         match editor.readline(CONFIRM) {
-            Ok(answer) if answer.trim().eq_ignore_ascii_case("y") => {}
+            Ok(answer) if answer.trim() == "y" => {
+                return policy
+                    .sandbox
+                    .run(shell, &program)
+                    .map_err(|e| (1, format!("sandbox: {e}")));
+            }
+            Ok(answer) if answer.trim() == "U" => {}
             Ok(_) | Err(ReadlineError::Interrupted | ReadlineError::Eof) => {
                 return Err((130, "cancelled".into()));
             }
