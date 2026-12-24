@@ -113,7 +113,7 @@ fi
     for pattern in [
         "Risk     HIGH",
         "Script messages",
-        "download or network",
+        "download · https://example.org",
         "touch bad",
         "privilege escalation",
         "sensitive path",
@@ -163,8 +163,7 @@ rm -f old
     .unwrap();
     let log = run(home.path(), "unpipe script\n");
     for item in [
-        "path assignment",
-        "call script function",
+        "https://example.org/tool -> $HOME/.local/bin/tool",
         "execute or delete matching files",
         "modify files · touch bad",
         "rm -f old (x2)",
@@ -187,4 +186,92 @@ fn curl_flags_must_describe_a_simple_https_download() {
         "{log}"
     );
     assert_eq!(log.matches("producer was not run").count(), 2, "{log}");
+}
+
+#[test]
+fn tracks_runtime_checksums_through_functions_and_filters() {
+    let home = tempfile::tempdir().unwrap();
+    fs::write(
+        home.path().join("plan"),
+        r#"
+base=https://downloads.example
+fetch() {
+    local url="$1"
+    if [ -n "$2" ]; then curl -fsSL -o "$2" "$url"; else curl -fsSL "$url"; fi
+}
+verify() {
+    local actual
+    actual=$(sha256sum "$1" | cut -d' ' -f1)
+    [ "$actual" = "$2" ]
+}
+cd "$HOME/downloads"
+version=$(fetch "$base/latest")
+manifest=$(fetch "$base/$version/manifest.json")
+checksum=$(echo "$manifest" | sed 's/ \+/ /g' | jq -r '.checksum')
+fetch "$base/$version/tool" tool
+verify tool "$checksum"
+chmod +x tool
+exec ./tool install
+"#,
+    )
+    .unwrap();
+    let log = run(home.path(), "unpipe plan\n");
+    for item in [
+        "https://downloads.example/⟦version⟧/manifest.json -> <captured>",
+        "compare SHA-256 · $HOME/downloads/tool",
+        "expected sha256: ⟦checksum⟧",
+        "expected value derived from https://downloads.example/⟦version⟧/manifest.json",
+        "file downloaded from https://downloads.example/⟦version⟧/tool",
+        "3 request(s) to downloads.example",
+        "execute · ./tool install",
+    ] {
+        assert!(log.contains(item), "{item}: {log}");
+    }
+    assert!(
+        !log.contains("unknown command") && !log.contains("Script messages"),
+        "{log}"
+    );
+    assert_eq!(log.matches("[medium]   download").count(), 3, "{log}");
+}
+
+#[test]
+fn folds_platform_and_literal_filters_but_keeps_side_effects() {
+    let home = tempfile::tempdir().unwrap();
+    fs::write(
+        home.path().join("plan"),
+        r##"
+case "$(uname -s)" in
+ Darwin) os=darwin ;;
+ Linux) os=linux ;;
+ *) os=other ;;
+esac
+version=$(echo v2 | sed 's/^v//')
+name=$(echo '{"name":"tool"}' | jq -r .name)
+curl -o tool "https://example.org/$os/$name-$version"
+sed -i 's/a/b/' settings
+sed 's#x#y#e' input
+jq -f transform.jq file
+echo "$(touch sentinel)" | jq -r .key
+"##,
+    )
+    .unwrap();
+    let log = run(home.path(), "unpipe plan\n");
+    let platform = match std::env::consts::OS {
+        "macos" => "darwin",
+        "linux" => "linux",
+        _ => "other",
+    };
+    assert!(
+        log.contains(&format!("https://example.org/{platform}/tool-2")),
+        "{log}"
+    );
+    for item in [
+        "edit in place",
+        "sed program requires review",
+        "jq program requires review",
+        "touch sentinel",
+    ] {
+        assert!(log.contains(item), "{item}: {log}");
+    }
+    assert!(!home.path().join("sentinel").exists());
 }
