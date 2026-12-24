@@ -1,6 +1,6 @@
+mod analysis;
 mod builtins;
 mod editor;
-mod operands;
 mod plan;
 mod policy;
 mod preview;
