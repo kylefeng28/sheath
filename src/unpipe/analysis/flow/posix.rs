@@ -257,6 +257,9 @@ impl Walker<'_> {
                 );
             }
             Op::Wrapper { elevated } => {
+                if uncertain {
+                    warn("child command requires review");
+                }
                 warn(if elevated {
                     "privilege escalation"
                 } else {

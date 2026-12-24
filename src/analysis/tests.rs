@@ -28,6 +28,7 @@ fn concrete_and_literal_script_arguments_produce_identical_effects() {
         ("basename", &["/a/file.sh", ".sh"], vec![]),
         ("mktemp", &["-d"], vec![(CreateDir, None)]),
         ("mktemp", &["-u", "-d"], vec![]),
+        ("mktemp", &["-du"], vec![]),
         (
             "mktemp",
             &["-p", "here", "x.XXXX"],

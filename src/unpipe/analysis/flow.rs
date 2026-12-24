@@ -612,7 +612,7 @@ impl Walker<'_> {
         let declaration = matches!(name, "local" | "declare" | "typeset");
         let assigns = declaration || matches!(name, "export" | "readonly");
         let mut values = vec![];
-        let mut dest = None;
+        let mut filtered_outputs = vec![];
         let mut redirected = false;
         let mut has_input = false;
         let prefix_len = cmd.prefix.as_ref().map_or(0, |p| p.0.len());
@@ -665,7 +665,7 @@ impl Walker<'_> {
                         redirected = true;
                     }
                     if let Some(path) = self.redirect(r, ctx, name == "head") {
-                        dest = Some(path);
+                        filtered_outputs.push(path);
                     }
                 }
             }
@@ -675,6 +675,16 @@ impl Walker<'_> {
             .chain(args.iter().map(String::as_str))
             .collect::<Vec<_>>()
             .join(" ");
+        // Redirections take effect even for function calls, unsupported commands
+        // and earlier outputs superseded by a later redirect.
+        for path in &filtered_outputs {
+            self.plan.action(
+                Medium,
+                "write filtered output",
+                &format!("{text} -> {path}"),
+                ctx.conditional,
+            );
+        }
         let raw = cmd.to_string();
         if [
             "/.ssh",
@@ -756,13 +766,7 @@ impl Walker<'_> {
             self.plan
                 .action(High, "options require review", &text, ctx.conditional);
         }
-        if let Some(path) = dest {
-            self.plan.action(
-                Medium,
-                "write filtered output",
-                &format!("{text} -> {path}"),
-                ctx.conditional,
-            );
+        if !filtered_outputs.is_empty() {
             return Output::default();
         }
         if !result.effects.is_empty()
