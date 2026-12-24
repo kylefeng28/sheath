@@ -31,6 +31,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut status: u8 = 0;
     loop {
         if let Some(helper) = editor.helper_mut() {
+            helper.home = shell
+                .env()
+                .get_str("HOME", &shell)
+                .map(|s| s.as_ref().into());
             helper.path = shell
                 .env()
                 .get_str("PATH", &shell)
