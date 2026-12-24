@@ -96,7 +96,7 @@ impl Backend {
         }
     }
 
-    fn select<'a>(
+    pub fn select<'a>(
         policy: &'a Policy,
         stages: &'a [Stage],
         choice: Option<&'a Self>,
@@ -113,6 +113,22 @@ impl Backend {
         }
         Ok(route.or(policy.default_sandbox.as_ref()))
     }
+}
+
+// The picker and launcher must agree on option order and the argument boundary.
+pub fn nono_args<'a>(profile: Option<&'a str>, args: &'a [String]) -> Vec<&'a str> {
+    let mut result = vec!["run", "--silent"];
+    if let Some(profile) = profile {
+        result.extend(["-p", profile]);
+    }
+    result.push("--allow-cwd");
+    result.extend(
+        args.iter()
+            .map(String::as_str)
+            .filter(|arg| *arg != "--allow-cwd"),
+    );
+    result.push("--");
+    result
 }
 
 pub struct Launcher {
@@ -179,14 +195,7 @@ impl Launcher {
                 command.arg("-p").arg(sandbox.profile()?);
             }
             Backend::Nono { profile, args } => {
-                command.args(["run", "--silent"]);
-                if let Some(profile) = profile {
-                    command.arg("-p").arg(profile);
-                }
-                command.arg("--allow-cwd");
-                command
-                    .args(args.iter().filter(|arg| *arg != "--allow-cwd"))
-                    .arg("--");
+                command.args(nono_args(profile.as_deref(), args));
             }
         }
         command.current_dir(shell.working_dir()).env_clear();

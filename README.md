@@ -106,8 +106,18 @@ available profiles. The bundled Git rule assumes you have a profile named
 nono run --silent -p git --allow-cwd -- git status
 ```
 
-Every nono launch includes `--allow-cwd`, including pipelines and
+Every Sheath-generated nono launch includes `--allow-cwd`, including pipelines and
 one-time selections. This grants access to the working directory.
+
+You can also type `nono` commands directly. Sheath runs a trusted standalone
+`nono` launcher without an outer sandbox or extra flags. Only an explicit
+`prompt = "always"` asks for confirmation. The inner program is governed by
+nono, so Sheath's per-tool approval rules do not apply to it. Sheath rejects
+outer pipes and redirects on manual launches to avoid running them outside
+the sandbox. Use the regular picker with **Enter** for those commands.
+
+If nono returns 127, Sheath reports the failure and preserves status 127.
+A child returning 127 can produce the same diagnostic.
 
 **Ctrl-X Ctrl-P** opens the picker without executing the line. Use **↑/↓**
 to move and **Enter** to apply the highlighted choice.
@@ -119,10 +129,17 @@ to move and **Enter** to apply the highlighted choice.
    commands aren't expanded. Omit the final `--` and program.
 3. **Seatbelt** selects the built-in macOS fallback.
 
+Press **Ctrl-T** in the picker to replace a simple command with an editable
+`nono run` command. **Default** uses the configured nono profile and **nono**
+uses the flags in the picker. For example, starting from `git status` with
+**Default** selected inserts the Git command above. Nothing runs until you
+submit it. An empty buffer inserts just the prefix. Once submitted, the
+entire line, including inserted flags, can be saved in history.
+
 Ctrl-C cancels the menu. The original cursor position is restored. The
 choice applies to one submitted line, including its pipelines and conditional
 branches. Recalling a command from history uses the configured rules again.
-Menu responses stay out of history. Treat launcher arguments as trusted
+Applying a choice with Enter keeps menu responses out of history. Treat launcher arguments as trusted
 configuration because they can grant access and are visible to other processes.
 
 ### Profile routing
