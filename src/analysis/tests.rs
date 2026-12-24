@@ -122,3 +122,99 @@ fn runtime_flags_are_not_safe_probes() {
         );
     }
 }
+
+#[test]
+fn filters_retain_both_edits_and_program_risk() {
+    for (tool, args) in [
+        ("sed", &["-i", "", "s#x#echo bad#e", "file"][..]),
+        ("awk", &["-i", "inplace", "{system($1)}", "file"]),
+    ] {
+        assert_eq!(
+            analyze_words(tool, args).effects,
+            [
+                (ReadFile, Path("file")),
+                (WriteFile, Path("file")),
+                (RunScript, None)
+            ]
+        );
+    }
+    let rules = Policy::installer_rules();
+    for (tool, expr) in [("sed", "s/x/y/"), ("awk", "{print $1}"), ("jq", ".key")] {
+        let args = [expr, "file"];
+        assert_eq!(
+            analyze_words(tool, &args).effects,
+            [(ReadFile, Path("file"))]
+        );
+        let dynamic = analyze(
+            rules,
+            Call {
+                tool,
+                args: &args,
+                symbolic: &[true, false],
+            },
+        );
+        assert!(dynamic.effects.contains(&(RunScript, None)));
+    }
+    assert_eq!(
+        analyze_words("shasum", &["-a", "256", "payload"]).op,
+        Op::Digest("payload")
+    );
+    assert_eq!(
+        analyze_words("grep", &["-f", "patterns", "file"]).effects,
+        [(ReadFile, Path("patterns")), (ReadFile, Path("file"))]
+    );
+}
+
+#[test]
+fn download_options_have_tool_specific_effects_even_with_unknown_flags() {
+    let url = "https://example.org/tool";
+    let wget = analyze_words(
+        "wget",
+        &["-T", "5", "-O", "tool", "https://example.org/tool"],
+    );
+    assert_eq!(wget.effects, [(Network, None), (WriteFile, Path("tool"))]);
+    assert_eq!(
+        wget.op,
+        Op::Download {
+            url: Some(url),
+            output: Some("tool"),
+            upload: false
+        }
+    );
+    let curl = analyze_words(
+        "curl",
+        &[
+            "--unknown",
+            "-T",
+            "file",
+            "-o",
+            "response",
+            "https://example.org/tool",
+        ],
+    );
+    assert_eq!(
+        curl.effects,
+        [
+            (Network, None),
+            (ReadFile, Path("file")),
+            (WriteFile, Path("response"))
+        ]
+    );
+    assert!(curl.uncertainty.contains(&Reason::Unsupported));
+    assert!(matches!(curl.op, Op::Download { upload: true, .. }));
+}
+
+#[test]
+fn nested_analysis_is_bounded_and_an_explicit_path_is_not_a_builtin() {
+    let result = analyze_words("env", &["env"; 64]);
+    let mut cursor = &result;
+    let mut depth = 0;
+    while let [child] = cursor.children.as_slice() {
+        cursor = &child.result;
+        depth += 1;
+    }
+    assert!(depth <= 7);
+    assert_eq!(cursor.uncertainty, [Reason::Ambiguous]);
+    let result = analyze_words("nice", &["-n", "3", "./stat", "file"]);
+    assert_eq!(result.children[0].result.uncertainty, [Reason::UnknownTool]);
+}

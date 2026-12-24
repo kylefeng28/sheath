@@ -1,7 +1,7 @@
 //! Apply shared effects to symbolic paths. No filesystem or process probes.
 use super::super::Risk::*;
-use super::{Context, Output, Value, Walker};
-use crate::analysis::{Analysis, Cap, Op, Reason, Target};
+use super::{Context, Output, Value, Walker, arch, os};
+use crate::analysis::{Analysis, Cap, Op, Reason, Target, TempParent};
 
 fn runtime() -> Output {
     Output::data(Value::unknown("runtime"))
@@ -27,10 +27,16 @@ impl Walker<'_> {
         &mut self,
         directory: bool,
         dry_run: bool,
-        parent: Option<&str>,
+        parent: TempParent<'_>,
         template: Option<&str>,
         ctx: Context,
     ) -> Output {
+        let parent = match parent {
+            TempParent::Implicit => None,
+            TempParent::System => Some("$UNPIPE_TMP".to_string()),
+            TempParent::Path(dir) => Some(self.scope.path(dir)),
+        };
+        let parent = parent.as_deref();
         self.scratch += 1;
         let id = format!("tmp{}", self.scratch);
         let path = match template {
@@ -66,7 +72,7 @@ impl Walker<'_> {
         })
     }
 
-    fn inventory(&mut self, result: &Analysis<'_>, matched: bool) {
+    pub(super) fn inventory(&mut self, result: &Analysis<'_>, matched: bool) {
         for &(cap, target) in &result.effects {
             let path = match target {
                 Target::Path(path) | Target::Default(path) => path,
@@ -81,6 +87,7 @@ impl Walker<'_> {
                     self.plan.reads.insert(path);
                 }
                 Cap::WriteFile | Cap::AppendFile => {
+                    self.downloads.remove(&path);
                     self.plan.writes.insert(path);
                 }
                 Cap::CreateDir => {
@@ -97,6 +104,7 @@ impl Walker<'_> {
     pub(super) fn apply(
         &mut self,
         result: &Analysis<'_>,
+        input: &Value,
         text: &str,
         ctx: Context,
     ) -> Option<Output> {
@@ -105,6 +113,57 @@ impl Walker<'_> {
         let mut warn = |label| self.plan.action(High, label, text, ctx.conditional);
         match result.op {
             Op::Plain => return None,
+            Op::Transfer { from, to, moving } => {
+                self.inventory(result, false);
+                let source = self.scope.path(from);
+                let dest = self.scope.path(to);
+                self.plan.action(
+                    Medium,
+                    if moving { "move" } else { "copy" },
+                    &format!("{source} -> {dest}"),
+                    ctx.conditional,
+                );
+                return Some(Output::default());
+            }
+            Op::HostOs => return Some(Output::data(Value::literal(os()))),
+            Op::HostArch => return Some(Output::data(Value::literal(arch()))),
+            Op::Runtime if uncertain => warn("options require review"),
+            Op::Filter { .. } => return Some(self.filter(result, text, input, ctx)),
+            Op::Digest(file) => {
+                self.inventory(result, false);
+                return Some(Output::data(Value {
+                    digest: Some(self.scope.path(file)),
+                    ..Value::unknown("runtime")
+                }));
+            }
+            Op::Download {
+                url,
+                output,
+                upload,
+            } => {
+                if upload {
+                    warn("possible upload");
+                }
+                if uncertain {
+                    warn("network options require review");
+                }
+                self.inventory(result, false);
+                if let Some(url) = url
+                    && !upload
+                    && !uncertain
+                {
+                    return Some(self.download(
+                        url,
+                        output,
+                        if result.uncertainty.is_empty() {
+                            ctx
+                        } else {
+                            ctx.branch()
+                        },
+                    ));
+                }
+                return Some(runtime());
+            }
             Op::Basename(path, suffix) => {
                 return Some(if result.uncertainty.is_empty() {
                     basename(path, suffix)
@@ -139,7 +198,7 @@ impl Walker<'_> {
                 }
                 return Some(self.scratch(directory, dry_run, parent, template, ctx));
             }
-            Op::Date if uncertain => warn("possible system clock change"),
+            Op::Date if uncertain || has(Cap::SetClock) => warn("possible system clock change"),
             Op::Stat
                 if result
                     .uncertainty
@@ -188,8 +247,17 @@ impl Walker<'_> {
                     }
                 }
             }
-            Op::Wrapper => {
-                warn(if text.starts_with("sudo ") {
+            Op::Lookup(tool) => {
+                return Some(
+                    if !tool.contains('/') && crate::plan::lookup(self.shell, tool).is_some() {
+                        Output::test(true)
+                    } else {
+                        Output::default()
+                    },
+                );
+            }
+            Op::Wrapper { elevated } => {
+                warn(if elevated {
                     "privilege escalation"
                 } else {
                     "launch another command"
@@ -224,6 +292,7 @@ impl Walker<'_> {
             let label = match cap {
                 Cap::DeleteFile | Cap::DeleteDir if !matched => "remove files",
                 Cap::WriteFile | Cap::AppendFile | Cap::CreateDir => "modify files",
+                Cap::SetClock => "possible system clock change",
                 Cap::Signal => "send process signal",
                 Cap::Network => "network request",
                 Cap::RunScript => "execute code",

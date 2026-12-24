@@ -606,3 +606,50 @@ find "$tmp" -name item -delete
     assert!(home.path().join("sentinel").exists());
     assert!(!home.path().join("processes").exists());
 }
+
+#[test]
+fn combined_find_wrapper_and_redirect_effects_survive_symbolic_review() {
+    let home = tempfile::tempdir().unwrap();
+    fs::write(
+        home.path().join("script"),
+        r#"
+cd -P "$HOME/work"
+find src -name '-delete' -fprint results -exec env mystery {} \; -delete
+env nice -n 2 rm victim
+ps -p 123 -o comm= > processes
+awk -i inplace '{system($1)}' settings
+cat data | sed 's/foo/bar/' >> changes
+kill "$signal" 42
+./stat sentinel
+"#,
+    )
+    .unwrap();
+    let log = run(home.path(), "unpipe --inventory script\n");
+    for item in [
+        "write search results",
+        "delete matching files",
+        "execute on matching files",
+        "child command requires review · mystery",
+        "remove files · rm victim",
+        "$HOME/work/results",
+        "$HOME/work/victim",
+        "$HOME/work/data",
+        "append file · $HOME/work/changes",
+        "edit in place",
+        "awk program may",
+        "send process signal",
+        "execute · ./stat",
+    ] {
+        assert!(log.contains(item), "{item}: {log}");
+    }
+    assert_eq!(
+        log.matches("write or replace file · $HOME/work/processes")
+            .count(),
+        1,
+        "{log}"
+    );
+    for operand in ["$HOME/work/123", "$HOME/work/comm=", "$HOME/work/{}"] {
+        assert!(!log.contains(operand), "{log}");
+    }
+    assert!(!home.path().join("work").exists());
+}

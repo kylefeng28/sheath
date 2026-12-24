@@ -1,4 +1,6 @@
-use super::{Analysis, Call, Cap, Child, Op, Reason, Rule, Rules, Syntax, Target, decode};
+use super::{
+    Analysis, Call, Cap, Child, Op, Reason, Rule, Rules, Syntax, Target, TempParent, decode,
+};
 
 impl<'a> Analysis<'a> {
     pub(super) fn posix(&mut self, syntax: Syntax, call: Call<'a>) {
@@ -44,10 +46,8 @@ impl<'a> Analysis<'a> {
                         [flag, rest @ ..] if flag.starts_with('-') => rest,
                         _ => args,
                     };
-                    if targets.is_empty() {
+                    if targets.iter().all(|s| *s == "--") {
                         self.unsure(Reason::Ambiguous);
-                    }
-                    if targets.is_empty() {
                         self.effects.push((Cap::Signal, Target::None));
                     }
                     for pid in targets.iter().filter(|s| **s != "--") {
@@ -67,7 +67,7 @@ impl<'a> Analysis<'a> {
             }
             Syntax::Mktemp => {
                 let (mut directory, mut dry_run, mut flags) = (false, false, true);
-                let (mut parent, mut template) = (None, None);
+                let (mut parent, mut template) = (TempParent::Implicit, None);
                 let mut words = args.iter().copied().enumerate();
                 while let Some((i, arg)) = words.next() {
                     if flags && call.known(i) && arg.starts_with('-') {
@@ -77,13 +77,16 @@ impl<'a> Analysis<'a> {
                             "-u" | "--dry-run" => dry_run = true,
                             "-q" | "--quiet" => {}
                             "-p" => {
-                                parent = words.next().map(|(_, p)| p);
-                                if parent.is_none() {
+                                if let Some((_, path)) = words.next() {
+                                    parent = TempParent::Path(path);
+                                } else {
                                     self.unsure(Reason::Ambiguous);
                                 }
                             }
-                            "-t" | "--tmpdir" => parent = Some("$UNPIPE_TMP"),
-                            s if s.starts_with("--tmpdir=") => parent = s.strip_prefix("--tmpdir="),
+                            "-t" | "--tmpdir" => parent = TempParent::System,
+                            s if s.starts_with("--tmpdir=") => {
+                                parent = TempParent::Path(&s["--tmpdir=".len()..])
+                            }
                             _ => self.unsure(Reason::Unsupported),
                         }
                     } else if template.replace(arg).is_some() {
@@ -103,10 +106,11 @@ impl<'a> Analysis<'a> {
                         } else {
                             Cap::WriteFile
                         },
-                        parent
-                            .or(template)
-                            .filter(|p| *p != "$UNPIPE_TMP")
-                            .map_or(Target::None, Target::Path),
+                        match parent {
+                            TempParent::Path(path) => Target::Path(path),
+                            TempParent::System => Target::None,
+                            TempParent::Implicit => template.map_or(Target::None, Target::Path),
+                        },
                     ));
                 }
             }
@@ -121,9 +125,9 @@ impl<'a> Analysis<'a> {
             return;
         }
         let tool = call.args[start];
-        let name = tool.rsplit('/').next().unwrap_or_default();
+        let name = rules.tool_name(tool).unwrap_or(tool);
         let args = &call.args[start + 1..end];
-        let mut result = decode(
+        let result = decode(
             rules,
             Call {
                 tool: name,
@@ -132,18 +136,13 @@ impl<'a> Analysis<'a> {
             },
             depth + 1,
         );
-        if tool.contains('/')
-            && !["/bin/", "/usr/bin/", "/sbin/", "/usr/sbin/"]
-                .iter()
-                .any(|p| tool.strip_prefix(p) == Some(name))
-        {
-            result.unsure(Reason::UnknownTool);
-        }
         self.children.push(Child { tool, args, result });
     }
 
     pub(super) fn wrapper(&mut self, rules: Rules<'a>, call: Call<'a>, depth: usize) {
-        self.op = Op::Wrapper;
+        self.op = Op::Wrapper {
+            elevated: call.tool == "sudo",
+        };
         let mut i = 0;
         while let Some(&arg) = call.args.get(i) {
             if !call.known(i) {
@@ -199,6 +198,7 @@ impl<'a> Analysis<'a> {
         for &cap in caps {
             self.paths(cap, roots, rule);
         }
+        let mut deleting = false;
         while i < args.len() {
             let arg = args[i];
             i += 1;
@@ -217,7 +217,12 @@ impl<'a> Analysis<'a> {
                         .push((cap, args.get(i).map_or(Target::None, |p| Target::Path(p))));
                     i += if arg == "-fprintf" { 2 } else { 1 };
                 }
-                "-delete" => self.paths(Cap::DeleteFile, roots, rule),
+                "-delete" => {
+                    if !deleting {
+                        self.paths(Cap::DeleteFile, roots, rule);
+                        deleting = true;
+                    }
+                }
                 "-exec" | "-execdir" | "-ok" | "-okdir" => {
                     let start = i;
                     while i < args.len()

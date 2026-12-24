@@ -252,9 +252,11 @@ impl Policy {
     // A sandbox override must not hide an existing mandatory review.
     pub fn always_prompt(&self, name: &str, args: &[String]) -> bool {
         let words = args.iter().map(String::as_str).collect::<Vec<_>>();
-        self.when
-            .iter()
-            .any(|r| r.matches(name, args) && (r.prompt.is_some() || r.exceeds_flags(&words)))
+        let mut matching = self.when.iter().filter(|r| r.matches(name, args));
+        matching.clone().any(|r| r.prompt.is_some())
+            || matching
+                .find(|r| r.role.is_some() || r.caps.is_some())
+                .is_some_and(|r| r.exceeds_flags(&words))
     }
 
     pub fn backend(&self, name: &str, args: &[String]) -> Option<Backend> {
@@ -311,6 +313,7 @@ impl Policy {
 
     fn rules(&self) -> Rules<'_> {
         Rules {
+            system_dirs: &self.system_dirs,
             roles: &self.roles,
             when: &self.when,
         }
@@ -359,7 +362,7 @@ mod tests {
         );
         assert_eq!(classify("python3", &["-c", "pass"]), [RunScript]);
         assert_eq!(classify("ping", &["example.org"]), [Network]);
-        assert_eq!(classify("grep", &["-f", "pattern"]), [Unknown]);
+        assert_eq!(classify("grep", &["-f", "pattern"]), [ReadFile]);
     }
 
     #[test]
@@ -448,7 +451,7 @@ deny_write = ["/sample"]
         assert_eq!(classify("df", &["-h"]), [ReadMeta]);
         assert_eq!(classify("man", &["3", "printf"]), [ReadFile]);
         assert_eq!(classify("head", &["-n", "10", "log"]), [ReadFile]);
-        assert_eq!(classify("date", &["010112002025"]), [Unknown]);
+        assert_eq!(classify("date", &["010112002025"]), [SetClock]);
         let args = ["-L", "src", "-name", "*.rs", "-type", "f", "-print"].map(String::from);
         let (_, access) = Policy::parse(DEFAULT)
             .unwrap()
