@@ -69,7 +69,6 @@ async fn start(worker: Option<Program>) -> Result<u8, Box<dyn std::error::Error>
         }
         let (line, choice) = match selector::readline(
             &mut editor,
-            &mut approvals,
             &prompt::render(&shell, policy.ps1.as_deref(), status),
         ) {
             Ok(line) => line,
