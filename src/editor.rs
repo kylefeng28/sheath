@@ -1,0 +1,88 @@
+use std::{collections::BTreeSet, env, fs, os::unix::fs::PermissionsExt};
+
+use rustyline::{
+    Config, Context, EditMode, Editor, Helper, Result,
+    completion::{Completer, FilenameCompleter, Pair},
+    highlight::Highlighter,
+    hint::Hinter,
+    history::DefaultHistory,
+    validate::Validator,
+};
+
+pub struct Completion(FilenameCompleter);
+
+impl Helper for Completion {}
+impl Highlighter for Completion {}
+impl Validator for Completion {}
+impl Hinter for Completion {
+    type Hint = String;
+}
+
+impl Completer for Completion {
+    type Candidate = Pair;
+
+    fn complete(&self, line: &str, pos: usize, _: &Context<'_>) -> Result<(usize, Vec<Pair>)> {
+        let stage = line[..pos].rsplit('|').next().unwrap().trim_start();
+        if stage.contains(char::is_whitespace) || stage.contains(['/', '\'', '"', '<', '>', '~']) {
+            return self.0.complete_path(line, pos);
+        }
+
+        let mut names = BTreeSet::from(["exit".to_string()]);
+        for dir in env::split_paths(&env::var_os("PATH").unwrap_or_default()) {
+            let Ok(entries) = fs::read_dir(dir) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let Ok(name) = entry.file_name().into_string() else {
+                    continue;
+                };
+                if name.starts_with(stage)
+                    && name
+                        .chars()
+                        .all(|c| c.is_alphanumeric() || "-_+.".contains(c))
+                    && fs::metadata(entry.path())
+                        .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+                {
+                    names.insert(name);
+                }
+            }
+        }
+        let matches = names
+            .into_iter()
+            .filter(|name| name.starts_with(stage))
+            .map(|name| Pair {
+                display: name.clone(),
+                replacement: name,
+            })
+            .collect();
+        Ok((pos - stage.len(), matches))
+    }
+}
+
+pub fn new() -> Result<Editor<Completion, DefaultHistory>> {
+    let config = Config::builder().edit_mode(EditMode::Emacs).build();
+    let mut editor = Editor::with_config(config)?;
+    editor.set_helper(Some(Completion(FilenameCompleter::new())));
+    Ok(editor)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn complete_commands_and_paths() {
+        let helper = Completion(FilenameCompleter::new());
+        let history = DefaultHistory::new();
+        let ctx = Context::new(&history);
+        for (line, expected) in [
+            ("exi", "exit"),
+            ("ls | gre", "grep"),
+            ("cat Cargo.to", "Cargo.toml"),
+        ] {
+            let (start, choices) = helper.complete(line, line.len(), &ctx).unwrap();
+            assert!(choices.iter().any(|p| p.replacement == expected));
+            assert!(expected.starts_with(&line[start..]));
+        }
+    }
+}
