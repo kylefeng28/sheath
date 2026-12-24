@@ -65,8 +65,13 @@ after review. Use standalone `unpipe` for an ordinary review command.
   fetched or verified. Counts describe possible actions, including unresolved
   branches. Use `--inventory` to list inferred paths. Complex expressions,
   loops and dynamic code can hide behavior. A low rating cannot guarantee safety.
-- Green, yellow and red labels indicate increasing risk. A critical banner
-  flags bidirectional, invisible or control characters, including in comments.
+- Unpipe marks pipelines into shells such as `zsh` as **CRITICAL**. It shows
+  a bounded, escaped preview of the input assembled by `printf`, including
+  `%s`, `%b`, octal, hex and Unicode escapes. Partial previews mark unresolved
+  variables. When the bytes depend on runtime output, the report shows the
+  producer and any known source. Unpipe never runs the reconstructed text.
+- Green, yellow and red labels indicate increasing risk. A separate critical
+  banner flags bidirectional, invisible or control characters, including in comments.
   Untrusted characters are escaped before coloring. Set `NO_COLOR=1` or
   redirect stderr for plain text.
 

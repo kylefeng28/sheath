@@ -23,6 +23,7 @@ use std::{
 
 mod filters;
 mod posix;
+mod printf;
 mod utilities;
 
 pub(super) fn os() -> &'static str {
@@ -75,7 +76,10 @@ impl Value {
             self.source = self.source.take().or(other.source);
         }
         if self.text.len() > 4096 {
-            *self = Self::unknown("truncated");
+            self.text.truncate(self.text.floor_char_boundary(4064));
+            self.text.push_str("⟦truncated⟧");
+            self.symbolic = true;
+            self.digest = None;
         }
     }
 }
@@ -130,6 +134,7 @@ impl Scope {
 
 #[derive(Default)]
 struct Output {
+    printed: bool,
     returned: bool,
     value: Value,
     success: Option<bool>,
@@ -233,6 +238,7 @@ impl Walker<'_> {
                 let uncertain = index > 0 && result.success.is_none();
                 let ctx = if uncertain { ctx.branch() } else { ctx };
                 let mut input = Value::default();
+                let previous = std::mem::take(&mut result);
                 for (stage, cmd) in pipeline.seq.iter().enumerate() {
                     if self.remaining == 0 || ctx.depth > 12 {
                         self.plan
@@ -245,8 +251,13 @@ impl Walker<'_> {
                         ..ctx
                     };
                     let before_pipeline = (pipeline.seq.len() > 1).then(|| self.scope.clone());
-                    let mut next = match cmd {
-                        Command::Simple(s) => self.simple(s, stage_ctx, input, stage > 0),
+                    let next = match cmd {
+                        Command::Simple(s) => self.simple(
+                            s,
+                            stage_ctx,
+                            input,
+                            stage.checked_sub(1).map(|idx| &pipeline.seq[idx]),
+                        ),
                         Command::Function(f) => {
                             self.functions
                                 .insert(f.fname.value.clone(), Rc::new(f.body.0.clone()));
@@ -268,10 +279,17 @@ impl Walker<'_> {
                         self.scope = scope;
                     }
                     input = next.value.clone();
-                    if ctx.capture && next.value.text.is_empty() && !result.value.text.is_empty() {
-                        next.value = std::mem::take(&mut result.value);
-                    }
                     result = next;
+                }
+                if ctx.capture && !previous.value.text.is_empty() {
+                    if result.value.text.is_empty() {
+                        result.value = previous.value;
+                        result.printed = previous.printed;
+                    } else if previous.printed && result.printed {
+                        let mut joined = previous.value;
+                        joined.append(result.value);
+                        result.value = joined;
+                    }
                 }
                 if result.returned {
                     if !uncertain && pipeline.seq.len() == 1 {
@@ -446,6 +464,7 @@ impl Walker<'_> {
         let mut result = Value::default();
         for part in parts {
             let value = match &part.piece {
+                WordPiece::AnsiCQuotedText(t) => printf::ansi(t),
                 WordPiece::Text(t) | WordPiece::SingleQuotedText(t) => Value::literal(t),
                 // Brush keeps the escape prefix in the AST. The shared decoder
                 // expects argv, e.g. a literal semicolon terminating find -exec.
@@ -543,6 +562,19 @@ impl Walker<'_> {
             return;
         };
         let mut value = self.word(rhs, ctx);
+        let name = if let Some(key) = name.strip_suffix('+') {
+            let mut prefix = self
+                .scope
+                .vars
+                .get(key)
+                .cloned()
+                .unwrap_or_else(|| Value::unknown(key));
+            prefix.append(value);
+            value = prefix;
+            key
+        } else {
+            name
+        };
         if value.text == "⟦runtime⟧" {
             value.text = format!("⟦{name}⟧");
         }
@@ -601,7 +633,53 @@ impl Walker<'_> {
         None
     }
 
-    fn simple(&mut self, cmd: &SimpleCommand, ctx: Context, input: Value, piped: bool) -> Output {
+    fn piped_shell(&mut self, text: &str, producer: &Command, input: &Value, ctx: Context) {
+        self.plan.shell_pipe = true;
+        let mut details = vec![];
+        if input.symbolic || input.text.is_empty() {
+            details.push(format!("Producer · {}", excerpt(&producer.to_string())));
+            if let Some(source) = &input.source {
+                details.push(format!("Source · {}", excerpt(source)));
+            }
+        }
+        if input.text.is_empty() || (input.symbolic && input.text == "⟦runtime⟧") {
+            details.push("Payload unknown · bytes only available at runtime".into());
+        } else {
+            details.push(
+                if input.symbolic {
+                    "Partial payload (untrusted)"
+                } else {
+                    "Decoded payload (untrusted)"
+                }
+                .into(),
+            );
+            // Escape before presentation. Even reconstructed text is never parsed or executed.
+            let mut chars = input.text.chars().take(4096).peekable();
+            while chars.peek().is_some() {
+                let line = chars.by_ref().take(160).collect::<String>();
+                details.push(format!("│ {}", excerpt(&line)));
+            }
+            if input.text.chars().nth(4096).is_some() {
+                details.push("… payload truncated".into());
+            }
+        }
+        self.plan.detailed(
+            Critical,
+            "execute piped script",
+            text,
+            ctx.conditional,
+            details,
+        );
+    }
+
+    fn simple(
+        &mut self,
+        cmd: &SimpleCommand,
+        ctx: Context,
+        input: Value,
+        producer: Option<&Command>,
+    ) -> Output {
+        let piped = producer.is_some();
         let tool = cmd
             .word_or_name
             .as_ref()
@@ -708,6 +786,12 @@ impl Walker<'_> {
                 ctx.conditional,
             );
         }
+        if let Some(producer) = producer
+            && crate::unpipe::is_shell(&command)
+        {
+            self.piped_shell(&text, producer, &input, ctx);
+            return Output::default();
+        }
         let rules = Policy::installer_rules();
         if tool.symbolic || rules.tool_name(&command).is_none() {
             self.plan
@@ -751,6 +835,27 @@ impl Walker<'_> {
                 symbolic: &symbolic,
             },
         );
+        if let Some(producer) = producer {
+            // Prefer the decoded child over guessing from unrelated arguments.
+            let mut child = &result;
+            while let [next] = child.children.as_slice() {
+                if crate::unpipe::is_shell(next.tool) {
+                    self.piped_shell(&text, producer, &input, ctx);
+                    return Output::default();
+                }
+                child = &next.result;
+            }
+            if result.children.is_empty()
+                && crate::unpipe::shell_wrapper(name)
+                && args.iter().any(|arg| crate::unpipe::is_shell(arg))
+            {
+                self.piped_shell(&text, producer, &input, ctx);
+                return Output::default();
+            }
+            if name == "cat" && matches!(a, [] | ["-"]) && !has_input && !redirected {
+                return Output::data(input);
+            }
+        }
         if let Some(output) = self.apply(&result, &input, &text, ctx) {
             return output;
         }
@@ -872,21 +977,31 @@ impl Walker<'_> {
             "id" if a == ["-u"] => return Output::data(Value::unknown("runtime")),
             "stty" if a == ["sane"] => return Output::default(),
             "echo" | "printf" if !redirected => {
-                let mut value = Value::literal(if name == "printf" {
-                    utilities::printf(a)
-                } else {
-                    a.join(" ")
-                });
-                value.symbolic = symbolic.contains(&true)
-                    || matches!(value.text.as_str(), "⟦runtime⟧" | "⟦truncated⟧");
+                let (destination, mut value) = match (name, a) {
+                    ("printf", ["-v", var, rest @ ..]) => (Some(*var), printf::render(rest)),
+                    ("printf", _) => (None, printf::render(a)),
+                    (_, ["-n", rest @ ..]) => (None, Value::literal(rest.join(" "))),
+                    _ => (None, Value::literal(a.join(" "))),
+                };
+                value.symbolic |= symbolic.contains(&true);
                 value.source = values.iter().find_map(|v| v.source.clone());
+                if let Some(var) = destination {
+                    self.scope.vars.insert(var.to_owned(), value);
+                    return Output::default();
+                }
                 if !ctx.capture && !value.text.is_empty() && self.plan.messages.len() < 30 {
                     let msg = excerpt(value.text.trim_end_matches('\n'));
                     if !self.plan.messages.contains(&msg) {
                         self.plan.messages.push(msg);
                     }
                 }
-                return Output::data(value);
+                if ctx.capture && name == "echo" && a.first() != Some(&"-n") {
+                    value.text.push('\n');
+                }
+                return Output {
+                    printed: true,
+                    ..Output::data(value)
+                };
             }
             "echo" | "printf" => return Output::default(),
             "cut" | "tr" if piped => {
@@ -958,9 +1073,6 @@ impl Walker<'_> {
                     }
                 }
                 (Medium, "change permissions")
-            }
-            "sh" | "bash" | "dash" | "zsh" | "ksh" | "ash" if piped => {
-                (High, "execute piped script")
             }
             _ if has(Cap::RunScript) => (High, "execute code"),
             _ if has(Cap::RunCommand) => (High, "launch another command"),

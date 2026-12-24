@@ -220,23 +220,37 @@ fn basename(s: &str) -> &str {
     s.rsplit('/').next().unwrap_or(s)
 }
 
+fn is_shell(s: &str) -> bool {
+    matches!(
+        basename(s),
+        "sh" | "bash" | "dash" | "ash" | "zsh" | "ksh" | "fish"
+    )
+}
+
+fn shell_wrapper(s: &str) -> bool {
+    matches!(
+        basename(s),
+        "sudo"
+            | "doas"
+            | "env"
+            | "command"
+            | "nice"
+            | "nohup"
+            | "xargs"
+            | "busybox"
+            | "time"
+            | "exec"
+    )
+}
+
 fn shell_sink(stage: &Stage) -> bool {
-    let is_shell = |s: &str| {
-        matches!(
-            basename(s),
-            "sh" | "bash" | "dash" | "ash" | "zsh" | "ksh" | "fish"
-        )
-    };
     is_shell(&stage.name)
         || stage.origin != crate::policy::Origin::Builtin
             && stage
                 .executable
                 .canonicalize()
                 .is_ok_and(|path| is_shell(&path.to_string_lossy()))
-        || matches!(
-            basename(&stage.name),
-            "sudo" | "doas" | "env" | "command" | "nice" | "nohup" | "xargs" | "busybox" | "time"
-        ) && stage.args.iter().any(|arg| is_shell(arg))
+        || shell_wrapper(&stage.name) && stage.args.iter().any(|arg| is_shell(arg))
 }
 
 fn curl_url(stage: &Stage) -> Option<&str> {
