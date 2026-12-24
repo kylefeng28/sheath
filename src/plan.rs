@@ -185,6 +185,7 @@ pub async fn inspect(
         }
         stages.push(Stage {
             backend: policy.backend(tool, &args),
+            always_prompt: policy.always_prompt(tool, &args),
             name,
             executable,
             origin,

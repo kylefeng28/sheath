@@ -179,7 +179,10 @@ impl Launcher {
                 if let Some(profile) = profile {
                     command.arg("-p").arg(profile);
                 }
-                command.args(args).arg("--");
+                command.arg("--allow-cwd");
+                command
+                    .args(args.iter().filter(|arg| *arg != "--allow-cwd"))
+                    .arg("--");
             }
         }
         command.current_dir(shell.working_dir()).env_clear();
