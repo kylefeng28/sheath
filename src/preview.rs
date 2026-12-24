@@ -11,6 +11,9 @@ pub fn preview(stages: &[Stage], sandbox: Option<&str>) {
     eprintln!("{cyan}── Permissions ─────────────────────────────────{reset}");
     match sandbox {
         Some(label) => eprintln!("  {cyan}sandbox{reset} · {label}"),
+        None if stages[0].origin != Origin::Builtin => {
+            eprintln!("  {cyan}nono launcher{reset} · direct (unsandboxed)")
+        }
         None => eprintln!("  {cyan}shell builtins{reset} · no sandbox"),
     }
     for (index, stage) in stages.iter().enumerate() {

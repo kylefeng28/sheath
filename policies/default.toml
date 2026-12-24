@@ -45,7 +45,7 @@ first_only = true
 caps = []
 
 [[when]]
-tool = ["env", "command", "nice", "nohup", "sudo", "time"]
+tool = ["nono", "env", "command", "nice", "nohup", "sudo", "time"]
 role = "wrapper"
 
 [[when]]
