@@ -145,3 +145,27 @@ tool = ["mv"]
 caps = ["read_meta", "delete_file"]
 destination = ["write_file"]
 flags = "firv"
+
+[sandbox]
+deny_read_write = [
+    "~/.ssh", "~/.gpg", "~/.gnupg", "~/.password-store",
+    "~/Library/Keychains", "~/.local/share/keyrings",
+    "~/.aws", "~/.config/gcloud", "~/.azure",
+    "~/.cargo/credentials.toml", "~/.cargo/credentials", "~/.netrc",
+    "~/.git-credentials", "~/.config/gh",
+    "~/.local/share/fish/fish_history", "~/.zsh_history", "~/.bash_history",
+    "~/Library/Messages",
+    "~/Library/Application Support/Google/Chrome",
+    "~/Library/Application Support/Chromium",
+    "~/Library/Application Support/BraveSoftware",
+    "~/Library/Application Support/Firefox",
+    "~/.config/google-chrome", "~/.config/chromium", "~/.mozilla/firefox",
+    "~/Dropbox", "~/Library/CloudStorage/Dropbox",
+    "~/Finance", "~/Taxes", "~/Medical",
+]
+deny_write = [
+    "~/Documents", "~/Desktop", "~/Downloads",
+    "~/.bashrc", "~/.bash_profile", "~/.zshrc", "~/.zprofile", "~/.profile",
+    "~/.config/fish", "~/.gitconfig", "~/.config/sheath",
+    "/usr/local/bin", "~/.local/bin", "~/.cargo/bin", "~/go/bin", "/opt/homebrew/bin",
+]

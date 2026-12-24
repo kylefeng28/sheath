@@ -1,0 +1,6 @@
+# Copy to ~/.config/sheath/config.toml. Lists extend the built-in policy.
+user_dirs = ["~/.cargo/bin"]
+
+[sandbox]
+deny_read_write = ["~/Private"]
+deny_write = ["~/Projects/archive"]

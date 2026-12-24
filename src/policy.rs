@@ -66,12 +66,19 @@ impl Stage {
     }
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Sandbox {
+    pub deny_read_write: Vec<PathBuf>,
+    pub deny_write: Vec<PathBuf>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct Policy {
+    pub sandbox: Sandbox,
     system_dirs: Vec<PathBuf>,
     user_dirs: Vec<PathBuf>,
-    #[serde(default)]
     user_link_roots: Vec<PathBuf>,
     protected: Vec<PathBuf>,
     pub safe_env: Vec<String>,
@@ -142,7 +149,7 @@ fn home(path: &Path) -> PathBuf {
 }
 
 // Resolve existing parents even for a redirect to a new file.
-fn resolved(path: &Path) -> PathBuf {
+pub(crate) fn resolved(path: &Path) -> PathBuf {
     for ancestor in path.ancestors() {
         if let Ok(base) = ancestor.canonicalize() {
             let rest = path.strip_prefix(ancestor).unwrap();
@@ -158,16 +165,51 @@ fn resolved(path: &Path) -> PathBuf {
 
 impl Policy {
     pub fn load() -> Result<Self, String> {
-        match env::var_os("SHEATH_POLICY") {
-            Some(path) => {
-                Self::parse(&fs::read_to_string(&path).map_err(|e| format!("{path:?}: {e}"))?)
-            }
-            None => Self::parse(include_str!("../policies/default.toml")),
+        let default = include_str!("../policies/default.toml");
+        if let Some(path) = env::var_os("SHEATH_POLICY") {
+            let text = fs::read_to_string(&path).map_err(|e| format!("{path:?}: {e}"))?;
+            return Self::parse(&text);
+        }
+        let path = home(Path::new("~/.config/sheath/config.toml"));
+        if !path.is_absolute() {
+            return Err("HOME must be absolute".into());
+        }
+        match fs::read_to_string(&path) {
+            Ok(text) => Self::merge(default, &text).map_err(|e| format!("{path:?}: {e}")),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Self::parse(default),
+            Err(e) => Err(format!("{path:?}: {e}")),
         }
     }
 
     fn parse(text: &str) -> Result<Self, String> {
-        let mut policy: Self = toml::from_str(text).map_err(|e| e.to_string())?;
+        Self::merge(text, "")
+    }
+
+    fn merge(base: &str, extra: &str) -> Result<Self, String> {
+        let mut policy: Self = toml::from_str(base).map_err(|e| e.to_string())?;
+        let mut user: Self = toml::from_str(extra).map_err(|e| e.to_string())?;
+        if policy.sandbox.deny_read_write.is_empty() && policy.sandbox.deny_write.is_empty() {
+            // Preserve protection for older full profiles without a sandbox section.
+            policy.sandbox = toml::from_str::<Self>(include_str!("../policies/default.toml"))
+                .map_err(|e| e.to_string())?
+                .sandbox;
+        }
+        policy.system_dirs.extend(user.system_dirs);
+        policy.user_dirs.extend(user.user_dirs);
+        policy.user_link_roots.extend(user.user_link_roots);
+        policy.safe_env.extend(user.safe_env);
+        policy.protected.extend(user.protected);
+        policy
+            .sandbox
+            .deny_read_write
+            .extend(user.sandbox.deny_read_write);
+        policy.sandbox.deny_write.extend(user.sandbox.deny_write);
+        policy
+            .protected
+            .extend(policy.sandbox.deny_read_write.iter().cloned());
+        policy.roles.extend(user.roles);
+        user.when.append(&mut policy.when);
+        policy.when = user.when;
         for rule in &policy.when {
             match (&rule.role, &rule.caps) {
                 (Some(role), None)
@@ -187,6 +229,8 @@ impl Policy {
             .chain(&mut policy.user_dirs)
             .chain(&mut policy.user_link_roots)
             .chain(&mut policy.protected)
+            .chain(&mut policy.sandbox.deny_read_write)
+            .chain(&mut policy.sandbox.deny_write)
         {
             *dir = home(dir);
             if !dir.is_absolute() {
@@ -366,5 +410,38 @@ mod tests {
         assert!(requests[0].protected);
         assert!(!p.access(cwd, ReadFile, Some("/etcetera")).protected);
         assert_eq!(p.origin(Path::new("/bin/ls")), Origin::System);
+    }
+
+    #[test]
+    fn user_policy_is_additive_and_specific_rules_win() {
+        let extra = r#"
+user_dirs = ["~/.cargo/bin"]
+[roles]
+local = ["read_meta"]
+[[when]]
+tool = ["cat"]
+role = "local"
+[sandbox]
+deny_read_write = ["~/private"]
+deny_write = ["/sample"]
+"#;
+        let p = Policy::merge(DEFAULT, extra).unwrap();
+        let cargo = home(Path::new("~/.cargo/bin"));
+        assert!(!Policy::parse(DEFAULT).unwrap().user_dirs.contains(&cargo));
+        assert!(p.user_dirs.contains(&cargo));
+        assert!(p.user_dirs.contains(&PathBuf::from("/opt/homebrew/bin")));
+        assert!(p.sandbox.deny_write.contains(&PathBuf::from("/sample")));
+        assert!(
+            p.sandbox
+                .deny_write
+                .contains(&home(Path::new("~/Documents")))
+        );
+        assert!(
+            p.sandbox
+                .deny_read_write
+                .contains(&home(Path::new("~/private")))
+        );
+        assert_eq!(p.classify(Path::new("/"), "cat", &[]).1[0].cap, ReadMeta);
+        assert!(Policy::merge(DEFAULT, "[sandbox]\ndeny_writes = []").is_err());
     }
 }
