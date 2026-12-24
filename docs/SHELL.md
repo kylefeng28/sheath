@@ -108,13 +108,14 @@ nono run --silent -p git --allow-cwd -- git status
 Every nono launch includes `--allow-cwd`, including builtins, pipelines
 and one-time selections. This grants access to the working directory.
 
-**Ctrl-X Ctrl-P** opens a numbered menu without executing or discarding the line.
+**Ctrl-X Ctrl-P** opens the picker without executing the line. Use **↑/↓**
+to move and **Enter** to apply the highlighted choice.
 
 1. **Default** uses your configured rules.
-2. **nono** asks for a profile and additional flags. Leave both blank to
-   request plain `nono run --silent`. For example, enter `--read "/some path"`
-   to pass two arguments. Quoting is supported. Variables and shell commands
-   aren't expanded. Omit the final `--` and program.
+2. **nono** with an empty field uses `nono run --silent --allow-cwd` with
+   nono's default profile. To override it, type `-p myprofile --read "/some path"`
+   while nono is selected. Quoted values stay together. Variables and shell
+   commands aren't expanded. Omit the final `--` and program.
 3. **Seatbelt** selects the built-in macOS fallback.
 
 Ctrl-C cancels the menu. The original cursor position is restored. The
