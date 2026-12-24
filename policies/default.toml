@@ -230,7 +230,7 @@ deny_read_write = [
     "~/.aws", "~/.config/gcloud", "~/.azure",
     "~/.cargo/credentials.toml", "~/.cargo/credentials", "~/.netrc",
     "~/.git-credentials", "~/.config/gh",
-    "~/.local/share/fish/fish_history", "~/.zsh_history", "~/.bash_history",
+    "~/.local/share/fish/fish_history", "~/.sheath_history", "~/.zsh_history", "~/.bash_history",
     "~/Library/Messages",
     "~/Library/Application Support/Google/Chrome",
     "~/Library/Application Support/Chromium",

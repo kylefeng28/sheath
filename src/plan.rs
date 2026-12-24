@@ -8,19 +8,27 @@ use brush_parser::word::{
 };
 
 use crate::policy::{Cap, Origin, Policy, Stage};
-use std::{env, fs, os::unix::fs::PermissionsExt, path::PathBuf};
+use std::{
+    env, fs,
+    os::unix::fs::PermissionsExt,
+    path::{Path, PathBuf},
+};
 
 pub fn lookup(shell: &Shell, name: &str) -> Option<PathBuf> {
+    let path = shell.env().get_str("PATH", shell).unwrap_or_default();
+    resolve(shell.working_dir(), &path, name)
+}
+
+pub fn resolve(cwd: &Path, path: &str, name: &str) -> Option<PathBuf> {
     let executable = |path: &PathBuf| {
         fs::metadata(path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
     };
     if name.contains('/') {
-        let path = shell.absolute_path(name);
+        let path = cwd.join(name);
         return executable(&path).then_some(path);
     }
-    let path = shell.env().get_str("PATH", shell)?;
-    env::split_paths(path.as_ref())
-        .map(|dir| shell.absolute_path(dir.join(name)))
+    env::split_paths(path)
+        .map(|dir| cwd.join(dir).join(name))
         .find(executable)
 }
 
