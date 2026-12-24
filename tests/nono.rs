@@ -248,3 +248,50 @@ sandbox = { type = "nono" }
     );
     assert!(args.is_empty());
 }
+
+#[test]
+fn manual_launcher_receives_only_the_supplied_arguments() {
+    let f = Fixture::new("manual", "");
+    let (_, err, args) = f.run("nono run -p myprofile -- echo 'two words'\n");
+    assert_eq!(
+        args, "<run>\n<-p>\n<myprofile>\n<-->\n<echo>\n<two words>\n",
+        "{err}"
+    );
+    assert!(
+        err.contains("direct (unsandboxed)") && !err.contains("Run?"),
+        "{err}"
+    );
+}
+
+#[test]
+fn manual_launcher_does_not_exempt_pipelines_or_redirections() {
+    let f = Fixture::new("standalone", "");
+    let (_, err, args) = f.run("nono --help | cat\nnono --help > ~/output\n");
+    assert_eq!(err.matches("run nono standalone").count(), 2);
+    assert!(args.is_empty() && !f.0.join("output").exists());
+}
+
+#[test]
+fn nono_127_is_reported_for_direct_worker_and_manual_runs() {
+    let f = Fixture::new("status", "");
+    fs::write(f.0.join("bin/nono"), "#!/bin/sh\nexit 127\n").unwrap();
+    let (out, err, _) = f.run(
+        "ls\nif git status; then echo wrong; else echo wrong; fi\nnono --help\necho continued\n",
+    );
+    assert_eq!(
+        err.matches("nono sandbox failed (exit 127)").count(),
+        3,
+        "{err}"
+    );
+    assert_eq!(out, "continued\n");
+}
+
+#[test]
+fn untrusted_copy_cannot_claim_the_manual_launcher_exemption() {
+    let f = Fixture::new("untrusted", "");
+    fs::copy(f.0.join("bin/nono"), f.0.join("nono")).unwrap();
+    let (_, err, args) = f.run("~/nono --help\n");
+    assert!(err.contains("untrusted nono launcher"), "{err}");
+    assert!(args.is_empty());
+    fs::remove_file(f.0.join("nono")).unwrap();
+}

@@ -179,8 +179,28 @@ async fn run(
             plan::InspectError::Missing(message) => (127, message),
             plan::InspectError::Invalid(message) => (2, message),
         })?;
-    // Keep a pipeline together. Only pure builtin pipelines can run locally.
-    let mut launcher = if stages.iter().all(builtins::runs_in_shell) {
+    // Never extend the launcher's exemption to a redirect or another stage.
+    let manual = stages
+        .iter()
+        .any(|s| s.executable.file_name().is_some_and(|name| name == "nono"));
+    if manual {
+        if stages.len() != 1 || stages[0].access.iter().any(|a| a.redirect) {
+            return Err((
+                2,
+                "run nono standalone and put pipelines or redirects inside its sandbox".into(),
+            ));
+        }
+        if !matches!(
+            stages[0].origin,
+            policy::Origin::System | policy::Origin::User
+        ) {
+            return Err((
+                1,
+                format!("untrusted nono launcher {:?}", stages[0].executable),
+            ));
+        }
+    }
+    let mut launcher = if manual || stages.iter().all(builtins::runs_in_shell) {
         None
     } else {
         Some(sandbox::Launcher::select(policy, shell, &stages, choice).map_err(|e| (1, e))?)
@@ -189,10 +209,14 @@ async fn run(
         &stages,
         launcher.as_ref().map(sandbox::Launcher::label).as_deref(),
     );
-    if stages
-        .iter()
-        .any(|stage| stage.needs_confirmation(launcher.is_some()))
-    {
+    let confirm_required = if manual {
+        stages[0].always_prompt
+    } else {
+        stages
+            .iter()
+            .any(|stage| stage.needs_confirmation(launcher.is_some()))
+    };
+    if confirm_required {
         let confirm = if launcher.is_some() {
             "Run? [N] no (default) / [y] sandbox / [U] unsandboxed > "
         } else {
@@ -216,11 +240,13 @@ async fn run(
             .run_program(program, &params)
             .await
             .map_err(|e| (1, e.to_string()))?;
-        return Ok(result.exit_code.into());
+        return check_status(result.exit_code.into(), manual);
     };
     let status = launcher
         .run(&policy.sandbox, shell, &stages, &program, condition)
         .map_err(|e| (1, format!("sandbox: {e}")))?;
+
+    check_status(status, launcher.is_nono())?;
 
     // A worker can't change its parent's directory. Mirror only a successful
     // standalone builtin, never a pipeline stage or external program named cd.
@@ -233,6 +259,17 @@ async fn run(
         shell
             .set_working_dir(path)
             .map_err(|e| (1, e.to_string()))?;
+    }
+    Ok(status)
+}
+
+fn check_status(status: u8, nono: bool) -> Result<u8, (u8, String)> {
+    if nono && status == 127 {
+        return Err((
+            127,
+            "nono sandbox failed (exit 127). Check the profile, permissions and command path."
+                .into(),
+        ));
     }
     Ok(status)
 }

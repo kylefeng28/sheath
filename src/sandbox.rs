@@ -154,6 +154,10 @@ impl Launcher {
         })
     }
 
+    pub fn is_nono(&self) -> bool {
+        matches!(self.backend, Backend::Nono { .. })
+    }
+
     pub fn label(&self) -> String {
         self.backend.label()
     }
@@ -196,7 +200,7 @@ impl Launcher {
         // Conditions need the worker handshake to distinguish sandbox startup
         // failure from a normal false result.
         if !condition
-            && matches!(self.backend, Backend::Nono { .. })
+            && self.is_nono()
             && let [stage] = stages
             && stage.origin != Origin::Builtin
             && !stage.access.iter().any(|a| a.redirect)
@@ -223,6 +227,10 @@ impl Launcher {
             .and_then(|_| writer.read_exact(&mut [0]));
         drop(writer);
         let status = child.wait()?;
+        // nono can fail before the worker acknowledges the program.
+        if self.is_nono() && status.code() == Some(127) {
+            return Ok(127);
+        }
         ready.map_err(|e| io::Error::other(format!("worker failed to start: {e}")))?;
         Ok(exit_code(status))
     }
