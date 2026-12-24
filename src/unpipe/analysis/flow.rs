@@ -1,7 +1,7 @@
 //! Bounded symbolic execution. Values are data, never source for another shell.
 use super::{Plan, Risk::*, excerpt};
 use crate::{
-    analysis::{self, Call},
+    analysis::{self, Call, Cap, Reason},
     policy::Policy,
 };
 use brush_core::Shell;
@@ -446,9 +446,10 @@ impl Walker<'_> {
         let mut result = Value::default();
         for part in parts {
             let value = match &part.piece {
-                WordPiece::Text(t)
-                | WordPiece::SingleQuotedText(t)
-                | WordPiece::EscapeSequence(t) => Value::literal(t),
+                WordPiece::Text(t) | WordPiece::SingleQuotedText(t) => Value::literal(t),
+                // Brush keeps the escape prefix in the AST. The shared decoder
+                // expects argv, e.g. a literal semicolon terminating find -exec.
+                WordPiece::EscapeSequence(t) => Value::literal(t.strip_prefix('\\').unwrap_or(t)),
                 WordPiece::DoubleQuotedSequence(v) | WordPiece::GettextDoubleQuotedSequence(v) => {
                     self.parts(v, ctx)
                 }
@@ -697,12 +698,8 @@ impl Walker<'_> {
                 ctx.conditional,
             );
         }
-        if tool.symbolic
-            || (command.contains('/')
-                && !["/bin/", "/usr/bin/", "/sbin/", "/usr/sbin/"]
-                    .iter()
-                    .any(|p| command.strip_prefix(p) == Some(name)))
-        {
+        let rules = Policy::installer_rules();
+        if tool.symbolic || rules.tool_name(&command).is_none() {
             self.plan
                 .action(High, "execute", &text, ctx.conditional || tool.symbolic);
             return Output::default();
@@ -737,15 +734,55 @@ impl Walker<'_> {
         let a = a.as_slice();
         let symbolic: Vec<_> = values.iter().map(|v| !v.known()).collect();
         let result = analysis::analyze(
-            Policy::installer_rules(),
+            rules,
             Call {
                 tool: name,
                 args: a,
                 symbolic: &symbolic,
             },
         );
-        if let Some(output) = self.apply(&result, &text, ctx) {
+        if let Some(output) = self.apply(&result, &input, &text, ctx) {
             return output;
+        }
+        // Plain TOML groups need no second option parser. Only the rendering
+        // and data-flow consequences of their capabilities are specific to Unpipe.
+        self.inventory(&result, false);
+        let has = |cap| result.effects.iter().any(|(c, _)| *c == cap);
+        let unsupported = result
+            .uncertainty
+            .iter()
+            .any(|r| matches!(r, Reason::Unsupported | Reason::Ambiguous));
+        if unsupported {
+            self.plan
+                .action(High, "options require review", &text, ctx.conditional);
+        }
+        if let Some(path) = dest {
+            self.plan.action(
+                Medium,
+                "write filtered output",
+                &format!("{text} -> {path}"),
+                ctx.conditional,
+            );
+            return Output::default();
+        }
+        if !result.effects.is_empty()
+            && result.effects.iter().all(|(cap, _)| cap.read_only())
+            && name != "cut"
+        {
+            let mut value = Value {
+                source: input.source,
+                ..Value::unknown("runtime")
+            };
+            for &(_, target) in &result.effects {
+                if let analysis::Target::Path(file) = target {
+                    let path = self.scope.path(file);
+                    value.source = Some(self.downloads.get(&path).cloned().unwrap_or(path));
+                }
+            }
+            return Output::data(value);
+        }
+        if unsupported && result.effects.is_empty() {
+            return Output::data(Value::unknown("runtime"));
         }
         let last = a.last().copied().unwrap_or("");
         let mut rendered = text.clone();
@@ -798,12 +835,7 @@ impl Walker<'_> {
                 }
                 return Output::default();
             }
-            "awk" | "gawk" | "mawk" => return self.awk(a, input, ctx),
-            "fold" | "cat" | "head" | "tail" | "grep" | "wc" | "df" | "readlink" | "lsof"
-                if dest.is_none() =>
-            {
-                return self.inspect_files(name, a, input, ctx);
-            }
+            "lsof" => return self.inspect_open_files(a, ctx),
             "lockf" | "flock"
                 if a.len() == 1 && !last.is_empty() && last.bytes().all(|b| b.is_ascii_digit()) =>
             {
@@ -831,21 +863,7 @@ impl Walker<'_> {
             }
             "true" => return Output::test(true),
             "false" => return Output::test(false),
-            "command" if matches!(a, ["-v" | "-V", _]) => {
-                if !last.contains('/') && crate::plan::lookup(self.shell, last).is_some() {
-                    return Output::test(true);
-                }
-                return Output::default();
-            }
             "[" | "test" => return self.test(&values, ctx),
-            "uname" => {
-                let value = match a {
-                    [] | ["-s"] => os(),
-                    ["-m"] => arch(),
-                    _ => "⟦runtime⟧",
-                };
-                return Output::data(Value::literal(value));
-            }
             "pwd" => return Output::data(Value::literal(&self.scope.cwd)),
             "id" if a == ["-u"] => return Output::data(Value::unknown("runtime")),
             "stty" if a == ["sane"] => return Output::default(),
@@ -867,19 +885,6 @@ impl Walker<'_> {
                 return Output::data(value);
             }
             "echo" | "printf" => return Output::default(),
-            "curl" | "wget" => return self.download(name, a, ctx),
-            "sha256sum" | "shasum"
-                if matches!((name, a), ("sha256sum", [_]) | ("shasum", ["-a", "256", _]))
-                    && !last.starts_with('-') =>
-            {
-                let file = self.scope.path(last);
-                self.plan.reads.insert(file.clone());
-                return Output::data(Value {
-                    digest: Some(file),
-                    ..Value::unknown("runtime")
-                });
-            }
-            "sed" | "jq" => return self.filter(name, &args, input, ctx),
             "cut" | "tr" if piped => {
                 if name == "cut" && input.digest.is_some() && a.contains(&"-f1") {
                     return Output::data(input);
@@ -889,13 +894,10 @@ impl Walker<'_> {
                     ..Value::unknown("runtime")
                 };
                 if name == "tr" && a == ["[:upper:]", "[:lower:]"] {
+                    value.symbolic = input.symbolic;
                     value.text = input.text.to_ascii_lowercase();
                 }
                 return Output::data(value);
-            }
-            "head" if dest.is_some() => {
-                rendered = format!("{text} -> {}", dest.unwrap());
-                (Medium, "write filtered output")
             }
             "zstd" if a.contains(&"-d") => {
                 rendered = format!(
@@ -908,25 +910,22 @@ impl Walker<'_> {
                 rendered = a.join(" ");
                 (High, "execute")
             }
-            "rm" | "unlink" | "rmdir" => {
+            _ if has(Cap::DeleteFile) || has(Cap::DeleteDir) => {
                 if self.scope.cwd != "$PWD" {
-                    rendered = std::iter::once(name.to_string())
-                        .chain(a.iter().map(|s| {
-                            if s.starts_with('-') {
-                                s.to_string()
-                            } else {
-                                self.scope.path(s)
-                            }
-                        }))
-                        .collect::<Vec<_>>()
-                        .join(" ");
-                }
-                for f in a.iter().filter(|s| !s.starts_with('-')) {
-                    self.plan.removes.insert(self.scope.path(f));
+                    rendered = format!("{text} (in {})", self.scope.cwd);
                 }
                 (High, "remove files")
             }
-            "cp" | "mv" | "ln" if self.transfer(name, a, ctx) => return Output::default(),
+            _ if has(Cap::CreateDir) => (Low, "create directory"),
+            _ if has(Cap::AppendFile) => (Medium, "append file"),
+            _ if has(Cap::WriteFile) => {
+                if self.scope.cwd != "$PWD" {
+                    rendered = format!("{text} (in {})", self.scope.cwd);
+                }
+                (Medium, "modify files")
+            }
+            _ if has(Cap::Network) => (High, "network request"),
+            "ln" if self.link(a, ctx) => return Output::default(),
             "tar" => {
                 if let ["-xzf" | "-xf" | "xzf" | "xf", file, "-C", dir] = a {
                     let archive = self.scope.path(file);
@@ -956,25 +955,16 @@ impl Walker<'_> {
                 }
                 (Medium, "change permissions")
             }
-            "mkdir" => {
-                let mut words = a.iter().copied();
-                while let Some(arg) = words.next() {
-                    if arg == "-m" {
-                        words.next();
-                    } else if !arg.starts_with('-') {
-                        self.plan.dirs.insert(self.scope.path(arg));
-                    }
-                }
-                (Low, "create directory")
-            }
             "sh" | "bash" | "dash" | "zsh" | "ksh" | "ash" if piped => {
                 (High, "execute piped script")
             }
-            "sudo" | "doas" | "su" => (High, "privilege escalation"),
+            _ if has(Cap::RunScript) => (High, "execute code"),
+            _ if has(Cap::RunCommand) => (High, "launch another command"),
+            "doas" | "su" => (High, "privilege escalation"),
             "eval" | "source" | "." | "trap" | "sh" | "bash" | "python" | "python3" | "node" => {
                 (High, "execute code")
             }
-            "cp" | "mv" | "install" | "ln" | "touch" | "tee" => {
+            "install" | "ln" => {
                 if !last.is_empty() && !last.starts_with('-') {
                     let path = self.scope.path(last);
                     self.plan.writes.insert(path.clone());
@@ -989,13 +979,9 @@ impl Walker<'_> {
             "apt" | "apt-get" | "dnf" | "yum" | "brew" | "npm" | "pip" | "cargo" => {
                 (High, "package manager")
             }
-            "sha256sum" | "shasum" | "openssl" | "gpg" => {
-                (Medium, "checksum or cryptographic operation")
-            }
-            "cat" | "head" | "tail" | "grep" | "wc" | "cut" | "tr" | "dirname" => {
-                (Low, "read or inspect")
-            }
-            _ if command.contains('/') || command.contains('⟦') => (High, "execute"),
+            "openssl" | "gpg" => (Medium, "checksum or cryptographic operation"),
+            "cut" | "tr" | "dirname" => (Low, "read or inspect"),
+            _ if result.uncertainty.is_empty() => return Output::data(Value::unknown("runtime")),
             _ => (High, "execute or unknown command"),
         };
         self.plan.action(

@@ -2,6 +2,7 @@
 use crate::sandbox::Backend;
 use serde::Deserialize;
 use std::collections::BTreeMap;
+mod filters;
 mod operands;
 mod posix;
 pub use operands::Syntax;
@@ -22,6 +23,7 @@ pub enum Cap {
     RunScript,
     SetEnv,
     Signal,
+    SetClock,
     Unknown,
 }
 
@@ -132,8 +134,28 @@ impl Rule {
 
 #[derive(Clone, Copy)]
 pub struct Rules<'a> {
+    pub system_dirs: &'a [std::path::PathBuf],
     pub roles: &'a BTreeMap<String, Vec<Cap>>,
     pub when: &'a [Rule],
+}
+
+impl Rules<'_> {
+    // Lexical hint for script and child analysis only. Trust for actual
+    // execution is determined separately after the REPL resolves the binary.
+    pub fn tool_name(self, command: &str) -> Option<&str> {
+        match command.rsplit_once('/') {
+            None => Some(command),
+            Some((directory, name))
+                if self
+                    .system_dirs
+                    .iter()
+                    .any(|dir| dir.to_str() == Some(directory)) =>
+            {
+                Some(name)
+            }
+            _ => None,
+        }
+    }
 }
 
 /// Text is for rendering and literal operands. A symbolic option, program or
@@ -177,6 +199,13 @@ pub enum Reason {
     Platform,
 }
 
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub enum TempParent<'a> {
+    Implicit,
+    System,
+    Path(&'a str),
+}
+
 #[derive(Debug, PartialEq, Eq, Default)]
 pub enum Op<'a> {
     #[default]
@@ -190,12 +219,34 @@ pub enum Op<'a> {
     Temp {
         directory: bool,
         dry_run: bool,
-        parent: Option<&'a str>,
+        parent: TempParent<'a>,
         template: Option<&'a str>,
     },
     Find,
     Cd,
-    Wrapper,
+    Wrapper {
+        elevated: bool,
+    },
+    Lookup(&'a str),
+    Transfer {
+        from: &'a str,
+        to: &'a str,
+        moving: bool,
+    },
+    HostOs,
+    HostArch,
+    Runtime,
+    Digest(&'a str),
+    Download {
+        url: Option<&'a str>,
+        output: Option<&'a str>,
+        upload: bool,
+    },
+    Filter {
+        syntax: Syntax,
+        programs: Vec<&'a str>,
+        inplace: bool,
+    },
 }
 
 #[derive(Debug, PartialEq, Eq, Default)]
@@ -254,7 +305,7 @@ pub fn analyze<'a>(rules: Rules<'a>, call: Call<'a>) -> Analysis<'a> {
 
 fn decode<'a>(rules: Rules<'a>, call: Call<'a>, depth: usize) -> Analysis<'a> {
     let mut out = Analysis::default();
-    if depth > 6 {
+    if depth > 6 || (!call.symbolic.is_empty() && call.symbolic.len() != call.args.len()) {
         out.unsure(Reason::Ambiguous);
         return out;
     }
@@ -277,6 +328,7 @@ fn decode<'a>(rules: Rules<'a>, call: Call<'a>, depth: usize) -> Analysis<'a> {
     };
     let parsed = match rule.syntax {
         Some(Syntax::Basename) => {
+            out.op = Op::Runtime;
             let words = args.strip_prefix(&["--"]).unwrap_or(args);
             match words {
                 ["-s", suffix, path] if call.known(0) => out.op = Op::Basename(path, suffix),
@@ -297,26 +349,85 @@ fn decode<'a>(rules: Rules<'a>, call: Call<'a>, depth: usize) -> Analysis<'a> {
             out.stat(call);
             return out;
         }
+        Some(Syntax::Grep) => {
+            out.grep(rule, call);
+            return out;
+        }
         Some(Syntax::Cd) => {
             out.op = Op::Cd;
-            rule.operands(args).map(|paths| (paths, None))
+            rule.operands(args)
         }
         Some(Syntax::Find) => {
             out.find(rules, rule, caps, call, depth);
+            return out;
+        }
+        Some(Syntax::Lookup) => {
+            out.op = match args {
+                [_, tool] if call.known(0) && call.known(1) => Op::Lookup(tool),
+                _ => Op::Runtime,
+            };
             return out;
         }
         Some(Syntax::Wrapper) => {
             out.wrapper(rules, call, depth);
             return out;
         }
-        Some(Syntax::Ps | Syntax::Kill | Syntax::Shift | Syntax::Mktemp) => {
-            out.posix(rule.syntax.unwrap(), call);
+        Some(syntax @ (Syntax::Ps | Syntax::Kill | Syntax::Shift | Syntax::Mktemp)) => {
+            out.posix(syntax, call);
             return out;
         }
-        Some(syntax) => syntax.parse(args),
-        None => rule.operands(args).map(|paths| (paths, None)),
+        Some(Syntax::Download) => {
+            out.download(call);
+            return out;
+        }
+        Some(Syntax::Uname) => {
+            out.op = match args {
+                [] | ["-s"] if call.known(0) => Op::HostOs,
+                ["-m"] if call.known(0) => Op::HostArch,
+                [flags]
+                    if flags.starts_with('-')
+                        && flags[1..].chars().all(|c| "asnrvmpio".contains(c)) =>
+                {
+                    Op::Runtime
+                }
+                _ => {
+                    out.unsure(Reason::Unsupported);
+                    Op::Runtime
+                }
+            };
+            return out;
+        }
+        Some(Syntax::Digest) => {
+            let files = match (call.tool, args) {
+                ("shasum", ["-a", "256", files @ ..]) if call.known(0) && call.known(1) => files,
+                (_, args) => args,
+            };
+            out.op = Op::Runtime;
+            if files.iter().any(|s| s.starts_with('-') && *s != "-") {
+                out.unsure(Reason::Unsupported);
+            } else {
+                out.paths(Cap::ReadFile, files, rule);
+                if let [file] = files
+                    && *file != "-"
+                    && (call.tool == "sha256sum" || files.len() != args.len())
+                {
+                    out.op = Op::Digest(file);
+                }
+            }
+            return out;
+        }
+        Some(syntax @ (Syntax::Sed | Syntax::Awk | Syntax::Jq)) => {
+            out.filter(syntax, call, rule);
+            return out;
+        }
+        None => rule.operands(args),
     };
-    let Ok((mut paths, extra)) = parsed else {
+    let Ok(mut paths) = parsed else {
+        for &cap in caps {
+            if !cap.read_only() {
+                out.effects.push((cap, Target::None));
+            }
+        }
         out.unsure(Reason::Unsupported);
         return out;
     };
@@ -327,9 +438,19 @@ fn decode<'a>(rules: Rules<'a>, call: Call<'a>, depth: usize) -> Analysis<'a> {
         };
         out.effects
             .extend(dest.iter().map(|&cap| (cap, Target::Path(last))));
+        if sources.is_empty() {
+            out.unsure(Reason::Ambiguous);
+        }
+        if let [from] = sources {
+            out.op = Op::Transfer {
+                from,
+                to: last,
+                moving: caps.contains(&Cap::DeleteFile),
+            };
+        }
         paths = sources;
     }
-    for cap in caps.iter().copied().chain(extra) {
+    for &cap in caps {
         out.paths(cap, paths, rule);
     }
     out

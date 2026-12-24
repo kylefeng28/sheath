@@ -1,0 +1,272 @@
+use super::{Analysis, Call, Cap, Op, Reason, Rule, Syntax, Target};
+
+impl<'a> Analysis<'a> {
+    pub(super) fn grep(&mut self, rule: &'a Rule, call: Call<'a>) {
+        let mut args = call.args;
+        let mut pattern = false;
+        while let Some((&arg, rest)) = args.split_first() {
+            if !arg.starts_with('-') || arg == "-" {
+                break;
+            }
+            args = rest;
+            match arg {
+                "--" => break,
+                "-e" | "--regexp" | "-f" | "--file" => {
+                    let Some((&operand, rest)) = args.split_first() else {
+                        self.unsure(Reason::Ambiguous);
+                        return;
+                    };
+                    if matches!(arg, "-f" | "--file") {
+                        self.paths(Cap::ReadFile, &[operand], rule);
+                    }
+                    args = rest;
+                    pattern = true;
+                }
+                s if s[1..]
+                    .chars()
+                    .all(|c| c == 'a' || rule.flags.as_deref().is_some_and(|f| f.contains(c))) => {}
+                _ => self.unsure(Reason::Unsupported),
+            }
+        }
+        if !pattern {
+            let Some((_, rest)) = args.split_first() else {
+                self.unsure(Reason::Ambiguous);
+                return;
+            };
+            args = rest;
+        }
+        self.paths(Cap::ReadFile, args, rule);
+    }
+
+    pub(super) fn filter(&mut self, syntax: Syntax, call: Call<'a>, rule: &'a Rule) {
+        let args = call.args;
+        let mut programs = vec![];
+        let mut inplace = false;
+        let mut external = false;
+        let mut i = 0;
+        'options: while let Some(&arg) = args.get(i) {
+            if !call.known(i) || !arg.starts_with('-') || arg == "-" {
+                break;
+            }
+            i += 1;
+            if arg == "--" {
+                break;
+            }
+            match (syntax, arg) {
+                (Syntax::Sed, "--in-place") | (Syntax::Awk, "--include=inplace") => {
+                    inplace = true;
+                    continue;
+                }
+                (Syntax::Sed, s) if s.starts_with("--in-place=") => {
+                    inplace = true;
+                    continue;
+                }
+                _ => {}
+            }
+            let mut flags = arg[1..].chars();
+            while let Some(flag) = flags.next() {
+                match (syntax, flag) {
+                    (Syntax::Sed, 'n' | 'E' | 'r' | 's' | 'u' | 'z')
+                    | (Syntax::Jq, 'r' | 'c' | 'e' | 'M' | 's') => {}
+                    (Syntax::Sed, 'i' | 'I') => {
+                        inplace = true;
+                        if flags.as_str().is_empty()
+                            && args
+                                .get(i)
+                                .is_some_and(|s| s.is_empty() || s.starts_with('.'))
+                        {
+                            i += 1;
+                        }
+                        continue 'options;
+                    }
+                    (Syntax::Awk, 'F' | 'v' | 'i')
+                    | (_, 'f')
+                    | (Syntax::Sed | Syntax::Awk, 'e') => {
+                        let (value, known) = if flags.as_str().is_empty() {
+                            let Some(&value) = args.get(i) else {
+                                self.unsure(Reason::Ambiguous);
+                                break 'options;
+                            };
+                            i += 1;
+                            (value, call.known(i - 1))
+                        } else {
+                            (flags.as_str(), true)
+                        };
+                        match flag {
+                            'i' if known && value == "inplace" => inplace = true,
+                            'i' | 'f' => {
+                                self.effects.push((Cap::ReadFile, Target::Path(value)));
+                                external = true;
+                            }
+                            'e' => {
+                                if !known {
+                                    self.unsure(Reason::Ambiguous);
+                                }
+                                programs.push(value);
+                            }
+                            _ => {}
+                        }
+                        continue 'options;
+                    }
+                    _ => {
+                        self.unsure(Reason::Unsupported);
+                        break 'options;
+                    }
+                }
+            }
+        }
+        if !external && programs.is_empty() {
+            if let Some(&expr) = args.get(i) {
+                if !call.known(i) {
+                    self.unsure(Reason::Ambiguous);
+                }
+                programs.push(expr);
+                i += 1;
+            } else {
+                self.unsure(Reason::Ambiguous);
+            }
+        }
+        let files = &args[i..];
+        if files.iter().any(|s| s.starts_with('-') && *s != "-") {
+            self.unsure(Reason::Ambiguous);
+        }
+        self.paths(Cap::ReadFile, files, rule);
+        if inplace {
+            self.paths(Cap::WriteFile, files, rule);
+        }
+        if external
+            || self.uncertainty.iter().any(|r| *r != Reason::Runtime)
+            || programs.iter().any(|expr| match syntax {
+                Syntax::Sed => !passive_sed(expr),
+                Syntax::Awk => active_awk(expr),
+                Syntax::Jq => {
+                    expr.starts_with('-')
+                        || expr.contains("include ")
+                        || expr.contains("import ")
+                        || expr.contains("env")
+                }
+                _ => unreachable!(),
+            })
+        {
+            self.effects.push((Cap::RunScript, Target::None));
+        }
+        self.op = Op::Filter {
+            syntax,
+            programs,
+            inplace,
+        };
+    }
+
+    pub(super) fn download(&mut self, call: Call<'a>) {
+        self.effects.push((Cap::Network, Target::None));
+        let (mut url, mut output, mut upload) = (None, None, false);
+        let mut words = call.args.iter().copied().enumerate();
+        while let Some((i, arg)) = words.next() {
+            if !call.known(i) {
+                if arg.starts_with('-') || url.replace(arg).is_some() {
+                    self.unsure(Reason::Ambiguous);
+                }
+                continue;
+            }
+            match (call.tool, arg) {
+                ("curl", "--connect-timeout" | "--max-time" | "-m" | "--retry")
+                | ("wget", "-t" | "-T" | "--timeout" | "--tries") => {
+                    if words.next().is_none() {
+                        self.unsure(Reason::Ambiguous);
+                    }
+                }
+                ("curl", "-o" | "--output") | ("wget", "-O" | "--output-document") => {
+                    let Some((_, path)) = words.next() else {
+                        self.unsure(Reason::Ambiguous);
+                        break;
+                    };
+                    if output.replace(path).is_some() {
+                        self.unsure(Reason::Ambiguous);
+                    }
+                    if path != "-" {
+                        self.effects.push((Cap::WriteFile, Target::Path(path)));
+                    }
+                }
+                ("curl", "-T" | "-d" | "-F" | "--data" | "--upload-file" | "--data-binary")
+                | ("wget", "--post-file" | "--post-data") => {
+                    upload = true;
+                    let Some((_, data)) = words.next() else {
+                        self.unsure(Reason::Ambiguous);
+                        break;
+                    };
+                    let path = match arg {
+                        "-T" | "--upload-file" | "--post-file" => Some(data),
+                        "-F" => data.split_once("=@").map(|(_, path)| path),
+                        _ => data.strip_prefix('@'),
+                    };
+                    if let Some(path) = path {
+                        self.effects.push((
+                            Cap::ReadFile,
+                            if path == "-" {
+                                Target::Stdin
+                            } else {
+                                Target::Path(path)
+                            },
+                        ));
+                    }
+                }
+                (_, s) if s.starts_with("https://") || s.starts_with("http://") => {
+                    if url.replace(s).is_some() {
+                        self.unsure(Reason::Ambiguous);
+                    }
+                }
+                ("curl", s)
+                    if s.starts_with('-') && s[1..].chars().all(|c| "fsSLq".contains(c)) => {}
+                ("wget", "-q" | "--quiet") => {}
+                _ => self.unsure(Reason::Unsupported),
+            }
+        }
+        if url.is_none() {
+            self.unsure(Reason::Ambiguous);
+        }
+        self.op = Op::Download {
+            url,
+            output: output.filter(|s| *s != "-"),
+            upload,
+        };
+    }
+}
+
+fn active_awk(program: &str) -> bool {
+    let code = program.replace("\\\n", "");
+    code.split("system")
+        .skip(1)
+        .any(|tail| tail.trim_start().starts_with('('))
+        || code.contains("getline")
+        || code.contains("@load")
+        || code.contains("@include")
+        || code.replace("||", "").contains('|')
+        || code.split(';').any(|line| {
+            line.split_once("print")
+                .is_some_and(|(_, tail)| tail.contains('>'))
+        })
+}
+
+// Keep ambiguous programs visible. In particular, substitution flags may
+// execute commands or write files even with a non-slash delimiter.
+fn passive_sed(arg: &str) -> bool {
+    if matches!(arg, "-e" | "-E" | "-n" | "-r") {
+        return true;
+    }
+    arg.split(';').all(|cmd| {
+        let cmd = cmd.trim();
+        if let Some(expr) = cmd.strip_prefix('s') {
+            let Some(delimiter) = expr.chars().next() else {
+                return false;
+            };
+            let parts: Vec<_> = expr.split(delimiter).collect();
+            return parts.len() == 4
+                && parts[3].chars().all(|c| "gpIi0123456789".contains(c))
+                && !expr.contains('\n');
+        }
+        matches!(
+            cmd.trim_start_matches(|c: char| c.is_ascii_digit()),
+            "d" | "p" | "q"
+        )
+    })
+}
