@@ -112,3 +112,62 @@ echo ok
     assert_eq!(out, "ok\n", "{log}");
     assert_eq!(log.matches("unsupported expansion").count(), 4, "{log}");
 }
+
+#[test]
+fn builtin_state_and_conditional_review() {
+    let (out, log) = run(
+        "cd src\npwd\nwhich echo\nexport EXAMPLE='two words'\ny\necho \"$EXAMPLE\"\ny\nif false; then rm unused; else echo selected; fi\nif uname; then echo bad; else echo bad; fi\nn\n",
+    );
+    assert!(
+        out.ends_with("/src\necho (builtin)\ntwo words\nselected\n"),
+        "{out} {log}"
+    );
+    assert!(log.contains("shell syntax"));
+    assert!(!log.contains("delete_file"));
+    assert_eq!(log.matches("[y/N]").count(), 3, "{log}");
+}
+
+#[test]
+fn wrapper_and_protected_reads_require_consent() {
+    let (out, log) = run(
+        "command -v echo\ncommand echo child\ny\nfind . -exec echo {} \\;\nn\ncat /etc/example\nn\n",
+    );
+    assert_eq!(out, "echo (builtin)\nchild\n", "{log}");
+    assert_eq!(log.matches("run_command").count(), 2);
+    assert!(log.contains("[protected]"));
+    assert_eq!(log.matches("[y/N]").count(), 3, "{log}");
+    assert!(!log.contains('\x1b'));
+}
+
+#[test]
+fn append_preserves_existing_bytes() {
+    let file = std::env::temp_dir().join(format!("sheath-append-{}", std::process::id()));
+    std::fs::File::create_new(&file)
+        .unwrap()
+        .write_all(b"first\n")
+        .unwrap();
+    let path = file.to_str().unwrap();
+    let (_, log) = run(&format!(
+        "echo denied >> '{path}'\nn\necho second >> '{path}'\ny\n"
+    ));
+    assert_eq!(log.matches("append_file").count(), 2, "{log}");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "first\nsecond\n");
+    std::fs::remove_file(file).unwrap();
+}
+
+#[test]
+fn explicit_paths_do_not_inherit_builtin_trust() {
+    let dir = std::env::temp_dir().join(format!("sheath-path-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let file = dir.join("echo");
+    std::os::unix::fs::symlink("/bin/echo", &file).unwrap();
+    let (out, log) = run(&format!(
+        "cd '{}'\n./echo denied\nn\n./echo approved\ny\n/bin/echo system\n",
+        dir.display()
+    ));
+    assert_eq!(out, "approved\nsystem\n", "{log}");
+    assert_eq!(log.matches("untrusted executable").count(), 2, "{log}");
+    assert!(log.contains("system  \"/bin/echo\""));
+    std::fs::remove_file(file).unwrap();
+    std::fs::remove_dir(dir).unwrap();
+}

@@ -1,7 +1,7 @@
 use std::{collections::BTreeSet, env, fs, os::unix::fs::PermissionsExt};
 
 use rustyline::{
-    Config, Context, EditMode, Editor, Helper, Result,
+    Config, Context, EditMode, Helper, Result,
     completion::{Completer, FilenameCompleter, Pair},
     highlight::Highlighter,
     hint::Hinter,
@@ -9,7 +9,10 @@ use rustyline::{
     validate::Validator,
 };
 
-pub struct Completion(FilenameCompleter);
+pub struct Completion {
+    files: FilenameCompleter,
+    pub path: String,
+}
 
 impl Helper for Completion {}
 impl Highlighter for Completion {}
@@ -24,11 +27,12 @@ impl Completer for Completion {
     fn complete(&self, line: &str, pos: usize, _: &Context<'_>) -> Result<(usize, Vec<Pair>)> {
         let stage = line[..pos].rsplit('|').next().unwrap().trim_start();
         if stage.contains(char::is_whitespace) || stage.contains(['/', '\'', '"', '<', '>', '~']) {
-            return self.0.complete_path(line, pos);
+            return self.files.complete_path(line, pos);
         }
 
         let mut names = BTreeSet::from(["exit".to_string()]);
-        for dir in env::split_paths(&env::var_os("PATH").unwrap_or_default()) {
+        names.extend(crate::builtins::NAMES.iter().map(|s| s.to_string()));
+        for dir in env::split_paths(&self.path) {
             let Ok(entries) = fs::read_dir(dir) else {
                 continue;
             };
@@ -59,10 +63,15 @@ impl Completer for Completion {
     }
 }
 
-pub fn new() -> Result<Editor<Completion, DefaultHistory>> {
+pub type Editor = rustyline::Editor<Completion, DefaultHistory>;
+
+pub fn new() -> Result<Editor> {
     let config = Config::builder().edit_mode(EditMode::Emacs).build();
     let mut editor = Editor::with_config(config)?;
-    editor.set_helper(Some(Completion(FilenameCompleter::new())));
+    editor.set_helper(Some(Completion {
+        files: FilenameCompleter::new(),
+        path: env::var("PATH").unwrap_or_default(),
+    }));
     Ok(editor)
 }
 
@@ -72,7 +81,10 @@ mod tests {
 
     #[test]
     fn complete_commands_and_paths() {
-        let helper = Completion(FilenameCompleter::new());
+        let helper = Completion {
+            files: FilenameCompleter::new(),
+            path: env::var("PATH").unwrap_or_default(),
+        };
         let history = DefaultHistory::new();
         let ctx = Context::new(&history);
         for (line, expected) in [

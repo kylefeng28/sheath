@@ -1,7 +1,7 @@
 use brush_core::{Shell, escape::single_quote};
 use brush_parser::ast::{
     Command, CommandPrefixOrSuffixItem as Item, IoFileRedirectKind as Kind,
-    IoFileRedirectTarget as Target, IoRedirect, Program, SeparatorOperator, Word,
+    IoFileRedirectTarget as Target, IoRedirect, Pipeline, Program, SeparatorOperator, Word,
 };
 use brush_parser::word::{
     self, Parameter, ParameterExpr, TildeExpr, WordPiece, WordPieceWithSource,
@@ -27,17 +27,9 @@ pub fn lookup(shell: &Shell, name: &str) -> Option<PathBuf> {
 const UNSUPPORTED: &str =
     "expected one foreground pipeline of simple commands with optional <, > and >> redirects";
 
-pub async fn inspect(
-    policy: &Policy,
-    shell: &mut Shell,
-    program: &mut Program,
-) -> Result<Vec<Stage>, String> {
+pub fn pipeline(program: &mut Program) -> Result<&mut Pipeline, String> {
     let [list] = program.complete_commands.as_mut_slice() else {
-        return if program.complete_commands.is_empty() {
-            Ok(vec![])
-        } else {
-            Err(UNSUPPORTED.into())
-        };
+        return Err(UNSUPPORTED.into());
     };
     let [item] = list.0.as_mut_slice() else {
         return Err(UNSUPPORTED.into());
@@ -51,6 +43,31 @@ pub async fn inspect(
         return Err(UNSUPPORTED.into());
     }
 
+    Ok(pipeline)
+}
+
+pub enum InspectError {
+    Invalid(String),
+    Missing(String),
+}
+
+impl From<String> for InspectError {
+    fn from(message: String) -> Self {
+        Self::Invalid(message)
+    }
+}
+
+impl From<&str> for InspectError {
+    fn from(message: &str) -> Self {
+        Self::Invalid(message.into())
+    }
+}
+
+pub async fn inspect(
+    policy: &Policy,
+    shell: &mut Shell,
+    pipeline: &mut Pipeline,
+) -> Result<Vec<Stage>, InspectError> {
     let mut stages = Vec::new();
     let count = pipeline.seq.len();
     for (index, command) in pipeline.seq.iter_mut().enumerate() {
@@ -71,8 +88,13 @@ pub async fn inspect(
         let (executable, origin) = if shell.builtins().get(&name).is_some() {
             (PathBuf::from(&name), Origin::Builtin)
         } else {
-            let path =
-                lookup(shell, &name).ok_or_else(|| format!("{name:?}: command not found"))?;
+            let path = lookup(shell, &name).ok_or_else(|| {
+                InspectError::Missing(if sensitive.iter().any(|v| !policy.safe_env.contains(v)) {
+                    "command not found (sensitive name hidden)".into()
+                } else {
+                    format!("{name:?}: command not found")
+                })
+            })?;
             // Bypass Brush's name cache and execute the path that was checked.
             word.value =
                 single_quote(path.to_str().ok_or("non-UTF8 executable path")?).into_owned();
@@ -155,7 +177,7 @@ pub async fn inspect(
 // inside double quotes or parameter operators must never run during preview.
 fn allowed(parts: &[WordPieceWithSource], quoted: bool, vars: &mut Vec<String>) -> bool {
     parts.iter().all(|part| match &part.piece {
-        WordPiece::Text(text) => quoted || !text.contains(['*', '?', '[', '{']),
+        WordPiece::Text(text) => quoted || text == "{}" || !text.contains(['*', '?', '[', '{']),
         WordPiece::SingleQuotedText(_)
         | WordPiece::EscapeSequence(_)
         | WordPiece::TildeExpansion(TildeExpr::Home) => true,
