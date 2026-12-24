@@ -3,9 +3,9 @@
 Run `cargo run` to start the REPL. The number in `sheath[0]> ` is the previous
 exit status. Type `exit` or press Ctrl-D to leave.
 
-**Commands run with your normal user privileges.** Sheath estimates permissions
-from syntax and asks for approval. It does not enforce filesystem or network
-restrictions. Use trusted input only. Piped input can supply its own approval.
+**Automatic reads and uppercase `U` run with your normal user privileges.**
+At an approval prompt, lowercase `y` requests the macOS filesystem sandbox.
+Use trusted input only. Piped input can supply its own approval.
 
 Try these lines individually. Answer `n` to preview an operation without running it.
 
@@ -25,8 +25,16 @@ review. Setting `NO_COLOR` or redirecting stderr disables preview colors.
 
 A pipeline runs automatically when all commands are recognized and trusted,
 every capability is read-only, and no sensitive paths or variables are involved.
-Otherwise one `y` or `Y` approves the entire pipeline. Rejection sets status 130.
-A missing executable stops the pipeline with status 127.
+Otherwise the prompt covers the whole pipeline.
+
+| Input | Result |
+|---|---|
+| Enter, `n`, `no` or unrecognized input | Cancel with status 130 |
+| `y` | Start a sandboxed worker on macOS |
+| `U` | Run unsandboxed in the current session |
+
+Case matters. Lowercase `u` and uppercase `Y` cancel. A missing executable
+stops the pipeline with status 127.
 
 - Builtins include `cd`, `pwd`, `echo`, `true`, `false`, `which`, `command` and
   `export NAME=value`. They implement a subset of Bash options.
@@ -37,12 +45,44 @@ A missing executable stops the pipeline with status 127.
   as `python3` can execute scripts. Both require approval. Sheath doesn't
   inspect the child commands or script contents.
 
+## macOS sandbox
+
+Sheath launches `/usr/bin/sandbox-exec -p <profile> <sheath> --sandbox-worker`.
+A separate pipe carries the reviewed Brush syntax tree. The worker opens
+redirects, runs builtins and starts all pipeline stages under the same profile.
+The worker inherits exported variables and the current working directory.
+Changes such as `cd` or `export` in that worker expire when it exits. Use
+`U` if a prompted builtin needs to change the parent session.
+
+The profile allows operations by default. `deny_read_write` blocks file reads
+and writes, while `deny_write` blocks writes only. Each entry covers the named
+path and its descendants. This sandbox permits network access. If Seatbelt
+cannot start, Sheath never retries unsandboxed. On other systems `y` fails.
+
 ## Editing the policy
 
-[policies/default.toml](policies/default.toml) is embedded at build time.
-Set `SHEATH_POLICY` to load a complete replacement at startup, for example
-`SHEATH_POLICY=policies/default.toml cargo run`. A malformed policy stops startup.
-Only use a policy you trust.
+Sheath embeds [the default policy](policies/default.toml) and reads optional
+[personal settings](policies/config.example.toml) from
+`~/.config/sheath/config.toml` at startup. Use this example to extend the defaults.
+
+```toml
+user_dirs = ["~/.cargo/bin"]
+
+[sandbox]
+deny_read_write = ["~/Private"]
+deny_write = ["~/Projects/archive"]
+```
+
+Lists extend the defaults. User rules come first, and a user role with an
+existing name replaces that role. A trusted directory identifies the origin
+of an executable. Unknown tools and same-directory aliases such as rustup
+proxies still require review. A sandbox read denial also marks the path
+as protected during review. The default sandbox protects Sheath's own
+config directory against writes.
+
+`SHEATH_POLICY=/path/to/profile.toml` selects a full replacement and skips
+the user overlay. Older replacement profiles without sandbox lists inherit
+the built-in sandbox. Invalid TOML stops startup. Only load trusted profiles.
 
 The first matching `[[when]]` rule wins. Put specific flags before general
 rules. Each rule selects one named role or a direct capability list.
@@ -92,4 +132,6 @@ Tab completes commands and filenames. Ctrl-B/F moves backward/forward,
 Ctrl-P/N walks session history, Ctrl-L clears the screen, and Ctrl-C cancels
 input. Approval answers are excluded from history.
 
-Run `cargo test` for policy and REPL tests.
+Run `cargo test` for policy and REPL tests. To test live Seatbelt enforcement
+in a macOS terminal that permits `sandbox_apply`, run
+`cargo test --test repl seatbelt_allows_normal_output -- --ignored`.

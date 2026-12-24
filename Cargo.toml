@@ -5,8 +5,10 @@ edition = "2024"
 
 [dependencies]
 brush-core = "0.6"
-brush-parser = "0.5"
+brush-parser = { version = "0.5", features = ["serde"] }
+command-fds = "0.3.4"
 rustyline = { version = "19", default-features = false, features = ["with-dirs"] }
 serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1.0.157"
 tokio = { version = "1", features = ["macros", "rt"] }
 toml = "0.8"
