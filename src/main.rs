@@ -3,7 +3,7 @@ mod plan;
 mod policy;
 
 use brush_core::{ProfileLoadBehavior, RcLoadBehavior, Shell};
-use policy::{Access, Stage};
+use policy::{Cap, Origin, Policy, Stage};
 use rustyline::error::ReadlineError;
 use std::io::IsTerminal;
 
@@ -15,49 +15,101 @@ fn preview(stages: &[Stage]) {
         ("", "", "", "")
     };
     eprintln!("{cyan}── Permissions ─────────────────────────────────{reset}");
-    let mut network = "none inferred";
     for (index, stage) in stages.iter().enumerate() {
-        eprintln!(
-            "  {cyan}exec{reset} {:?} {:?}",
-            stage.executable, stage.args
-        );
+        let redact = !stage.sensitive.is_empty();
+        let origin = match stage.origin {
+            Origin::Builtin => "builtin",
+            Origin::System => "system",
+            Origin::User => "user",
+            Origin::Untrusted => "WARNING: untrusted executable",
+        };
+        let role = stage
+            .role
+            .as_ref()
+            .map(|r| format!(" · {r}"))
+            .unwrap_or_default();
+        let style = if stage.origin == Origin::Untrusted {
+            yellow
+        } else {
+            cyan
+        };
+        eprint!("  {style}{origin}{role}{reset}");
+        if redact {
+            eprintln!(
+                "  sensitive environment: {:?} (values hidden)",
+                stage.sensitive
+            );
+        } else {
+            eprint!("  {:?}", stage.executable);
+            if !stage.args.is_empty() {
+                eprint!(" {:?}", stage.args);
+            }
+            eprintln!();
+        }
         if index > 0 {
             eprintln!("    stdin <- pipe {index}");
         }
-        if let Some(path) = &stage.input {
-            eprintln!("    stdin <- read {path:?}");
-        }
-        for access in &stage.access {
-            match access {
-                Access::Read(path) => eprintln!("    {green}read {path:?}{reset}"),
-                Access::Write(path) => eprintln!("    {yellow}write {path:?}{reset}"),
-                Access::Network(host) => {
-                    network = "requested";
-                    eprintln!("    network {host:?}");
-                }
-                Access::Unknown => {
-                    if network != "requested" {
-                        network = "unknown";
-                    }
-                    eprintln!(
-                        "    error: unable to determine permissions for this command or its options"
-                    );
-                }
+        for a in &stage.access {
+            let style = if a.cap.read_only() && !a.protected {
+                green
+            } else {
+                yellow
+            };
+            let label = match a.cap {
+                Cap::ReadFile if a.redirect => "read_file · stdin <- read",
+                Cap::WriteFile if a.redirect => "write_file · stdout -> create or truncate",
+                Cap::AppendFile if a.redirect => "append_file · stdout >>",
+                Cap::ReadFile => "read_file",
+                Cap::ReadDir => "read_dir",
+                Cap::ReadMeta => "read_meta",
+                Cap::WriteFile => "write_file",
+                Cap::AppendFile => "append_file",
+                Cap::DeleteFile => "delete_file (destructive)",
+                Cap::CreateDir => "create_dir",
+                Cap::DeleteDir => "delete_dir (destructive)",
+                Cap::Network => "network",
+                Cap::RunCommand => "run_command (child permissions unknown)",
+                Cap::RunScript => "run_script (script permissions unknown)",
+                Cap::SetEnv => "set_env",
+                Cap::Unknown => "unable to determine permissions",
+            };
+            eprint!("    {style}{label}");
+            if let Some(target) = &a.target
+                && !redact
+            {
+                eprint!(" {target:?}");
             }
-        }
-        if let Some(path) = &stage.output {
-            eprintln!("    {yellow}stdout -> create or truncate {path:?}{reset}");
+            if a.protected {
+                eprint!(" [protected]");
+            }
+            eprintln!("{reset}");
         }
         if index + 1 < stages.len() {
             eprintln!("    stdout -> pipe {}", index + 1);
         }
     }
+    let network = if stages
+        .iter()
+        .any(|s| s.access.iter().any(|a| a.cap == Cap::Network))
+    {
+        "requested"
+    } else if stages.iter().any(|s| {
+        s.origin == Origin::Untrusted
+            || s.access
+                .iter()
+                .any(|a| matches!(a.cap, Cap::RunCommand | Cap::RunScript | Cap::Unknown))
+    }) {
+        "unknown"
+    } else {
+        "none inferred"
+    };
     eprintln!("  network: {network}");
     eprintln!("{cyan}────────────────────────────────────────────────{reset}");
 }
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let policy = Policy::load()?;
     let mut shell = Shell::builder()
         .disable_pathname_expansion(true)
         .profile(ProfileLoadBehavior::Skip)
@@ -91,7 +143,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 continue;
             }
         };
-        let stages = match plan::inspect(&mut shell, &mut program).await {
+        let stages = match plan::inspect(&policy, &mut shell, &mut program).await {
             Ok(stages) if stages.is_empty() => continue,
             Ok(stages) => stages,
             Err(error) => {

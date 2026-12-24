@@ -73,6 +73,7 @@ fn reject_unreviewed_syntax_and_missing_commands() {
 fn preview_and_execution_agree_on_quoted_and_split_fields() {
     let (out, log) = run(
         r#"$CMD ~ ~/dir "${HOME}/dir" '$HOME' "~" $WORDS "$WORDS" $SHEATH_UNSET "$SHEATH_UNSET"
+y
 echo "$RANDOM"
 "#,
     );
@@ -82,7 +83,10 @@ echo "$RANDOM"
         Some("/tmp/test home /tmp/test home/dir /tmp/test home/dir $HOME ~ one two's one two's "),
         "{log}"
     );
-    assert!(log.contains(r#""one", "two's", "one two's", """#), "{log}");
+    assert!(
+        log.contains("values hidden") && !log.contains("two's"),
+        "{log}"
+    );
     let random = lines.next().unwrap();
     assert!(log.contains(&format!("[{random:?}]")), "{log}");
 }
