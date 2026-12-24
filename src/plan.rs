@@ -280,7 +280,7 @@ mod tests {
             .ok()
             .unwrap();
         assert_eq!(stages[0].access[0].target.as_deref(), original.to_str());
-        assert!(!stages[0].needs_confirmation());
+        assert!(!stages[0].needs_confirmation(true));
         let mut worker = Shell::builder()
             .profile(ProfileLoadBehavior::Skip)
             .rc(RcLoadBehavior::Skip)

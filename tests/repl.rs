@@ -87,7 +87,7 @@ fn reject_unreviewed_syntax_and_missing_commands() {
     let (out, log) = run(
         "echo $(echo bad)\necho bad; echo bad\necho bad | sheath_no_such_executable\necho ok\n",
     );
-    assert_eq!(out, automatic("ok\n"), "{log}");
+    assert_eq!(out, "ok\n", "{log}");
     assert!(log.contains("command not found"));
     assert!(!log.contains("[y] sandbox"));
 }
@@ -110,11 +110,8 @@ echo "$RANDOM"
         log.contains("values hidden") && !log.contains("two's"),
         "{log}"
     );
-    if let Some(random) = lines.next() {
-        assert!(log.contains(&format!("[{random:?}]")), "{log}");
-    } else {
-        assert_eq!(automatic("expected output"), "");
-    }
+    let random = lines.next().unwrap();
+    assert!(log.contains(&format!("[{random:?}]")), "{log}");
 }
 
 #[test]
@@ -135,27 +132,23 @@ echo $((1+2))
 echo ${WORDS[0]}
 echo ok
 "#);
-    assert_eq!(out, automatic("ok\n"), "{log}");
+    assert_eq!(out, "ok\n", "{log}");
     assert_eq!(log.matches("unsupported expansion").count(), 4, "{log}");
 }
 
 #[test]
 fn builtin_state_and_conditional_review() {
     let (out, log) = run(
-        "cd src\npwd\nwhich echo\nexport EXAMPLE='two words'\nU\necho \"$EXAMPLE\"\nU\nif false; then rm unused; else echo selected; fi\nif getconf ARG_MAX; then echo bad; else echo bad; fi\nn\n",
+        "cd src\npwd\nwhich echo\nexport EXAMPLE='two words'\ny\necho \"$EXAMPLE\"\nU\nif false; then rm unused; else echo selected; fi\nif getconf ARG_MAX; then echo bad; else echo bad; fi\nn\n",
     );
-    if automatic("pwd").is_empty() {
-        assert_eq!(out, "two words\n", "{log}");
-        assert!(!log.contains("selected"), "{log}");
-    } else {
-        assert!(
-            out.ends_with("/src\necho (builtin)\ntwo words\nselected\n"),
-            "{out} {log}"
-        );
-    }
+    assert!(
+        out.ends_with("/src\necho (builtin)\ntwo words\nselected\n"),
+        "{out} {log}"
+    );
+    assert_eq!(log.matches("[y] run in shell").count(), 2, "{log}");
     assert!(log.contains("shell syntax"));
     assert!(!log.contains("delete_file"));
-    assert_eq!(log.matches("[y] sandbox").count(), 3, "{log}");
+    assert_eq!(log.matches("[y] sandbox").count(), 1, "{log}");
 }
 
 #[test]
@@ -163,11 +156,7 @@ fn wrapper_and_protected_reads_require_consent() {
     let (out, log) = run(
         "command -v echo\ncommand echo child\nU\nfind . -exec echo {} \\;\nn\ncat /etc/example\nn\n",
     );
-    assert_eq!(
-        out,
-        format!("{}child\n", automatic("echo (builtin)\n")),
-        "{log}"
-    );
+    assert_eq!(out, "echo (builtin)\nchild\n", "{log}");
     assert_eq!(log.matches("run_command").count(), 2);
     assert!(log.contains("[protected]"));
     assert_eq!(log.matches("[y] sandbox").count(), 3, "{log}");
@@ -292,7 +281,7 @@ fn sandbox_never_falls_back_to_unrestricted_execution() {
     let result = child.wait_with_output().unwrap();
     let log = String::from_utf8_lossy(&result.stderr);
     assert!(result.status.success(), "{log}");
-    assert_eq!(result.stdout, automatic("continued\n").as_bytes(), "{log}");
+    assert_eq!(result.stdout, b"continued\n", "{log}");
     assert_eq!(log.matches("[protected]").count(), 2, "{log}");
     assert_eq!(std::fs::read_to_string(&secret).unwrap(), "unmodified");
     std::fs::remove_file(secret).unwrap();

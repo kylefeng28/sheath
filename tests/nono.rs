@@ -192,9 +192,59 @@ prompt = "always"
 #[test]
 fn default_sandbox_does_not_approve_other_pipeline_stages() {
     let f = Fixture::new("pipeline", r#"default_sandbox = { type = "nono" }"#);
-    let (_, err, args) = f.run("git log | tee /tmp/example\nn\npwd\n");
+    let (_, err, args) = f.run("git log | tee /tmp/example\nn\npwd | cat\n");
     assert_eq!(err.matches("[y] sandbox").count(), 1, "{err}");
     assert_eq!(args.matches("<run>").count(), 1, "{args}");
     assert!(args.starts_with("<run>\n<--silent>\n<--allow-cwd>\n<-->\n"));
     assert!(args.ends_with("<--sandbox-worker>\n"));
+}
+
+#[test]
+fn builtins_need_no_launcher_and_keep_shell_state() {
+    let f = Fixture::new("local", r#"default_sandbox = { type = "nono" }"#);
+    fs::remove_file(f.0.join("bin/nono")).unwrap();
+    let (out, err, args) =
+        f.run("cd src\npwd\ncd -\nwhich pwd\ncommand -v cd\nif true; then echo ok; fi\n");
+    let cwd = std::env::current_dir().unwrap();
+    assert_eq!(
+        out,
+        format!(
+            "{0}/src\n{0}\npwd (builtin)\ncd (builtin)\nok\n",
+            cwd.display()
+        ),
+        "{err}"
+    );
+    assert!(args.is_empty() && !err.contains("nono missing"), "{err}");
+}
+
+#[test]
+fn builtin_names_do_not_exempt_external_commands_or_redirects() {
+    let f = Fixture::new("boundary", "");
+    let (_, err, args) =
+        f.run("/bin/echo external\ncommand echo wrapped\ny\necho redirected > ~/output\ny\n");
+    assert_eq!(args.matches("<run>").count(), 3, "{err} {args}");
+    assert_eq!(args.matches("<--sandbox-worker>").count(), 2);
+    assert_eq!(
+        fs::read_to_string(f.0.join("output")).unwrap(),
+        "redirected\n"
+    );
+}
+
+#[test]
+fn builtin_route_does_not_preapprove_local_changes() {
+    let f = Fixture::new(
+        "local-review",
+        r#"
+[[when]]
+tool = "export"
+sandbox = { type = "nono" }
+"#,
+    );
+    let (out, err, args) = f.run("export SHEATH_TEST_LOCAL=value\nn\necho done\n");
+    assert_eq!(out, "done\n");
+    assert!(
+        err.contains("[y] run in shell") && err.contains("cancelled"),
+        "{err}"
+    );
+    assert!(args.is_empty());
 }

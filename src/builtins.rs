@@ -46,6 +46,18 @@ pub fn cd_target(shell: &brush_core::Shell, args: &[String]) -> Option<String> {
     }
 }
 
+fn command_runs_child(args: &[String]) -> bool {
+    !args
+        .first()
+        .is_some_and(|s| matches!(s.as_str(), "-v" | "-V"))
+}
+
+pub fn runs_in_shell(stage: &crate::policy::Stage) -> bool {
+    stage.origin == crate::policy::Origin::Builtin
+        && !stage.access.iter().any(|access| access.redirect)
+        && !(stage.name == "command" && command_runs_child(&stage.args))
+}
+
 pub struct Local(Vec<String>);
 
 impl ParseArgs for Local {
@@ -149,11 +161,7 @@ impl Builtin<DefaultShellExtensions> for Local {
                     )?;
                 }
             }
-            "command"
-                if !args
-                    .first()
-                    .is_some_and(|s| matches!(s.as_str(), "-v" | "-V")) =>
-            {
+            "command" if command_runs_child(args) => {
                 if args.first().is_some_and(|s| s == "--") {
                     args = &args[1..];
                 }
