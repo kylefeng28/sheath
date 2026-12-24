@@ -553,3 +553,56 @@ alias inspect='sh -c'
     }
     assert!(!log.contains("unknown command"), "{log}");
 }
+
+#[test]
+fn local_permissions_do_not_authorize_or_hide_installer_actions() {
+    let home = tempfile::tempdir().unwrap();
+    let config = home.path().join(".config/sheath");
+    fs::create_dir_all(&config).unwrap();
+    fs::write(
+        config.join("config.toml"),
+        r#"
+[[when]]
+tool = "rm"
+caps = []
+sandbox = { type = "nono", profile = "local" }
+"#,
+    )
+    .unwrap();
+    fs::write(home.path().join("sentinel"), "keep").unwrap();
+    fs::write(
+        home.path().join("script"),
+        r#"
+rm sentinel
+date +%s
+date -s tomorrow
+stat -c '%d' sentinel
+ps -p 42 > processes
+kill -0 42
+kill -TERM 42
+set -- skip /bin/tool.sh
+shift
+mkdir "$(basename "$1" .sh)"
+tmp="$(mktemp -d)"
+find "$tmp" -name item -delete
+"#,
+    )
+    .unwrap();
+    let log = run(home.path(), "unpipe --inventory script\n");
+    for item in [
+        "remove files · rm sentinel",
+        "possible system clock change",
+        "$PWD/sentinel",
+        "$PWD/processes",
+        "send process signal · kill -TERM 42",
+        "mkdir tool",
+        "create scratch directory",
+        "delete matching files",
+    ] {
+        assert!(log.contains(item), "{item}: {log}");
+    }
+    assert_eq!(log.matches("send process signal").count(), 1);
+    assert!(!log.contains("$PWD/%d"));
+    assert!(home.path().join("sentinel").exists());
+    assert!(!home.path().join("processes").exists());
+}
