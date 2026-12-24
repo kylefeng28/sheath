@@ -48,6 +48,7 @@ fn preview(stages: &[Stage]) {
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut shell = Shell::builder()
+        .disable_pathname_expansion(true)
         .profile(ProfileLoadBehavior::Skip)
         .rc(RcLoadBehavior::Skip)
         .build()
@@ -67,14 +68,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             _ => {}
         }
         editor.add_history_entry(line.as_str())?;
-        let program = match shell.parse_string(line) {
+        let mut program = match shell.parse_string(line) {
             Ok(program) => program,
             Err(error) => {
                 eprintln!("sheath: {error}");
                 continue;
             }
         };
-        let stages = match plan::inspect(&shell, &program) {
+        let stages = match plan::inspect(&mut shell, &mut program).await {
             Ok(stages) if stages.is_empty() => continue,
             Ok(stages) => stages,
             Err(error) => {
