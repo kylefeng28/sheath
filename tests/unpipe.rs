@@ -74,6 +74,7 @@ fn review_tracks_exact_bytes_and_escapes_diff_and_messages() {
     fs::write(&script, "echo 'ok\u{1b}[2J'\n#\u{202e}comment\ntouch bad\n").unwrap();
     let changed = run(home.path(), "unpipe installer\ny\n");
     for pattern in [
+        "CRITICAL",
         "Show script diff?",
         "-abc",
         "+echo",
@@ -110,7 +111,7 @@ fi
     .unwrap();
     let log = run(home.path(), "unpipe install.sh\n");
     for pattern in [
-        "risk High",
+        "Risk     HIGH",
         "Script messages",
         "download or network",
         "touch bad",
@@ -142,4 +143,48 @@ fn malformed_scripts_still_get_unicode_warnings() {
         log.contains("protected file") && log.contains("requires HTTPS"),
         "{log}"
     );
+}
+
+#[test]
+fn reports_wrappers_substitutions_and_repeated_operations() {
+    let home = tempfile::tempdir().unwrap();
+    fs::write(
+        home.path().join("script"),
+        r#"
+dest="$HOME/.local/bin"
+fetch() { curl -fsSL "$1" -o "$dest/tool"; }
+fetch https://example.org/tool
+find . -exec sh {} \;
+echo hello > "$(touch bad)"
+rm -f old
+rm -f old
+"#,
+    )
+    .unwrap();
+    let log = run(home.path(), "unpipe script\n");
+    for item in [
+        "path assignment",
+        "call script function",
+        "execute or delete matching files",
+        "modify files · touch bad",
+        "rm -f old (x2)",
+    ] {
+        assert!(log.contains(item), "{item}: {log}");
+    }
+    assert!(!home.path().join("bad").exists());
+}
+
+#[test]
+fn curl_flags_must_describe_a_simple_https_download() {
+    let home = tempfile::tempdir().unwrap();
+    let log = run(
+        home.path(),
+        "curl --proto '=https' --tlsv1.2 -sSf https://user@example.org | sh\ncurl -fsSL https://example.org/a https://example.org/b | bash\ncurl --data payload https://example.org | sh\n",
+    );
+    assert_eq!(
+        log.matches("without embedded credentials").count(),
+        1,
+        "{log}"
+    );
+    assert_eq!(log.matches("producer was not run").count(), 2, "{log}");
 }
