@@ -182,7 +182,7 @@ impl Policy {
         }
     }
 
-    fn parse(text: &str) -> Result<Self, String> {
+    pub(crate) fn parse(text: &str) -> Result<Self, String> {
         Self::merge(text, "")
     }
 

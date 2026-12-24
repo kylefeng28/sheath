@@ -38,6 +38,9 @@ async fn start(worker: Option<Program>) -> Result<u8, Box<dyn std::error::Error>
         .build()
         .await?;
     if let Some(program) = worker {
+        if let Ok(oldpwd) = std::env::var("OLDPWD") {
+            builtins::restore_oldpwd(&mut shell, oldpwd)?;
+        }
         let params = shell.default_exec_params();
         return Ok(shell.run_program(program, &params).await?.exit_code.into());
     }
@@ -72,6 +75,7 @@ async fn start(worker: Option<Program>) -> Result<u8, Box<dyn std::error::Error>
             _ => {}
         }
         editor.add_history_entry(line.as_str())?;
+        shell.set_last_exit_status(status);
         let program = match shell.parse_string(line) {
             Ok(program) => program,
             Err(error) => {
@@ -162,8 +166,7 @@ async fn run(
 
     // A worker can't change its parent's directory. Mirror only a successful
     // standalone builtin, never a pipeline stage or external program named cd.
-    if automatic
-        && status == 0
+    if status == 0
         && let [stage] = stages.as_slice()
         && stage.origin == policy::Origin::Builtin
         && stage.executable == std::path::Path::new("cd")

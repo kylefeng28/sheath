@@ -14,6 +14,21 @@ pub const NAMES: &[&str] = &[
     "cd", "pwd", "echo", "export", "which", "command", "true", "false",
 ];
 
+// Brush skips OLDPWD when importing the process environment. A worker is
+// continuing the parent shell's session and needs its previous directory.
+pub fn restore_oldpwd(shell: &mut brush_core::Shell, value: String) -> Result<(), Error> {
+    shell.env_mut().update_or_add(
+        "OLDPWD",
+        ShellValueLiteral::Scalar(value),
+        |v| {
+            v.export();
+            Ok(())
+        },
+        EnvironmentLookup::Anywhere,
+        EnvironmentScope::Global,
+    )
+}
+
 pub fn cd_target(shell: &brush_core::Shell, args: &[String]) -> Option<String> {
     let args = match args {
         [option, rest @ ..] if option == "--" => rest,
@@ -21,7 +36,11 @@ pub fn cd_target(shell: &brush_core::Shell, args: &[String]) -> Option<String> {
     };
     match args {
         [] => shell.env().get_str("HOME", shell).map(|v| v.into_owned()),
-        [s] if s == "-" => shell.env().get_str("OLDPWD", shell).map(|v| v.into_owned()),
+        [s] if s == "-" => shell
+            .env()
+            .get_str("OLDPWD", shell)
+            .filter(|v| !v.is_empty())
+            .map(|v| v.into_owned()),
         [s] => Some(s.clone()),
         _ => None,
     }
@@ -82,7 +101,15 @@ impl Builtin<DefaultShellExtensions> for Local {
                 }
                 let path = cd_target(shell, args);
                 let Some(path) = path else {
-                    writeln!(err, "cd: directory not set")?;
+                    writeln!(
+                        err,
+                        "cd: {} not set",
+                        if args.last().is_some_and(|s| s == "-") {
+                            "OLDPWD"
+                        } else {
+                            "HOME"
+                        }
+                    )?;
                     return Ok(ExecutionResult::general_error());
                 };
                 shell.set_working_dir(path)?;
