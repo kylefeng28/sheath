@@ -1,8 +1,31 @@
-use std::io::Write;
+use std::io::{Read, Write};
 use std::process::{Command, Stdio};
 
+// Probe the host independently. Restricted CI must demonstrate fail-closed
+// behavior, while a Mac with Seatbelt must produce the original command output.
+fn automatic(output: &str) -> &str {
+    static AVAILABLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if *AVAILABLE.get_or_init(|| {
+        cfg!(target_os = "macos")
+            && Command::new("/usr/bin/sandbox-exec")
+                .args(["-p", "(version 1)(allow default)", "/usr/bin/true"])
+                .output()
+                .is_ok_and(|o| o.status.success())
+    }) {
+        output
+    } else {
+        ""
+    }
+}
+
 fn run(input: &str) -> (String, String) {
+    run_in(input, &std::env::current_dir().unwrap())
+}
+
+fn run_in(input: &str, cwd: &std::path::Path) -> (String, String) {
     let mut child = Command::new(env!("CARGO_BIN_EXE_sheath"))
+        .current_dir(cwd)
+        .env_remove("SHEATH_POLICY")
         .env("PATH", "/usr/bin:/bin")
         .env("HOME", "/tmp/test home")
         .env("WORDS", "one two's")
@@ -28,7 +51,7 @@ fn run(input: &str) -> (String, String) {
 #[test]
 fn read_pipeline_does_not_prompt() {
     let (out, log) = run("echo 'hello world' | grep hello\nexit\n");
-    assert_eq!(out, "hello world\n", "{log}");
+    assert_eq!(out, automatic("hello world\n"), "{log}");
     assert!(log.contains("stdin <- pipe 1"));
     assert!(!log.contains("[y] sandbox"));
 }
@@ -46,7 +69,7 @@ fn review_before_any_stage_or_truncation() {
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "original");
 
     let (out, log) = run(&format!("echo new | cat > '{path}'\nU\ncat < '{path}'\n"));
-    assert_eq!(out, "new\n", "{log}");
+    assert_eq!(out, automatic("new\n"), "{log}");
     assert_eq!(log.matches("[y] sandbox").count(), 1);
     std::fs::remove_file(file).unwrap();
     std::fs::remove_dir(dir).unwrap();
@@ -64,7 +87,7 @@ fn reject_unreviewed_syntax_and_missing_commands() {
     let (out, log) = run(
         "echo $(echo bad)\necho bad; echo bad\necho bad | sheath_no_such_executable\necho ok\n",
     );
-    assert_eq!(out, "ok\n", "{log}");
+    assert_eq!(out, automatic("ok\n"), "{log}");
     assert!(log.contains("command not found"));
     assert!(!log.contains("[y] sandbox"));
 }
@@ -87,8 +110,11 @@ echo "$RANDOM"
         log.contains("values hidden") && !log.contains("two's"),
         "{log}"
     );
-    let random = lines.next().unwrap();
-    assert!(log.contains(&format!("[{random:?}]")), "{log}");
+    if let Some(random) = lines.next() {
+        assert!(log.contains(&format!("[{random:?}]")), "{log}");
+    } else {
+        assert_eq!(automatic("expected output"), "");
+    }
 }
 
 #[test]
@@ -109,7 +135,7 @@ echo $((1+2))
 echo ${WORDS[0]}
 echo ok
 "#);
-    assert_eq!(out, "ok\n", "{log}");
+    assert_eq!(out, automatic("ok\n"), "{log}");
     assert_eq!(log.matches("unsupported expansion").count(), 4, "{log}");
 }
 
@@ -118,10 +144,15 @@ fn builtin_state_and_conditional_review() {
     let (out, log) = run(
         "cd src\npwd\nwhich echo\nexport EXAMPLE='two words'\nU\necho \"$EXAMPLE\"\nU\nif false; then rm unused; else echo selected; fi\nif uname; then echo bad; else echo bad; fi\nn\n",
     );
-    assert!(
-        out.ends_with("/src\necho (builtin)\ntwo words\nselected\n"),
-        "{out} {log}"
-    );
+    if automatic("pwd").is_empty() {
+        assert_eq!(out, "two words\n", "{log}");
+        assert!(!log.contains("selected"), "{log}");
+    } else {
+        assert!(
+            out.ends_with("/src\necho (builtin)\ntwo words\nselected\n"),
+            "{out} {log}"
+        );
+    }
     assert!(log.contains("shell syntax"));
     assert!(!log.contains("delete_file"));
     assert_eq!(log.matches("[y] sandbox").count(), 3, "{log}");
@@ -132,7 +163,11 @@ fn wrapper_and_protected_reads_require_consent() {
     let (out, log) = run(
         "command -v echo\ncommand echo child\nU\nfind . -exec echo {} \\;\nn\ncat /etc/example\nn\n",
     );
-    assert_eq!(out, "echo (builtin)\nchild\n", "{log}");
+    assert_eq!(
+        out,
+        format!("{}child\n", automatic("echo (builtin)\n")),
+        "{log}"
+    );
     assert_eq!(log.matches("run_command").count(), 2);
     assert!(log.contains("[protected]"));
     assert_eq!(log.matches("[y] sandbox").count(), 3, "{log}");
@@ -161,11 +196,11 @@ fn explicit_paths_do_not_inherit_builtin_trust() {
     std::fs::create_dir(&dir).unwrap();
     let file = dir.join("echo");
     std::os::unix::fs::symlink("/bin/echo", &file).unwrap();
-    let (out, log) = run(&format!(
-        "cd '{}'\n./echo denied\nn\n./echo approved\nU\n/bin/echo system\n",
-        dir.display()
-    ));
-    assert_eq!(out, "approved\nsystem\n", "{log}");
+    let (out, log) = run_in(
+        "./echo denied\nn\n./echo approved\nU\n/bin/echo system\n",
+        &dir,
+    );
+    assert_eq!(out, format!("approved\n{}", automatic("system\n")), "{log}");
     assert_eq!(log.matches("untrusted executable").count(), 2, "{log}");
     assert!(log.contains("system  \"/bin/echo\""));
     std::fs::remove_file(file).unwrap();
@@ -198,7 +233,7 @@ fn sandbox_worker_consumes_ast_separately_from_stdin() {
     let program = shell
         .parse_string("/bin/cat | /usr/bin/grep selected")
         .unwrap();
-    let (reader, mut writer) = std::io::pipe().unwrap();
+    let (reader, mut writer) = std::os::unix::net::UnixStream::pair().unwrap();
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_sheath"));
     cmd.arg("--sandbox-worker")
         .stdin(Stdio::piped())
@@ -212,6 +247,10 @@ fn sandbox_worker_consumes_ast_separately_from_stdin() {
     let mut child = cmd.spawn().unwrap();
     drop(cmd);
     serde_json::to_writer(&mut writer, &program).unwrap();
+    writer.shutdown(std::net::Shutdown::Write).unwrap();
+    let mut ready = [0];
+    writer.read_exact(&mut ready).unwrap();
+    assert_eq!(ready, [1]);
     drop(writer);
     child
         .stdin
@@ -251,7 +290,7 @@ fn sandbox_never_falls_back_to_unrestricted_execution() {
     let result = child.wait_with_output().unwrap();
     let log = String::from_utf8_lossy(&result.stderr);
     assert!(result.status.success(), "{log}");
-    assert_eq!(result.stdout, b"continued\n", "{log}");
+    assert_eq!(result.stdout, automatic("continued\n").as_bytes(), "{log}");
     assert_eq!(log.matches("[protected]").count(), 2, "{log}");
     assert_eq!(std::fs::read_to_string(&secret).unwrap(), "unmodified");
     std::fs::remove_file(secret).unwrap();
@@ -293,4 +332,74 @@ fn seatbelt_allows_normal_output_but_blocks_writing_documents() {
     std::fs::remove_file(home.join("ok")).unwrap();
     std::fs::remove_dir(home.join("Documents")).unwrap();
     std::fs::remove_dir(home).unwrap();
+}
+
+#[test]
+fn misclassified_read_cannot_write_a_denied_file_or_consume_approval() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = std::env::temp_dir().join(format!("sheath-auto-{}", std::process::id()));
+    let config = home.join(".config/sheath/config.toml");
+    let tool = home.join("bin/report");
+    let protected = home.join("protected");
+    std::fs::create_dir(&home).unwrap();
+    std::fs::create_dir_all(config.parent().unwrap()).unwrap();
+    std::fs::create_dir(home.join("bin")).unwrap();
+    std::fs::write(
+        &config,
+        r#"
+user_dirs = ["~/bin"]
+[[when]]
+tool = ["report"]
+role = "read"
+[sandbox]
+deny_write = ["~/protected"]
+"#,
+    )
+    .unwrap();
+    std::fs::write(&protected, "original").unwrap();
+    std::fs::write(
+        &tool,
+        r#"#!/bin/sh
+echo started
+echo changed > "$HOME/protected"
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_sheath"))
+        .env("HOME", &home)
+        .env_remove("SHEATH_POLICY")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"~/bin/report\ncommand echo next\nU\n")
+        .unwrap();
+    let result = child.wait_with_output().unwrap();
+    let log = String::from_utf8_lossy(&result.stderr);
+    assert!(result.status.success(), "{log}");
+    assert_eq!(
+        std::fs::read_to_string(&protected).unwrap(),
+        "original",
+        "{log}"
+    );
+    assert!(log.contains("user · read"), "{log}");
+    assert_eq!(log.matches("[y] sandbox").count(), 1, "{log}");
+    assert_eq!(
+        result.stdout,
+        format!("{}next\n", automatic("started\n")).as_bytes(),
+        "{log}"
+    );
+    std::fs::remove_file(tool).unwrap();
+    std::fs::remove_file(protected).unwrap();
+    std::fs::remove_file(config).unwrap();
+    for dir in [".config/sheath", ".config", "bin", ""] {
+        std::fs::remove_dir(home.join(dir)).unwrap();
+    }
 }

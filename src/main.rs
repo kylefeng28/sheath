@@ -42,9 +42,7 @@ async fn start(worker: Option<Program>) -> Result<u8, Box<dyn std::error::Error>
         return Ok(shell.run_program(program, &params).await?.exit_code.into());
     }
     let policy = Policy::load()?;
-    eprintln!(
-        "sheath: automatic reads run unsandboxed. Choose y for Seatbelt or U for full access."
-    );
+    eprintln!("sheath: automatic reads use Seatbelt. Only U grants full access at a prompt.");
     let mut editor = editor::new()?;
     let mut status: u8 = 0;
     loop {
@@ -135,29 +133,45 @@ async fn run(
             plan::InspectError::Invalid(message) => (2, message),
         })?;
     preview::preview(&stages);
-    if stages.iter().any(Stage::needs_confirmation) {
+    let automatic = !stages.iter().any(Stage::needs_confirmation);
+    if !automatic {
         const CONFIRM: &str = "Run? [N] no (default) / [y] sandbox / [U] unsandboxed > ";
         if !std::io::stdin().is_terminal() {
             eprint!("{CONFIRM}");
         }
         match editor.readline(CONFIRM) {
-            Ok(answer) if answer.trim() == "y" => {
-                return policy
-                    .sandbox
-                    .run(shell, &program)
-                    .map_err(|e| (1, format!("sandbox: {e}")));
+            Ok(answer) if answer.trim() == "y" => {}
+            Ok(answer) if answer.trim() == "U" => {
+                let params = shell.default_exec_params();
+                let result = shell
+                    .run_program(program, &params)
+                    .await
+                    .map_err(|e| (1, e.to_string()))?;
+                return Ok(result.exit_code.into());
             }
-            Ok(answer) if answer.trim() == "U" => {}
             Ok(_) | Err(ReadlineError::Interrupted | ReadlineError::Eof) => {
                 return Err((130, "cancelled".into()));
             }
             Err(error) => return Err((1, error.to_string())),
         }
     }
-    let params = shell.default_exec_params();
-    let result = shell
-        .run_program(program, &params)
-        .await
-        .map_err(|e| (1, e.to_string()))?;
-    Ok(result.exit_code.into())
+    let status = policy
+        .sandbox
+        .run(shell, &program)
+        .map_err(|e| (1, format!("sandbox: {e}")))?;
+
+    // A worker can't change its parent's directory. Mirror only a successful
+    // standalone builtin, never a pipeline stage or external program named cd.
+    if automatic
+        && status == 0
+        && let [stage] = stages.as_slice()
+        && stage.origin == policy::Origin::Builtin
+        && stage.executable == std::path::Path::new("cd")
+        && let Some(path) = builtins::cd_target(shell, &stage.args)
+    {
+        shell
+            .set_working_dir(path)
+            .map_err(|e| (1, e.to_string()))?;
+    }
+    Ok(status)
 }

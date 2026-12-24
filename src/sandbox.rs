@@ -8,7 +8,9 @@ use std::{
     collections::BTreeSet,
     env,
     fs::File,
-    io::{self, Write},
+    io::{self, Read, Write},
+    net::Shutdown,
+    os::unix::net::UnixStream,
     os::unix::process::ExitStatusExt,
     process::Command,
 };
@@ -65,7 +67,7 @@ impl Sandbox {
 
         // Keep both stdin and command-line arguments free of the serialized AST.
         let bytes = serde_json::to_vec(program)?;
-        let (reader, mut writer) = io::pipe()?;
+        let (reader, mut writer) = UnixStream::pair()?;
         command
             .fd_mappings(vec![FdMapping {
                 parent_fd: reader.into(),
@@ -74,10 +76,14 @@ impl Sandbox {
             .map_err(io::Error::other)?;
         let mut child = command.spawn()?;
         drop(command);
-        let sent = writer.write_all(&bytes);
+        // A launcher failure must abort an if statement, not select its else branch.
+        let ready = writer
+            .write_all(&bytes)
+            .and_then(|_| writer.shutdown(Shutdown::Write))
+            .and_then(|_| writer.read_exact(&mut [0]));
         drop(writer);
         let status = child.wait()?;
-        sent?;
+        ready.map_err(|e| io::Error::other(format!("worker failed to start: {e}")))?;
         Ok(status
             .code()
             .unwrap_or_else(|| 128 + status.signal().unwrap_or(1)) as u8)
@@ -88,8 +94,10 @@ pub fn read_program() -> Result<Program, Box<dyn std::error::Error>> {
     use command_fds::inherited::{init_inherited_fds, take_fd_ownership};
     // SAFETY: called at process entry before creating Tokio or opening any files.
     unsafe { init_inherited_fds()? };
-    let file = File::from(take_fd_ownership(PROGRAM_FD)?);
-    Ok(serde_json::from_reader(io::BufReader::new(file))?)
+    let mut file = File::from(take_fd_ownership(PROGRAM_FD)?);
+    let program = serde_json::from_reader(io::BufReader::new(&file))?;
+    file.write_all(&[1])?;
+    Ok(program)
 }
 
 #[cfg(test)]
