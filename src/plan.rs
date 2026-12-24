@@ -4,7 +4,7 @@ use brush_parser::ast::{
     IoFileRedirectTarget as Target, IoRedirect, Pipeline, Program, SeparatorOperator, Word,
 };
 use brush_parser::word::{
-    self, Parameter, ParameterExpr, TildeExpr, WordPiece, WordPieceWithSource,
+    self, Parameter, ParameterExpr, SpecialParameter, TildeExpr, WordPiece, WordPieceWithSource,
 };
 
 use crate::policy::{Cap, Origin, Policy, Stage};
@@ -150,7 +150,21 @@ pub async fn inspect(
             .file_name()
             .and_then(|s| s.to_str())
             .unwrap_or_default();
-        let (role, mut access) = policy.classify(cwd, tool, &args);
+        // Classify cd's effective target, including HOME and OLDPWD. The
+        // original "-" still reaches the builtin so it prints the new path.
+        let cd = if origin == Origin::Builtin && name == "cd" {
+            let target = crate::builtins::cd_target(shell, &args).ok_or_else(|| {
+                if args.last().is_some_and(|s| s == "-") {
+                    "cd: OLDPWD not set"
+                } else {
+                    "cd: expected one directory or a valid HOME"
+                }
+            })?;
+            Some(vec!["--".into(), target])
+        } else {
+            None
+        };
+        let (role, mut access) = policy.classify(cwd, tool, cd.as_deref().unwrap_or(&args));
         if let Some(path) = input {
             let mut a = policy.access(cwd, Cap::ReadFile, Some(&path));
             a.redirect = true;
@@ -180,7 +194,13 @@ fn allowed(parts: &[WordPieceWithSource], quoted: bool, vars: &mut Vec<String>) 
         WordPiece::Text(text) => quoted || text == "{}" || !text.contains(['*', '?', '[', '{']),
         WordPiece::SingleQuotedText(_)
         | WordPiece::EscapeSequence(_)
-        | WordPiece::TildeExpansion(TildeExpr::Home) => true,
+        | WordPiece::TildeExpansion(
+            TildeExpr::Home | TildeExpr::WorkingDir | TildeExpr::OldWorkingDir,
+        )
+        | WordPiece::ParameterExpansion(ParameterExpr::Parameter {
+            parameter: Parameter::Special(SpecialParameter::LastExitStatus),
+            indirect: false,
+        }) => true,
         WordPiece::DoubleQuotedSequence(inner) => allowed(inner, true, vars),
         WordPiece::ParameterExpansion(ParameterExpr::Parameter {
             parameter: Parameter::Named(name),
@@ -219,4 +239,59 @@ async fn expand_one(
         .map_err(|_| "expected exactly one command name or redirect path")?;
     word.value = single_quote(&value).into_owned();
     Ok(value)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use brush_core::{ProfileLoadBehavior, RcLoadBehavior, builtins::Registration};
+
+    #[tokio::test]
+    async fn cd_dash_reviews_previous_directory_and_supports_round_trips() {
+        let mut shell = Shell::builder()
+            .profile(ProfileLoadBehavior::Skip)
+            .rc(RcLoadBehavior::Skip)
+            .builtin("cd", Registration::of::<crate::builtins::Local>())
+            .build()
+            .await
+            .unwrap();
+        let original = shell.working_dir().to_owned();
+        let policy = Policy::parse(include_str!("../policies/default.toml")).unwrap();
+        let mut program = shell.parse_string("cd -").unwrap();
+        assert!(matches!(
+            inspect(&policy, &mut shell, pipeline(&mut program).unwrap()).await,
+            Err(InspectError::Invalid(_))
+        ));
+        shell.set_working_dir("src").unwrap();
+        let mut program = shell.parse_string("cd -").unwrap();
+        let stages = inspect(&policy, &mut shell, pipeline(&mut program).unwrap())
+            .await
+            .ok()
+            .unwrap();
+        assert_eq!(stages[0].access[0].target.as_deref(), original.to_str());
+        assert!(!stages[0].needs_confirmation());
+        let mut worker = Shell::builder()
+            .profile(ProfileLoadBehavior::Skip)
+            .rc(RcLoadBehavior::Skip)
+            .working_dir(shell.working_dir().to_owned())
+            .builtin("cd", Registration::of::<crate::builtins::Local>())
+            .build()
+            .await
+            .unwrap();
+        crate::builtins::restore_oldpwd(&mut worker, original.to_string_lossy().into_owned())
+            .unwrap();
+        let params = worker.default_exec_params();
+        assert!(
+            worker
+                .run_program(program, &params)
+                .await
+                .unwrap()
+                .is_success()
+        );
+        assert_eq!(worker.working_dir(), original);
+        assert_eq!(
+            crate::builtins::cd_target(&worker, &["-".into()]).unwrap(),
+            original.join("src").to_string_lossy()
+        );
+    }
 }
