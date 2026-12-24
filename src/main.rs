@@ -35,7 +35,8 @@ async fn start(worker: Option<Program>) -> Result<u8, Box<dyn std::error::Error>
         );
     }
     let mut shell = builder
-        .disable_pathname_expansion(true)
+        // The worker receives the exact words already expanded for review.
+        .disable_pathname_expansion(worker.is_some())
         .profile(ProfileLoadBehavior::Skip)
         .rc(RcLoadBehavior::Skip)
         .build()
