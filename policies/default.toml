@@ -48,13 +48,25 @@ any_arg = ["-delete"]
 caps = ["delete_file"]
 
 [[when]]
-tool = ["find", "du"]
+tool = ["find"]
+any_arg = ["-fprint", "-fprint0", "-fls", "-fprintf"]
+caps = ["write_file"]
+
+[[when]]
+tool = ["find"]
 role = "list"
-flags = "ahs"
+syntax = "find"
 default_path = "."
 
 [[when]]
-tool = ["ruby", "python", "python3", "node", "perl", "sh", "bash", "zsh", "awk", "osascript"]
+tool = ["du"]
+role = "list"
+flags = "aBcdghHklLmPrsx"
+value_flags = "dB"
+default_path = "."
+
+[[when]]
+tool = ["ruby", "python", "python3", "node", "perl", "sh", "bash", "zsh", "osascript"]
 role = "script"
 
 [[when]]
@@ -94,9 +106,74 @@ flags = "EFGivnHhclLqrswxoR"
 skip = 1
 
 [[when]]
-tool = ["head", "tail", "cut", "diff", "cmp", "base64", "strings", "sort"]
+tool = ["df"]
+caps = ["read_meta"]
+flags = "abgHhiklmnPTx"
+
+[[when]]
+tool = ["man"]
+any_arg = ["-P", "--pager", "-H", "--html"]
+role = "wrapper"
+
+[[when]]
+tool = ["man"]
+role = "read"
+
+[[when]]
+tool = ["less", "more"]
+role = "read"
+flags = "EFIKMNQRSXcefinqrsx"
+
+[[when]]
+tool = ["sed", "gsed"]
+caps = ["read_file"]
+syntax = "sed"
+
+[[when]]
+tool = ["awk", "gawk", "mawk"]
+caps = ["read_file"]
+syntax = "awk"
+
+[[when]]
+tool = ["head", "tail"]
+role = "read"
+flags = "cfFnqrv"
+value_flags = "cn"
+
+[[when]]
+tool = ["cut"]
+role = "read"
+flags = "bcdfns"
+value_flags = "bcdf"
+
+[[when]]
+tool = ["sort"]
+role = "read"
+flags = "bcdfghikMnrstuV"
+value_flags = "kt"
+
+[[when]]
+tool = ["file", "od", "hexdump", "shasum", "md5", "cksum", "md5sum", "sha256sum", "nl", "rev", "paste", "comm", "diff", "cmp", "base64", "strings"]
 role = "read"
 flags = ""
+
+[[when]]
+tool = ["uname", "whoami", "id", "groups", "uptime", "who", "w", "tty", "cal", "nproc", "arch", "sw_vers", "basename", "dirname", "printf", "seq", "tr", "yes", "sleep"]
+caps = []
+
+[[when]]
+tool = ["date"]
+syntax = "date"
+caps = []
+
+[[when]]
+tool = ["ps"]
+caps = ["read_meta"]
+
+[[when]]
+tool = ["readlink", "realpath"]
+caps = ["read_meta"]
+flags = "efmnqs"
 
 [[when]]
 tool = ["touch"]
