@@ -3,8 +3,9 @@
 Run `cargo run` to start the REPL. The number in `sheath[0]> ` is the previous
 exit status. Type `exit` or press Ctrl-D to leave.
 
-**Automatic reads and uppercase `U` run with your normal user privileges.**
-At an approval prompt, lowercase `y` requests the macOS filesystem sandbox.
+**Automatic reads run in the macOS filesystem sandbox without prompting.**
+At an approval prompt, `y` uses the same sandbox. Only uppercase `U` runs
+the pipeline with your normal user privileges.
 Use trusted input only. Piped input can supply its own approval.
 
 Try these lines individually. Answer `n` to preview an operation without running it.
@@ -48,16 +49,17 @@ stops the pipeline with status 127.
 ## macOS sandbox
 
 Sheath launches `/usr/bin/sandbox-exec -p <profile> <sheath> --sandbox-worker`.
-A separate pipe carries the reviewed Brush syntax tree. The worker opens
+A separate local socket carries the reviewed Brush syntax tree. The worker opens
 redirects, runs builtins and starts all pipeline stages under the same profile.
 The worker inherits exported variables and the current working directory.
-Changes such as `cd` or `export` in that worker expire when it exits. Use
-`U` if a prompted builtin needs to change the parent session.
+After an automatic standalone `cd` succeeds, Sheath updates the session's
+working directory. Changes in a prompted worker expire when it exits.
+Use `U` if a prompted builtin needs to change the parent session.
 
 The profile allows operations by default. `deny_read_write` blocks file reads
 and writes, while `deny_write` blocks writes only. Each entry covers the named
 path and its descendants. This sandbox permits network access. If Seatbelt
-cannot start, Sheath never retries unsandboxed. On other systems `y` fails.
+cannot start, Sheath never retries unsandboxed. Automatic reads and `y` both fail when Seatbelt is unavailable.
 
 ## Editing the policy
 

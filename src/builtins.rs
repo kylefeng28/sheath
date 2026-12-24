@@ -14,6 +14,19 @@ pub const NAMES: &[&str] = &[
     "cd", "pwd", "echo", "export", "which", "command", "true", "false",
 ];
 
+pub fn cd_target(shell: &brush_core::Shell, args: &[String]) -> Option<String> {
+    let args = match args {
+        [option, rest @ ..] if option == "--" => rest,
+        _ => args,
+    };
+    match args {
+        [] => shell.env().get_str("HOME", shell).map(|v| v.into_owned()),
+        [s] if s == "-" => shell.env().get_str("OLDPWD", shell).map(|v| v.into_owned()),
+        [s] => Some(s.clone()),
+        _ => None,
+    }
+}
+
 pub struct Local(Vec<String>);
 
 impl ParseArgs for Local {
@@ -64,21 +77,16 @@ impl Builtin<DefaultShellExtensions> for Local {
                 }
             }
             "cd" => {
-                if args.first().is_some_and(|s| s == "--") {
-                    args = &args[1..];
+                if args.len() > 1 + usize::from(args.first().is_some_and(|s| s == "--")) {
+                    return usage();
                 }
-                let path = match args {
-                    [] => shell.env().get_str("HOME", shell).map(|v| v.into_owned()),
-                    [s] if s == "-" => shell.env().get_str("OLDPWD", shell).map(|v| v.into_owned()),
-                    [s] => Some(s.clone()),
-                    _ => return usage(),
-                };
+                let path = cd_target(shell, args);
                 let Some(path) = path else {
                     writeln!(err, "cd: directory not set")?;
                     return Ok(ExecutionResult::general_error());
                 };
                 shell.set_working_dir(path)?;
-                if args.first().is_some_and(|s| s == "-") {
+                if args.last().is_some_and(|s| s == "-") {
                     writeln!(out, "{}", shell.working_dir().display())?;
                 }
             }
