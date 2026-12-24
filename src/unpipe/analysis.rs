@@ -54,6 +54,7 @@ struct Plan {
     executables: BTreeSet<String>,
     warnings: Vec<String>,
     risk: Option<Risk>,
+    shell_pipe: bool,
 }
 
 impl Plan {
@@ -80,7 +81,17 @@ impl Plan {
         self.risk = self.risk.max(Some(risk));
         if self.actions.len() >= 250 {
             self.warn("Action display truncated after 250 entries");
-            return;
+            // Never let a long preamble crowd the first critical finding out of the report.
+            if risk == Risk::Critical
+                && let Some(i) = self
+                    .actions
+                    .iter()
+                    .rposition(|(step, _)| step.risk != Risk::Critical)
+            {
+                self.actions.remove(i);
+            } else {
+                return;
+            }
         }
         let entry = Step {
             risk,
@@ -161,6 +172,7 @@ pub fn report(shell: &Shell, text: &str, style: Style, inventory: bool) -> Strin
             unicode,
         );
     }
+    let hidden_characters = plan.risk == Some(Risk::Critical);
     flow::analyze(shell, text, &mut plan);
     let risk = plan.risk.unwrap_or(Risk::Low);
     let mut out = format!(
@@ -170,7 +182,18 @@ pub fn report(shell: &Shell, text: &str, style: Style, inventory: bool) -> Strin
         style.paint(risk.color(), &risk.label().to_uppercase()),
         style.paint("1", "REVIEW ONLY")
     );
-    if risk == Risk::Critical {
+    if plan.shell_pipe {
+        writeln!(
+            out,
+            "\n{}",
+            style.paint(
+                Risk::Critical.color(),
+                " DANGER · Text piped into a shell can execute arbitrary commands. "
+            )
+        )
+        .unwrap();
+    }
+    if hidden_characters {
         writeln!(
             out,
             "\n{}",

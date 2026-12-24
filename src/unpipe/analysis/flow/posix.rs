@@ -145,7 +145,18 @@ impl Walker<'_> {
                     warn("possible upload");
                 }
                 if uncertain {
-                    warn("network options require review");
+                    // Long headers can otherwise push the destination beyond the action excerpt.
+                    let details = url
+                        .into_iter()
+                        .map(|url| format!("Endpoint · {}", super::excerpt(url)))
+                        .collect();
+                    self.plan.detailed(
+                        High,
+                        "network options require review",
+                        text,
+                        ctx.conditional,
+                        details,
+                    );
                 }
                 self.inventory(result, false);
                 if let Some(url) = url
