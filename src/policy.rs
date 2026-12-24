@@ -34,6 +34,7 @@ pub enum Origin {
     Builtin,
     System,
     User,
+    UserAlias,
     Untrusted,
 }
 
@@ -57,7 +58,7 @@ pub struct Stage {
 
 impl Stage {
     pub fn needs_confirmation(&self) -> bool {
-        self.origin == Origin::Untrusted
+        matches!(self.origin, Origin::Untrusted | Origin::UserAlias)
             || !self.sensitive.is_empty()
             || self
                 .access
@@ -262,6 +263,15 @@ impl Policy {
             return Origin::User;
         }
         if real.file_name() != executable.file_name() {
+            // Rustup and similar tools dispatch by argv[0]. Trust the directory
+            // but require review before relying on an alias's capabilities.
+            if self
+                .user_dirs
+                .iter()
+                .any(|dir| parent == dir && real.parent() == Some(resolved(dir).as_path()))
+            {
+                return Origin::UserAlias;
+            }
             return Origin::Untrusted;
         }
         for (dirs, kind) in [
