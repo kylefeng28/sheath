@@ -202,7 +202,7 @@ pub async fn inspect(
 // inside double quotes or parameter operators must never run during preview.
 fn allowed(parts: &[WordPieceWithSource], quoted: bool, vars: &mut Vec<String>) -> bool {
     parts.iter().all(|part| match &part.piece {
-        WordPiece::Text(text) => quoted || text == "{}" || !text.contains(['*', '?', '[', '{']),
+        WordPiece::Text(text) => quoted || text == "{}" || !text.contains(['?', '[', '{']),
         WordPiece::SingleQuotedText(_)
         | WordPiece::EscapeSequence(_)
         | WordPiece::TildeExpansion(

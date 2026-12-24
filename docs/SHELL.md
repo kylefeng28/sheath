@@ -260,8 +260,18 @@ condition cancels the statement.
 
 Brush expands `~`, `~/dir`, `$NAME` and `${NAME}` before review. Double quotes
 preserve spaces and single quotes keep text literal. Redirects must expand
-to one path. Command substitution, arithmetic, globs, background jobs and
-general command lists remain unsupported.
+to one path.
+
+Unquoted `*` matches filenames, as in `ls *.rs` or `cat src/*.rs`. A leading
+dot must be matched explicitly. An unmatched pattern stays literal. Quote
+patterns for tools that interpret them directly, as in `find . -name '*.rs'`.
+
+Sheath lists matching names in the shell before sandbox startup and permission
+review. Each match becomes one argument, even when it contains spaces. The
+worker receives the reviewed names without repeating the glob.
+
+Command substitution, arithmetic, background jobs and general command lists
+remain unsupported.
 
 Run `cargo test` for policy and REPL tests. To test live Seatbelt enforcement
 in a macOS terminal that permits `sandbox_apply`, run

@@ -295,3 +295,47 @@ fn untrusted_copy_cannot_claim_the_manual_launcher_exemption() {
     assert!(args.is_empty());
     fs::remove_file(f.0.join("nono")).unwrap();
 }
+
+#[test]
+fn star_matches_are_reviewed_and_passed_as_individual_arguments() {
+    let f = Fixture::new("star", "");
+    let dir = f.0.join("files");
+    fs::create_dir(&dir).unwrap();
+    let files = ["a b.txt", "c's.txt", "d*.txt", ".hidden.txt", "other"];
+    for name in files {
+        fs::write(dir.join(name), name).unwrap();
+    }
+    let (out, err, args) = f.run(
+        r#"cd ~/files
+echo *
+echo '*' "*" \* missing*
+echo .*.txt
+cat *.txt
+echo *.txt | cat
+cat < c*.txt
+echo wrong > *.txt
+"#,
+    );
+    assert_eq!(
+        out,
+        "a b.txt c's.txt d*.txt other\n* * * missing*\n.hidden.txt\na b.txt c's.txt d*.txt\nc's.txt",
+        "{err}"
+    );
+    assert!(
+        args.contains("<cat>\n<a b.txt>\n<c's.txt>\n<d*.txt>\n"),
+        "{args}"
+    );
+    for name in &files[..3] {
+        assert!(err.contains(&format!("read_file {name:?}")), "{err}");
+    }
+    assert!(
+        err.contains("expected exactly one command name or redirect path"),
+        "{err}"
+    );
+    assert!(!err.contains("Run?"));
+    assert_eq!(args.matches("<run>").count(), 3);
+    for name in files {
+        fs::remove_file(dir.join(name)).unwrap();
+    }
+    fs::remove_dir(dir).unwrap();
+}
