@@ -1,19 +1,11 @@
+mod editor;
 mod plan;
 mod policy;
 
 use brush_core::{ProfileLoadBehavior, RcLoadBehavior, Shell};
 use policy::{Access, Stage};
-use std::io::{self, Write};
-
-fn prompt(message: &str) -> io::Result<Option<String>> {
-    eprint!("{message}");
-    io::stderr().flush()?;
-    let mut line = String::new();
-    match io::stdin().read_line(&mut line)? {
-        0 => Ok(None),
-        _ => Ok(Some(line)),
-    }
-}
+use rustyline::error::ReadlineError;
+use std::io::IsTerminal;
 
 fn preview(stages: &[Stage]) {
     let mut network = "none inferred";
@@ -61,12 +53,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .build()
         .await?;
     eprintln!("sheath: permission previews only. Commands run without a sandbox.");
-    while let Some(line) = prompt("sheath$ ")? {
+    let mut editor = editor::new()?;
+    loop {
+        let line = match editor.readline("sheath$ ") {
+            Ok(line) => line,
+            Err(ReadlineError::Interrupted) => continue,
+            Err(ReadlineError::Eof) => break,
+            Err(error) => return Err(error.into()),
+        };
         match line.trim() {
             "" => continue,
             "exit" => break,
             _ => {}
         }
+        editor.add_history_entry(line.as_str())?;
         let program = match shell.parse_string(line) {
             Ok(program) => program,
             Err(error) => {
@@ -84,8 +84,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         };
         preview(&stages);
         if stages.iter().any(Stage::needs_confirmation) {
-            let Some(answer) = prompt("Run anyway? [y/N] ")? else {
-                break;
+            const CONFIRM: &str = "Run anyway? [y/N] ";
+            // Rustyline suppresses prompts when stdin is piped.
+            if !std::io::stdin().is_terminal() {
+                eprint!("{CONFIRM}");
+            }
+            let answer = match editor.readline(CONFIRM) {
+                Ok(answer) => answer,
+                Err(ReadlineError::Interrupted) => continue,
+                Err(ReadlineError::Eof) => break,
+                Err(error) => return Err(error.into()),
             };
             if !answer.trim().eq_ignore_ascii_case("y") {
                 eprintln!("sheath: cancelled");
