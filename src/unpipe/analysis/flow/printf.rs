@@ -16,8 +16,14 @@ fn digits(chars: &mut Peekable<Chars<'_>>, radix: u32, max: usize) -> Option<u32
     number
 }
 
-fn escape(chars: &mut Peekable<Chars<'_>>, bytes: &mut Vec<u8>, percent_b: bool) -> Option<()> {
+fn escape(
+    chars: &mut Peekable<Chars<'_>>,
+    bytes: &mut Vec<u8>,
+    percent_b: bool,
+    numeric: &mut bool,
+) -> Option<()> {
     let c = chars.next()?;
+    *numeric |= matches!(c, '0'..='7' | 'x' | 'u' | 'U');
     let byte = match c {
         'a' => 7,
         'b' => 8,
@@ -49,11 +55,11 @@ fn escape(chars: &mut Peekable<Chars<'_>>, bytes: &mut Vec<u8>, percent_b: bool)
     Some(())
 }
 
-fn escaped(text: &str, bytes: &mut Vec<u8>, percent_b: bool) -> Option<()> {
+fn escaped(text: &str, bytes: &mut Vec<u8>, percent_b: bool, numeric: &mut bool) -> Option<()> {
     let mut chars = text.chars().peekable();
     while let Some(c) = chars.next() {
         if c == '\\' {
-            escape(&mut chars, bytes, percent_b)?;
+            escape(&mut chars, bytes, percent_b, numeric)?;
         } else {
             bytes.extend_from_slice(c.encode_utf8(&mut [0; 4]).as_bytes());
         }
@@ -77,14 +83,28 @@ fn finish(bytes: Vec<u8>) -> Value {
 }
 
 pub(super) fn ansi(text: &str) -> Value {
+    let mut numeric = false;
+    let mut value = decode(text, &mut numeric);
+    value.encoded = numeric;
+    value
+}
+
+fn decode(text: &str, numeric: &mut bool) -> Value {
     let mut bytes = vec![];
-    if escaped(text, &mut bytes, false).is_none() {
+    if escaped(text, &mut bytes, false, numeric).is_none() {
         return Value::unknown("runtime");
     }
     finish(bytes)
 }
 
 pub(super) fn render(args: &[&str]) -> Value {
+    let mut numeric = false;
+    let mut value = format_args(args, &mut numeric);
+    value.encoded = numeric;
+    value
+}
+
+fn format_args(args: &[&str], numeric: &mut bool) -> Value {
     let args = args.strip_prefix(&["--"]).unwrap_or(args);
     let Some((format, values)) = args.split_first() else {
         return Value::unknown("runtime");
@@ -102,7 +122,7 @@ pub(super) fn render(args: &[&str]) -> Value {
                         index += 1;
                         if spec == 's' {
                             bytes.extend_from_slice(arg.as_bytes());
-                        } else if escaped(arg, &mut bytes, true).is_none() {
+                        } else if escaped(arg, &mut bytes, true, numeric).is_none() {
                             return Value::unknown("runtime");
                         }
                     }
@@ -110,7 +130,7 @@ pub(super) fn render(args: &[&str]) -> Value {
                     _ => return Value::unknown("runtime"),
                 },
                 '\\' => {
-                    if escape(&mut chars, &mut bytes, false).is_none() {
+                    if escape(&mut chars, &mut bytes, false, numeric).is_none() {
                         return Value::unknown("runtime");
                     }
                 }

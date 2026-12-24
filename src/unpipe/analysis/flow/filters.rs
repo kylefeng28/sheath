@@ -82,6 +82,10 @@ impl Walker<'_> {
                 _ => {}
             }
         }
+        if !has_files {
+            value.encoded |= input.encoded;
+            value.assembled |= input.assembled;
+        }
         Output::data(value)
     }
 
