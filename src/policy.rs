@@ -26,6 +26,13 @@ pub struct Access {
     pub redirect: bool,
 }
 
+#[derive(Default)]
+pub struct Review {
+    pub role: Option<String>,
+    pub access: Vec<Access>,
+    pub child_prompt: bool,
+}
+
 #[derive(Debug)]
 pub struct Stage {
     pub name: String,
@@ -250,8 +257,8 @@ impl Policy {
     }
 
     // A sandbox override must not hide an existing mandatory review.
-    pub fn always_prompt(&self, name: &str, args: &[String]) -> bool {
-        let words = args.iter().map(String::as_str).collect::<Vec<_>>();
+    pub fn always_prompt(&self, name: &str, args: &[impl AsRef<str>]) -> bool {
+        let words = args.iter().map(AsRef::as_ref).collect::<Vec<_>>();
         let mut matching = self.when.iter().filter(|r| r.matches(name, args));
         matching.clone().any(|r| r.prompt.is_some())
             || matching
@@ -266,27 +273,24 @@ impl Policy {
             .and_then(|r| r.sandbox.clone())
     }
 
-    pub fn classify(
-        &self,
-        cwd: &Path,
-        name: &str,
-        args: &[String],
-    ) -> (Option<String>, Vec<Access>) {
+    pub fn classify(&self, cwd: &Path, name: &str, args: &[String]) -> Review {
         let words = args.iter().map(String::as_str).collect::<Vec<_>>();
         let result = analysis::analyze(self.rules(), Call::concrete(name, &words));
-        let mut access = vec![];
-        let role = result.role.map(str::to_owned);
-        self.collect_access(cwd, result, &mut access);
-        (role, access)
+        let mut review = Review {
+            role: result.role.map(str::to_owned),
+            ..Review::default()
+        };
+        self.collect_access(cwd, result, &mut review);
+        review
     }
 
-    fn collect_access(&self, cwd: &Path, result: analysis::Analysis<'_>, access: &mut Vec<Access>) {
+    fn collect_access(&self, cwd: &Path, result: analysis::Analysis<'_>, review: &mut Review) {
         for (cap, target) in result.effects {
             let expanded;
             let target = match target {
                 Target::Stdin => continue,
                 Target::Process(pid) => {
-                    access.push(Access {
+                    review.access.push(Access {
                         cap,
                         target: Some(pid.into()),
                         protected: false,
@@ -301,13 +305,16 @@ impl Policy {
                     Some(expanded.to_str().unwrap_or(path))
                 }
             };
-            access.push(self.access(cwd, cap, target));
+            review.access.push(self.access(cwd, cap, target));
         }
         if !result.uncertainty.is_empty() {
-            access.push(self.access(cwd, Cap::Unknown, None));
+            review.access.push(self.access(cwd, Cap::Unknown, None));
         }
         for child in result.children {
-            self.collect_access(cwd, child.result, access);
+            // An outer route cannot silence mandatory review of a decoded child.
+            let name = child.tool.rsplit('/').next().unwrap_or(child.tool);
+            review.child_prompt |= self.always_prompt(name, child.args);
+            self.collect_access(cwd, child.result, review);
         }
     }
 
@@ -343,7 +350,7 @@ mod tests {
                 name,
                 &args.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
             )
-            .1
+            .access
             .into_iter()
             .map(|a| a.cap)
             .collect()
@@ -383,7 +390,7 @@ mod tests {
             "read = [\"read_meta\", \"write_file\"]",
         ))
         .unwrap();
-        let (_, access) = p.classify(Path::new("/"), "cat", &["file".into()]);
+        let Review { access, .. } = p.classify(Path::new("/"), "cat", &["file".into()]);
         assert_eq!(
             access.iter().map(|a| a.cap).collect::<Vec<_>>(),
             [ReadMeta, WriteFile]
@@ -400,7 +407,9 @@ mod tests {
     fn operand_and_protection_boundaries() {
         let p = Policy::parse(DEFAULT).unwrap();
         let cwd = Path::new("/");
-        let (_, requests) = p.classify(
+        let Review {
+            access: requests, ..
+        } = p.classify(
             cwd,
             "grep",
             &["-i".into(), "term".into(), "/etc/example".into()],
@@ -440,7 +449,10 @@ deny_write = ["/sample"]
                 .deny_read_write
                 .contains(&home(Path::new("~/private")))
         );
-        assert_eq!(p.classify(Path::new("/"), "cat", &[]).1[0].cap, ReadMeta);
+        assert_eq!(
+            p.classify(Path::new("/"), "cat", &[]).access[0].cap,
+            ReadMeta
+        );
         assert!(Policy::merge(DEFAULT, "[sandbox]\ndeny_writes = []").is_err());
     }
 
@@ -453,9 +465,10 @@ deny_write = ["/sample"]
         assert_eq!(classify("head", &["-n", "10", "log"]), [ReadFile]);
         assert_eq!(classify("date", &["010112002025"]), [SetClock]);
         let args = ["-L", "src", "-name", "*.rs", "-type", "f", "-print"].map(String::from);
-        let (_, access) = Policy::parse(DEFAULT)
-            .unwrap()
-            .classify(Path::new("/"), "find", &args);
+        let Review { access, .. } =
+            Policy::parse(DEFAULT)
+                .unwrap()
+                .classify(Path::new("/"), "find", &args);
         assert_eq!(access.len(), 2);
         assert!(
             access

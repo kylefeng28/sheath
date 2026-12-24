@@ -653,3 +653,24 @@ kill "$signal" 42
     }
     assert!(!home.path().join("work").exists());
 }
+
+#[test]
+fn every_filter_redirect_survives_and_scratch_results_are_distinct() {
+    let home = tempfile::tempdir().unwrap();
+    fs::write(
+        home.path().join("script"),
+        r#"
+first=$(mktemp -d)
+second=$(mktemp -d)
+unused=$(mktemp -du)
+head -c 10 < input > "$first/out" > "$second/out"
+"#,
+    )
+    .unwrap();
+    let log = run(home.path(), "unpipe --inventory script\n");
+    assert_eq!(log.matches("write filtered output").count(), 2, "{log}");
+    assert_eq!(log.matches("create scratch directory").count(), 2, "{log}");
+    for item in ["$PWD/input", "$UNPIPE_TMP/tmp1/out", "$UNPIPE_TMP/tmp2/out"] {
+        assert!(log.contains(item), "{item}: {log}");
+    }
+}

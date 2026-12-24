@@ -73,9 +73,16 @@ impl<'a> Analysis<'a> {
                     if flags && call.known(i) && arg.starts_with('-') {
                         match arg {
                             "--" => flags = false,
-                            "-d" | "--directory" => directory = true,
-                            "-u" | "--dry-run" => dry_run = true,
-                            "-q" | "--quiet" => {}
+                            "--directory" => directory = true,
+                            "--dry-run" => dry_run = true,
+                            "--quiet" => {}
+                            flags
+                                if flags.len() > 1
+                                    && flags[1..].chars().all(|c| "duq".contains(c)) =>
+                            {
+                                directory |= flags.contains('d');
+                                dry_run |= flags.contains('u');
+                            }
                             "-p" => {
                                 if let Some((_, path)) = words.next() {
                                     parent = TempParent::Path(path);
