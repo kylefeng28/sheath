@@ -16,6 +16,37 @@ use std::{
 
 const LIMIT: usize = 1024 * 1024;
 
+#[derive(Clone, Copy)]
+struct Style(bool);
+
+impl Style {
+    fn stderr() -> Self {
+        Self(io::stderr().is_terminal() && std::env::var_os("NO_COLOR").is_none())
+    }
+
+    fn paint(self, code: &'static str, text: &str) -> String {
+        if self.0 {
+            format!("\x1b[{code}m{text}\x1b[0m")
+        } else {
+            text.to_owned()
+        }
+    }
+
+    fn heading(self, text: &str) -> String {
+        self.paint("1;36", text)
+    }
+
+    fn diff_line(self, line: &str) -> String {
+        let safe = visible(&line.chars().take(500).collect::<String>());
+        match line.as_bytes().first() {
+            Some(b'+') => self.paint("32", &safe),
+            Some(b'-') => self.paint("31", &safe),
+            Some(b'@') => self.heading(&safe),
+            _ => safe,
+        }
+    }
+}
+
 fn visible(s: &str) -> String {
     use std::fmt::Write;
     let mut out = String::new();
@@ -95,16 +126,23 @@ fn snapshot(key: &str, sha1: &str, text: &str) -> io::Result<Option<String>> {
     Ok(previous)
 }
 
-fn compare(editor: &mut DefaultEditor, key: &str, text: &str) {
+fn compare(editor: &mut DefaultEditor, key: &str, text: &str, style: Style) {
     let sha1 = hash(&SHA1_FOR_LEGACY_USE_ONLY, text.as_bytes());
-    eprintln!("  SHA-1 {sha1}");
+    eprintln!("  Script   SHA-1 {sha1}");
     match snapshot(key, &sha1, text) {
         Err(e) => eprintln!("  ! cache unavailable: {e}"),
-        Ok(None) => eprintln!("  First review · no previous snapshot"),
-        Ok(Some(old)) if old == text => eprintln!("  Unchanged since last review"),
+        Ok(None) => eprintln!(
+            "  History  {}",
+            style.paint("36", "First review · no previous snapshot")
+        ),
+        Ok(Some(old)) if old == text => eprintln!(
+            "  History  {}",
+            style.paint("32", "Unchanged since last review")
+        ),
         Ok(Some(old)) => {
             eprintln!(
-                "  Changed · previous SHA-1 {}",
+                "  History  {} · previous SHA-1 {}",
+                style.paint("1;33", "Changed"),
                 hash(&SHA1_FOR_LEGACY_USE_ONLY, old.as_bytes())
             );
             let prompt = "Show script diff? [y/N] ";
@@ -121,7 +159,7 @@ fn compare(editor: &mut DefaultEditor, key: &str, text: &str) {
                     .header("previous", "current")
                     .to_string();
                 for line in diff.split_terminator('\n').take(300) {
-                    eprintln!("{}", visible(&line.chars().take(500).collect::<String>()));
+                    eprintln!("{}", style.diff_line(line));
                 }
                 if diff.lines().count() > 300 || diff.lines().any(|line| line.len() > 500) {
                     eprintln!("  ! diff truncated");
@@ -134,11 +172,21 @@ fn compare(editor: &mut DefaultEditor, key: &str, text: &str) {
 async fn download(url: Url) -> Result<Vec<u8>, String> {
     let client = reqwest::Client::builder()
         .https_only(true)
+        .referer(false)
         .timeout(Duration::from_secs(30))
         .redirect(reqwest::redirect::Policy::limited(5))
         .build()
         .map_err(|e| e.to_string())?;
-    let error = |e: reqwest::Error| e.without_url().to_string();
+    let error = |e: reqwest::Error| {
+        if e.is_timeout() {
+            "download timed out".to_owned()
+        } else if e.is_connect() {
+            "could not connect to HTTPS server. Check network access and TLS certificates"
+                .to_owned()
+        } else {
+            e.without_url().to_string()
+        }
+    };
     let mut response = client.get(url).send().await.map_err(error)?;
     if !response.status().is_success() {
         return Err(format!("download failed ({})", response.status()));
@@ -165,6 +213,11 @@ fn shell_sink(stage: &Stage) -> bool {
         )
     };
     is_shell(&stage.name)
+        || stage.origin != crate::policy::Origin::Builtin
+            && stage
+                .executable
+                .canonicalize()
+                .is_ok_and(|path| is_shell(&path.to_string_lossy()))
         || matches!(
             basename(&stage.name),
             "sudo" | "doas" | "env" | "command" | "nice" | "nohup" | "xargs" | "busybox" | "time"
@@ -227,16 +280,20 @@ pub async fn review(
     editor: &mut DefaultEditor,
     source: &str,
 ) -> Result<(), String> {
+    let style = Style::stderr();
+    eprintln!(
+        "{}",
+        style.heading("── unpipe · Script review ───────────────────────────────")
+    );
     let (key, bytes) = if source.contains("://") {
         let mut url = Url::parse(source).map_err(|_| "invalid URL")?;
         if url.scheme() != "https" || !url.username().is_empty() || url.password().is_some() {
             return Err("unpipe requires HTTPS without embedded credentials".into());
         }
         url.set_fragment(None);
-        eprintln!(
-            "unpipe · fetching from {}",
-            visible(url.host_str().unwrap_or_default())
-        );
+        let mut display = url.clone();
+        display.set_query(None);
+        eprintln!("  Source   {}", visible(display.as_str()));
         (url.to_string(), download(url).await?)
     } else {
         if policy
@@ -247,7 +304,7 @@ pub async fn review(
         }
         let path = shell.working_dir().join(source);
         let path = path.canonicalize().map_err(|e| e.to_string())?;
-        eprintln!("unpipe · {}", visible(&path.to_string_lossy()));
+        eprintln!("  Source   {}", visible(&path.to_string_lossy()));
         (
             path.to_string_lossy().into_owned(),
             read_file(&path, LIMIT).map_err(|e| e.to_string())?,
@@ -257,7 +314,24 @@ pub async fn review(
         return Err("NUL in script · refusing binary input".into());
     }
     let text = std::str::from_utf8(&bytes).map_err(|_| "script is not UTF-8")?;
-    compare(editor, &key, text);
-    eprintln!("{}", analysis::report(shell, text));
+    compare(editor, &key, text, style);
+    eprintln!("{}", analysis::report(shell, text, style));
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn diff_escapes_untrusted_controls_before_adding_terminal_colors() {
+        let line = "+ok\x1b[2J\u{202e}";
+        let plain = "+ok<U+001B>[2J<U+202E>";
+        assert_eq!(Style(false).diff_line(line), plain);
+        assert_eq!(
+            Style(true).diff_line(line),
+            format!("\x1b[32m{plain}\x1b[0m")
+        );
+        assert_eq!(Style(true).diff_line("-old"), "\x1b[31m-old\x1b[0m");
+    }
 }
