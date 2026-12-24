@@ -48,3 +48,24 @@ Specifically, there are some fundamental realities that we must recognize:
 Some other specifics with the current Linux/Unix permission model:
 - Traditional unix permissions like `chmod rwx` are not sufficiently fine-grained; `w` permission on a file doesn’t distinguish write file content and append to file; delete file is granted by `w` permission on the directory, not the the file; files can be made immutable by doing `chattr +i` but it also prevents even root from deleting it.
 - Processes inherit the same permission as their user; this is called "ambient permission". This means a malicious or buggy python or node script can read your private documents, read your SSH and API keys, publish them to the internet, or just delete all your files on your drive (peacenotwar, shai-hulud, malicious AUR scripts)
+
+## Proposed interactive shell
+- A mostly bash-compatible shell implementing a subset of bash syntax, including file redirects (`>`, `<`), and pipes (`|`), operators (`&&`, `||`), and builtins
+- A parser and policy resolver for standard and common commands like `cat`, `ls`, `find`, `grep`, `sed`, `awk`, `curl` that determines the appropriate permissions for least privilege. These are based on factors such as:
+  - Executable integrity classification (system, user, untrusted)
+  - File protection level (system, protected, workspace)
+
+## Permission model (draft)
+
+This is a work in progress.
+
+**Fine-grained file capabilities**:
+  - Read file capabilities: `read_meta` for file metadata, `read_dir` for directory listing, `read_file` for file contents
+  - Write file capabilities: `write_file` for creating a file, replacing contents, or truncating, `append_file` for append-only intent, and `delete_file` for removal
+  - Directory modification capabilities: `create_dir` and `delete_dir`
+  - Other capabilities: `network`, `run_command`, `run_script`, `set_env`
+
+**Command permissions**:
+- Binary executables in `PATH` and explicit binaries are classified as system (e.g. `/bin`, `/sbin`, `/usr/bin`), user (e.g. `~/.local/bin`), workspace (e.g. project scripts or build artifacts, e.g. `./target/{debug,release}/my-rust-binary`, `./build/a.out`), or untrusted. Untrusted executables always trigger a warning and confirmation.
+- Wrappers such as `env`, `find -exec`, and `xargs` spawn child processes.
+- Interpreters such as `python3` can execute scripts. Both require approval.
