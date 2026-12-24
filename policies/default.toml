@@ -243,6 +243,7 @@ flags = "firv"
 
 [sandbox]
 deny_read_write = [
+    "~/.cache/sheath/unpipe",
     "~/.ssh", "~/.gpg", "~/.gnupg", "~/.password-store",
     "~/Library/Keychains", "~/.local/share/keyrings",
     "~/.aws", "~/.config/gcloud", "~/.azure",
