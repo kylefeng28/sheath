@@ -79,7 +79,7 @@ fn direct_git_and_default_commands_use_nono_without_retry() {
     let (out, err, args) = f.run("git status\nls 'a b'\n");
     assert_eq!(
         args,
-        "<run>\n<--silent>\n<-p>\n<git>\n<-->\n<git>\n<status>\n<run>\n<--silent>\n<-->\n<ls>\n<a b>\n",
+        "<run>\n<--silent>\n<-p>\n<git>\n<--allow-cwd>\n<-->\n<git>\n<status>\n<run>\n<--silent>\n<--allow-cwd>\n<-->\n<ls>\n<a b>\n",
         "{err}"
     );
     assert!(out.is_empty());
@@ -96,9 +96,12 @@ tool = "cat"
 sandbox = { type = "nono", profile = "docs", args = ["--read", "/some path"] }
 "#,
     );
-    let (_, err, args) = f.run("echo 'one word' | cat > ~/output\ny\n");
+    let (_, err, args) = f.run("echo 'one word' | cat > ~/output\n");
+    assert!(!err.contains("[y] sandbox"));
     assert!(
-        args.starts_with("<run>\n<--silent>\n<-p>\n<docs>\n<--read>\n</some path>\n<-->\n"),
+        args.starts_with(
+            "<run>\n<--silent>\n<-p>\n<docs>\n<--allow-cwd>\n<--read>\n</some path>\n<-->\n"
+        ),
         "{err} {args}"
     );
     assert!(args.ends_with("<--sandbox-worker>\n"));
@@ -148,7 +151,7 @@ fn default_route_and_specific_override_are_independent() {
     let f = Fixture::new(
         "default",
         r#"
-default_sandbox = { type = "nono", profile = "restricted", args = ["--block-net"] }
+default_sandbox = { type = "nono", profile = "restricted", args = ["--allow-cwd", "--block-net"] }
 [[when]]
 tool = "git"
 sandbox = { type = "nono", profile = "my-git" }
@@ -157,8 +160,41 @@ sandbox = { type = "nono", profile = "my-git" }
     let (_, err, args) = f.run("ls\ngit status\n");
     assert_eq!(
         args,
-        "<run>\n<--silent>\n<-p>\n<restricted>\n<--block-net>\n<-->\n<ls>\n<run>\n<--silent>\n<-p>\n<my-git>\n<-->\n<git>\n<status>\n",
+        "<run>\n<--silent>\n<-p>\n<restricted>\n<--allow-cwd>\n<--block-net>\n<-->\n<ls>\n<run>\n<--silent>\n<-p>\n<my-git>\n<--allow-cwd>\n<-->\n<git>\n<status>\n",
         "{err}"
     );
     assert!(!err.contains("[y] sandbox"));
+}
+
+#[test]
+fn explicit_routes_skip_review_but_mandatory_rules_survive_overrides() {
+    let f = Fixture::new(
+        "review",
+        r#"
+[[when]]
+tool = ["rm", "find", "xargs"]
+sandbox = { type = "nono" }
+[[when]]
+tool = "git"
+any_arg = ["clean"]
+prompt = "always"
+"#,
+    );
+    let (_, err, args) = f.run("git log\ngit clean\nn\nrm sample\nn\nfind . -exec echo {} '+'\nn\nxargs echo\nn\nfind . -name '*.rs'\n");
+    assert_eq!(err.matches("[y] sandbox").count(), 4, "{err}");
+    assert_eq!(args.matches("<run>").count(), 2, "{args}");
+    assert!(
+        args.contains("<git>\n<log>") && args.contains("<-name>"),
+        "{args}"
+    );
+}
+
+#[test]
+fn default_sandbox_does_not_approve_other_pipeline_stages() {
+    let f = Fixture::new("pipeline", r#"default_sandbox = { type = "nono" }"#);
+    let (_, err, args) = f.run("git log | tee /tmp/example\nn\npwd\n");
+    assert_eq!(err.matches("[y] sandbox").count(), 1, "{err}");
+    assert_eq!(args.matches("<run>").count(), 1, "{args}");
+    assert!(args.starts_with("<run>\n<--silent>\n<--allow-cwd>\n<-->\n"));
+    assert!(args.ends_with("<--sandbox-worker>\n"));
 }

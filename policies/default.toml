@@ -45,11 +45,17 @@ first_only = true
 caps = []
 
 [[when]]
-tool = ["env", "command", "nice", "nohup", "xargs", "sudo", "time"]
+tool = ["env", "command", "nice", "nohup", "sudo", "time"]
 role = "wrapper"
 
 [[when]]
+tool = "xargs"
+role = "wrapper"
+prompt = "always"
+
+[[when]]
 tool = ["find"]
+prompt = "always"
 any_arg = ["-exec", "-execdir", "-ok", "-okdir"]
 role = "wrapper"
 
@@ -209,6 +215,7 @@ flags = "i"
 
 [[when]]
 tool = ["rm", "unlink"]
+prompt = "always"
 caps = ["delete_file"]
 flags = "firRv"
 

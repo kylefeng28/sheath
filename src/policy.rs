@@ -51,6 +51,7 @@ pub struct Access {
 pub struct Stage {
     pub name: String,
     pub backend: Option<Backend>,
+    pub always_prompt: bool,
     pub executable: PathBuf,
     pub origin: Origin,
     pub args: Vec<String>,
@@ -61,6 +62,9 @@ pub struct Stage {
 
 impl Stage {
     pub fn needs_confirmation(&self) -> bool {
+        if self.always_prompt || self.backend.is_some() {
+            return self.always_prompt;
+        }
         matches!(self.origin, Origin::Untrusted | Origin::UserAlias)
             || !self.sensitive.is_empty()
             || self
@@ -93,11 +97,18 @@ pub struct Policy {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Prompt {
+    Always,
+}
+
+#[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Rule {
     #[serde(deserialize_with = "tools")]
     tool: Vec<String>,
     sandbox: Option<Backend>,
+    prompt: Option<Prompt>,
     role: Option<String>,
     caps: Option<Vec<Cap>>,
     #[serde(default)]
@@ -256,7 +267,7 @@ impl Policy {
                 backend.validate()?;
             }
             match (&rule.role, &rule.caps) {
-                (None, None) if rule.sandbox.is_some() => {}
+                (None, None) if rule.sandbox.is_some() || rule.prompt.is_some() => {}
                 (Some(role), None)
                     if policy.roles.get(role).is_some_and(|caps| !caps.is_empty()) => {}
                 (None, Some(_)) => {}
@@ -347,6 +358,13 @@ impl Policy {
             target: target.map(str::to_owned),
             protected,
         }
+    }
+
+    // A sandbox override must not hide an existing mandatory review.
+    pub fn always_prompt(&self, name: &str, args: &[String]) -> bool {
+        self.when
+            .iter()
+            .any(|r| matches!(r.prompt, Some(Prompt::Always)) && r.matches(name, args))
     }
 
     pub fn backend(&self, name: &str, args: &[String]) -> Option<Backend> {

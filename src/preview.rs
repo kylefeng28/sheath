@@ -16,7 +16,7 @@ pub fn preview(stages: &[Stage], sandbox: &str) {
             Origin::Builtin => "builtin",
             Origin::System => "system",
             Origin::User => "user",
-            Origin::UserAlias => "user · alias (review required)",
+            Origin::UserAlias => "user · alias",
             Origin::Untrusted => "WARNING: untrusted executable",
         };
         let role = stage

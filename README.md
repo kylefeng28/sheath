@@ -58,9 +58,16 @@ Sheath prints the preview on stderr, between horizontal rules. It uses cyan
 for command origins, green for reads and yellow for operations requiring
 review. Setting `NO_COLOR` or redirecting stderr disables preview colors.
 
-A pipeline runs automatically when all commands are recognized and trusted,
-every capability is read-only, and no sensitive paths or variables are involved.
-Otherwise the prompt covers the whole pipeline.
+Sheath checks each stage independently. If any stage needs approval, one
+prompt covers the pipeline.
+
+1. Any matching `prompt = "always"` forces review. The bundled rules use it
+   for `rm`, `unlink`, `xargs` and the `find` execution actions.
+2. A matching per-tool `sandbox` skips Sheath's prompt, including for writes,
+   redirects and sensitive inputs. Rules match executable names, so this
+   also applies to an untrusted executable with the same name.
+3. Otherwise only recognized, trusted reads without sensitive inputs run
+   automatically. A global default or picker choice alone grants no approval.
 
 | Input | Result |
 |---|---|
@@ -95,8 +102,11 @@ available profiles. The bundled Git rule assumes you have a profile named
 `git`. For example, `git status` uses this command.
 
 ```sh
-nono run --silent -p git -- git status
+nono run --silent -p git --allow-cwd -- git status
 ```
+
+Every nono launch includes `--allow-cwd`, including builtins, pipelines
+and one-time selections. This grants access to the working directory.
 
 **Ctrl-X Ctrl-P** opens a numbered menu without executing or discarding the line.
 
@@ -126,11 +136,12 @@ tool = "git"
 sandbox = { type = "nono", profile = "git" }
 ```
 
-A route replaces the entire default, including flags. You can also specify
-`{ type = "seatbelt" }`. The first matching sandbox rule and first matching
-approval rule are selected independently. A rule with just `tool` and
-`sandbox` preserves the existing approval checks. `tool` accepts a name or
-a list. A one-time menu choice takes priority over all rules.
+A route replaces the configured default profile and extra flags. You can also specify
+`{ type = "seatbelt" }`. The first matching sandbox and capability rules
+are selected independently. `tool` accepts a name or list. A one-time menu
+choice overrides routing for the whole line. Approval rules still apply.
+To require review for Git, add `prompt = "always"` to its rule or put it
+in a separate `[[when]]` with `tool = "git"`.
 
 Simple external commands use separate argv entries after `--`. Builtins,
 redirects, pipelines and conditional tests launch a Sheath worker inside
@@ -171,8 +182,8 @@ deny_write = ["~/Projects/archive"]
 
 Lists extend the defaults. User rules come first, and a user role with an
 existing name replaces that role. A trusted directory identifies the origin
-of an executable. Unknown tools and same-directory aliases such as rustup
-proxies still require review. A sandbox read denial also marks the path
+of an executable. Without a tool sandbox, unknown tools and same-directory aliases such as
+rustup proxies require review. A sandbox read denial also marks the path
 as protected during review. The Seatbelt fallback protects Sheath's own
 config directory against writes.
 
@@ -180,8 +191,8 @@ config directory against writes.
 the user overlay. Older replacement profiles without sandbox lists inherit
 the built-in sandbox. Invalid TOML stops startup. Only load trusted profiles.
 
-The first matching rule for each purpose wins. Put specific flags before general
-rules. Each rule selects one named role or a direct capability list.
+Put specific flags before general rules. Each capability rule selects
+one named role or a direct capability list.
 For example, this rule gives a tool the existing read role, skips a search
 pattern, and treats subsequent operands as paths.
 
