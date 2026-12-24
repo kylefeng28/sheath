@@ -47,7 +47,7 @@ async fn start(worker: Option<Program>) -> Result<u8, Box<dyn std::error::Error>
         return Ok(shell.run_program(program, &params).await?.exit_code.into());
     }
     let policy = Policy::load()?;
-    eprintln!("sheath: automatic reads use Seatbelt. Only U grants full access at a prompt.");
+    eprintln!("sheath: nono is the default sandbox. Only U grants full access at a prompt.");
     let mut editor = editor::new()?;
     let history_path = editor::load_history(&mut editor);
     let mut approvals = rustyline::DefaultEditor::new()?;
@@ -157,6 +157,8 @@ async fn run(
             plan::InspectError::Missing(message) => (127, message),
             plan::InspectError::Invalid(message) => (2, message),
         })?;
+    let launcher = sandbox::Launcher::select(policy, shell, &stages, None).map_err(|e| (1, e))?;
+    eprintln!("  sandbox · {}", launcher.label());
     preview::preview(&stages);
     let automatic = !stages.iter().any(Stage::needs_confirmation);
     if !automatic {
@@ -180,9 +182,8 @@ async fn run(
             Err(error) => return Err((1, error.to_string())),
         }
     }
-    let status = policy
-        .sandbox
-        .run(shell, &program)
+    let status = launcher
+        .run(&policy.sandbox, shell, &stages, &program)
         .map_err(|e| (1, format!("sandbox: {e}")))?;
 
     // A worker can't change its parent's directory. Mirror only a successful

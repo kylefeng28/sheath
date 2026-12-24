@@ -1,9 +1,10 @@
-//! A separate Brush process opens redirects and launches the entire approved
-//! pipeline after sandbox-exec applies the profile. Never retry outside it.
-use crate::policy::{Sandbox, resolved};
+//! Delegate policy enforcement to nono. The Seatbelt worker remains available
+//! as a fallback. Never retry a failed launch with a different policy.
+use crate::policy::{Origin, Policy, Sandbox, Stage, resolved};
 use brush_core::{Shell, ShellValue};
 use brush_parser::ast::Program;
 use command_fds::{CommandFdExt, FdMapping};
+use serde::Deserialize;
 use std::{
     collections::BTreeSet,
     env,
@@ -46,25 +47,157 @@ impl Sandbox {
         }
         Ok(profile)
     }
+}
 
-    pub fn run(&self, shell: &Shell, program: &Program) -> io::Result<u8> {
-        if !cfg!(target_os = "macos") {
-            return Err(io::Error::other("Seatbelt requires macOS"));
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[serde(tag = "type", rename_all = "lowercase", deny_unknown_fields)]
+pub enum Backend {
+    Nono {
+        #[serde(default)]
+        profile: Option<String>,
+        #[serde(default)]
+        args: Vec<String>,
+    },
+    Seatbelt,
+}
+
+impl Backend {
+    pub fn validate(&self) -> Result<(), String> {
+        if let Self::Nono { profile, args } = self {
+            if profile.as_ref().is_some_and(|s| {
+                s.trim().is_empty() || s.starts_with('-') || s.contains(char::is_control)
+            }) {
+                return Err("invalid nono profile name".into());
+            }
+            if args
+                .iter()
+                .any(|s| s == "--" || s.contains(char::is_control))
+                || args.first().is_some_and(|s| !s.starts_with('-'))
+            {
+                return Err("expected nono flags without a command or -- separator".into());
+            }
         }
-        let mut command = Command::new("/usr/bin/sandbox-exec");
-        command
-            .arg("-p")
-            .arg(self.profile()?)
-            .arg(env::current_exe()?)
-            .arg(WORKER)
-            .current_dir(shell.working_dir())
-            .env_clear();
+        Ok(())
+    }
+
+    pub fn label(&self) -> String {
+        match self {
+            Self::Seatbelt => "Seatbelt".into(),
+            Self::Nono { profile, args } => {
+                let mut label = "nono".to_owned();
+                if let Some(p) = profile {
+                    label.push_str(&format!(" · {p}"));
+                }
+                if !args.is_empty() {
+                    label.push_str(" · custom flags");
+                }
+                label
+            }
+        }
+    }
+
+    fn select<'a>(
+        policy: &'a Policy,
+        stages: &'a [Stage],
+        choice: Option<&'a Self>,
+    ) -> Result<Option<&'a Self>, String> {
+        if choice.is_some() {
+            return Ok(choice);
+        }
+        let mut routes = stages.iter().filter_map(|stage| stage.backend.as_ref());
+        let route = routes.next();
+        if routes.any(|r| Some(r) != route) {
+            return Err(
+                "conflicting sandbox profiles in pipeline. Use Ctrl-X Ctrl-P to choose one".into(),
+            );
+        }
+        Ok(route.or(policy.default_sandbox.as_ref()))
+    }
+}
+
+pub struct Launcher {
+    executable: std::path::PathBuf,
+    backend: Backend,
+}
+
+impl Launcher {
+    pub fn select(
+        policy: &Policy,
+        shell: &Shell,
+        stages: &[Stage],
+        choice: Option<&Backend>,
+    ) -> Result<Self, String> {
+        let route = Backend::select(policy, stages, choice)?;
+        let seatbelt = || Self {
+            executable: "/usr/bin/sandbox-exec".into(),
+            backend: Backend::Seatbelt,
+        };
+        if route == Some(&Backend::Seatbelt) {
+            return Ok(seatbelt());
+        }
+        let Some(executable) = crate::plan::lookup(shell, "nono") else {
+            if route.is_none() && cfg!(target_os = "macos") {
+                eprintln!("sheath: nono missing from PATH, using Seatbelt");
+                return Ok(seatbelt());
+            }
+            return Err("nono missing from PATH. Use Ctrl-X Ctrl-P to select Seatbelt".into());
+        };
+        if !matches!(policy.origin(&executable), Origin::System | Origin::User) {
+            return Err(format!("untrusted nono launcher {executable:?}"));
+        }
+        Ok(Self {
+            executable,
+            backend: route.cloned().unwrap_or(Backend::Nono {
+                profile: None,
+                args: vec![],
+            }),
+        })
+    }
+
+    pub fn label(&self) -> String {
+        self.backend.label()
+    }
+
+    pub fn run(
+        &self,
+        sandbox: &Sandbox,
+        shell: &Shell,
+        stages: &[Stage],
+        program: &Program,
+    ) -> io::Result<u8> {
+        let mut command = Command::new(&self.executable);
+        match &self.backend {
+            Backend::Seatbelt => {
+                if !cfg!(target_os = "macos") {
+                    return Err(io::Error::other("Seatbelt requires macOS"));
+                }
+                command.arg("-p").arg(sandbox.profile()?);
+            }
+            Backend::Nono { profile, args } => {
+                command.args(["run", "--silent"]);
+                if let Some(profile) = profile {
+                    command.arg("-p").arg(profile);
+                }
+                command.args(args).arg("--");
+            }
+        }
+        command.current_dir(shell.working_dir()).env_clear();
         for (name, variable) in shell.env().iter_exported() {
             if let ShellValue::String(value) = variable.resolve_value(shell) {
                 command.env(name, value);
             }
         }
-
+        // Give nono the actual tool whenever Brush does not need to open files
+        // or coordinate stages. Always pass argv directly without shell parsing.
+        if matches!(self.backend, Backend::Nono { .. })
+            && let [stage] = stages
+            && stage.origin != Origin::Builtin
+            && !stage.access.iter().any(|a| a.redirect)
+        {
+            let status = command.arg(&stage.name).args(&stage.args).status()?;
+            return Ok(exit_code(status));
+        }
+        command.arg(env::current_exe()?).arg(WORKER);
         // Keep both stdin and command-line arguments free of the serialized AST.
         let bytes = serde_json::to_vec(program)?;
         let (reader, mut writer) = UnixStream::pair()?;
@@ -84,10 +217,14 @@ impl Sandbox {
         drop(writer);
         let status = child.wait()?;
         ready.map_err(|e| io::Error::other(format!("worker failed to start: {e}")))?;
-        Ok(status
-            .code()
-            .unwrap_or_else(|| 128 + status.signal().unwrap_or(1)) as u8)
+        Ok(exit_code(status))
     }
+}
+
+fn exit_code(status: std::process::ExitStatus) -> u8 {
+    status
+        .code()
+        .unwrap_or_else(|| 128 + status.signal().unwrap_or(1)) as u8
 }
 
 pub fn read_program() -> Result<Program, Box<dyn std::error::Error>> {
