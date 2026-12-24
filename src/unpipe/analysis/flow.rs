@@ -7,11 +7,15 @@ use brush_parser::{
         IoFileRedirectKind as Kind, IoFileRedirectTarget as Target, IoRedirect, PipelineOperator,
         SimpleCommand,
     },
-    word::{self, Parameter, ParameterExpr, WordPiece, WordPieceWithSource},
+    word::{
+        self, Parameter, ParameterExpr, ParameterTestType, SpecialParameter, WordPiece,
+        WordPieceWithSource,
+    },
 };
 use std::{collections::BTreeMap, rc::Rc};
 
 mod filters;
+mod posix;
 
 pub(super) fn os() -> &'static str {
     match std::env::consts::OS {
@@ -150,6 +154,7 @@ struct Walker<'a> {
     functions: BTreeMap<String, Rc<Block>>,
     downloads: BTreeMap<String, String>,
     remaining: usize,
+    scratch: usize,
 }
 
 pub(super) fn analyze(shell: &Shell, text: &str, plan: &mut Plan) {
@@ -163,6 +168,7 @@ pub(super) fn analyze(shell: &Shell, text: &str, plan: &mut Plan) {
         functions: BTreeMap::new(),
         downloads: BTreeMap::new(),
         remaining: 10000,
+        scratch: 0,
     };
     walker.parse(text, Context::default());
 }
@@ -418,6 +424,10 @@ impl Walker<'_> {
                                 _ => Value::unknown(n),
                             })
                     }
+                    Parameter::Special(SpecialParameter::PositionalParameterCount) => {
+                        Value::literal(self.scope.args.len().to_string())
+                    }
+                    Parameter::Special(SpecialParameter::ProcessId) => Value::unknown("pid"),
                     Parameter::Positional(n) => self
                         .scope
                         .args
@@ -429,13 +439,30 @@ impl Walker<'_> {
                 WordPiece::ParameterExpansion(ParameterExpr::UseDefaultValues {
                     parameter: Parameter::Named(n),
                     default_value,
+                    test_type,
                     indirect: false,
-                    ..
-                }) if default_value.as_deref().unwrap_or_default().is_empty()
-                    && !self.scope.vars.contains_key(n)
-                    && self.shell.env().get_str(n, self.shell).is_none() =>
-                {
-                    Value::default()
+                }) => {
+                    // Never copy an inherited environment value into the report.
+                    match self.scope.vars.get(n) {
+                        Some(v)
+                            if !v.text.is_empty()
+                                || matches!(test_type, ParameterTestType::Unset) =>
+                        {
+                            v.clone()
+                        }
+                        None if n == "HOME" => Value::literal("$HOME"),
+                        None if self.shell.env().get_str(n, self.shell).is_some() => {
+                            Value::unknown(n)
+                        }
+                        _ if ctx.depth < 12 => self.word(
+                            default_value.as_deref().unwrap_or_default(),
+                            Context {
+                                depth: ctx.depth + 1,
+                                ..ctx
+                            },
+                        ),
+                        _ => Value::unknown(n),
+                    }
                 }
                 WordPiece::CommandSubstitution(body)
                 | WordPiece::BackquotedCommandSubstitution(body) => {
@@ -492,7 +519,15 @@ impl Walker<'_> {
         {
             match part {
                 Item::Word(w) | Item::AssignmentWord(_, w) => {
-                    if command.is_empty()
+                    if !command.is_empty()
+                        && matches!(part, Item::AssignmentWord(..))
+                        && !matches!(name, "local" | "export" | "readonly" | "declare")
+                    {
+                        // Prefix assignments can contain substitutions but are not argv.
+                        self.word(&w.value, ctx);
+                    } else if w.value == "\"$@\"" || w.value == "$@" {
+                        values.extend(self.scope.args.iter().cloned());
+                    } else if command.is_empty()
                         || matches!(name, "local" | "export" | "readonly" | "declare")
                             && w.value.contains('=')
                     {
@@ -602,6 +637,21 @@ impl Walker<'_> {
         let last = a.last().copied().unwrap_or("");
         let mut rendered = text.clone();
         let (risk, label) = match name {
+            "set" if a.first() == Some(&"--") => {
+                self.scope.args = values.into_iter().skip(1).collect();
+                return Output::test(true);
+            }
+            "shift" => return self.shift(a),
+            "basename" => return posix::basename(a),
+            "mktemp" => return self.mktemp(a, ctx),
+            "find" => return self.find(&args, ctx),
+            "stat" => return self.stat(a),
+            "ps" => return Output::data(Value::unknown("runtime")),
+            "date" => return self.date(a, ctx),
+            "kill" if matches!(a, ["-0" | "-l" | "-L", ..] | ["-s" | "-n", "0", ..]) => {
+                return Output::default();
+            }
+            "kill" => (High, "send process signal"),
             "" | "local" | "readonly" | "return" | "exit" | "set" | ":" => {
                 return Output::default();
             }
@@ -718,13 +768,6 @@ impl Walker<'_> {
             }
             "sh" | "bash" | "dash" | "zsh" | "ksh" | "ash" if piped => {
                 (High, "execute piped script")
-            }
-            "find"
-                if [" -exec", " -ok", " -delete"]
-                    .iter()
-                    .any(|flag| text.contains(flag)) =>
-            {
-                (High, "execute or delete matching files")
             }
             "env" | "xargs" | "command" | "nohup" => (High, "launch another command"),
             "sudo" | "doas" | "su" => (High, "privilege escalation"),

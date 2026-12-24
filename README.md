@@ -52,7 +52,10 @@ after review. Use standalone `unpipe` for an ordinary review command.
   the script without running it. The analyzer follows function calls, tracks
   working directories and uses host information for simple `uname` probes.
   It folds common `jq` and `sed` filters into the actions that use their
-  results. In-place edits and potentially executable filters stay visible.
+  results. It tracks `shift`, `basename` and symbolic `mktemp -d` paths such
+  as `$UNPIPE_TMP/tmp1` without creating directories. Read-only `date`,
+  `stat`, `find`, `ps` and `kill -0` probes stay out of the action list.
+  Clock changes, signals, destructive searches and redirects stay visible.
   `⟦name⟧` marks a runtime value. Checksum comparisons show the inferred
   origins of the expected value and file when available. No payloads are
   fetched or verified. Counts describe possible actions, including unresolved

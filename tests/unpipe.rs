@@ -164,7 +164,7 @@ rm -f old
     let log = run(home.path(), "unpipe script\n");
     for item in [
         "https://example.org/tool -> $HOME/.local/bin/tool",
-        "execute or delete matching files",
+        "execute on matching files",
         "modify files · touch bad",
         "rm -f old (x2)",
     ] {
@@ -297,4 +297,104 @@ label=$(sed 's/^v//' version.txt)
         assert!(log.contains(item), "{log}");
     }
     assert!(!log.contains("unknown command"));
+}
+
+#[test]
+fn codex_lock_probes_preserve_redirects_and_metadata_inventory() {
+    let home = tempfile::tempdir().unwrap();
+    fs::write(home.path().join("script"),r#"
+tmp_dir="$(mktemp -d)"
+date +%s > "$tmp_dir/started_at"
+if kill -0 "$pid" 2>/dev/null; then echo alive; fi
+ps -axo uid=,comm= > "$tmp_dir/processes"
+identity="$(LC_ALL=C stat -c '%d %i %.9Z' "$HOME/current" || LC_ALL=C stat -f '%d %i %Fc' "$HOME/current")"
+find "$HOME/releases" -xdev -exec /usr/bin/stat -f '%d' {} + > "$tmp_dir/devices"
+find "$HOME/bin" -name '-delete' -print
+"#).unwrap();
+    let log = run(home.path(), "unpipe --inventory script\n");
+    for expected in [
+        "create scratch directory · $UNPIPE_TMP/tmp1",
+        "$UNPIPE_TMP/tmp1/started_at",
+        "$UNPIPE_TMP/tmp1/processes",
+        "$UNPIPE_TMP/tmp1/devices",
+        "$HOME/current",
+        "$HOME/releases",
+        "$HOME/bin",
+    ] {
+        assert!(log.contains(expected), "{expected}: {log}");
+    }
+    for unwanted in [
+        "unknown command",
+        "send process signal",
+        "clock change",
+        "delete matching",
+        "$PWD/LC_ALL",
+        "$PWD/%d",
+        "$PWD/{}",
+    ] {
+        assert!(!log.contains(unwanted), "{unwanted}: {log}");
+    }
+}
+
+#[test]
+fn installer_cleanup_and_system_changes_are_not_hidden_as_probes() {
+    let home = tempfile::tempdir().unwrap();
+    fs::write(
+        home.path().join("script"),
+        r#"
+releases="${INSTALL_ROOT:-$HOME/packages}/releases"
+retired="$(mktemp -d "$releases/.retired.XXXXXXXX")"
+find "$retired" -xdev -depth -delete
+find "$releases" -mindepth 1 -name '.staging.*' -exec rm -rf {} +
+find . -fprint output
+kill -TERM "$pid"
+date -s tomorrow
+date 1231235926
+"#,
+    )
+    .unwrap();
+    let log = run(home.path(), "unpipe --inventory script\n");
+    for expected in [
+        "$HOME/packages/releases/.retired.⟦tmp1⟧",
+        "delete matching files",
+        "remove matching files",
+        "-name .staging.*",
+        "write search results",
+        "$PWD/output",
+        "send process signal",
+    ] {
+        assert!(log.contains(expected), "{expected}: {log}");
+    }
+    assert_eq!(
+        log.matches("possible system clock change").count(),
+        2,
+        "{log}"
+    );
+    assert!(!home.path().join("output").exists());
+}
+
+#[test]
+fn shift_is_scoped_and_basename_resolves_staging_paths() {
+    let home = tempfile::tempdir().unwrap();
+    fs::write(
+        home.path().join("script"),
+        r#"
+set -- outer
+stage() {
+    shift
+    release="$1"
+    shift 2
+    mkdir -p "$HOME/.staging.$(basename "$release" .tgz).$1"
+}
+stage flag /packages/codex.tgz ignored arm64
+echo "$1"
+"#,
+    )
+    .unwrap();
+    let log = run(home.path(), "unpipe script\n");
+    assert!(
+        log.contains("$HOME/.staging.codex.arm64") && log.contains("│ outer"),
+        "{log}"
+    );
+    assert!(!log.contains("unknown command"), "{log}");
 }
