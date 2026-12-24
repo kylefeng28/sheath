@@ -12,6 +12,17 @@ wrapper = ["run_command"]
 script = ["run_script"]
 network = ["network"]
 
+# Routing and approval rules are matched independently.
+[[when]]
+tool = "git"
+sandbox = { type = "nono", profile = "git" }
+
+[[when]]
+tool = "git"
+any_arg = ["status"]
+first_only = true
+caps = []
+
 # First matching rule wins. Omit flags for opaque arguments (no path inference).
 [[when]]
 tool = ["echo", "true", "false", "pwd", "which"]

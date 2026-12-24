@@ -1,0 +1,124 @@
+use std::{
+    fs,
+    io::Write,
+    os::unix::fs::PermissionsExt,
+    path::PathBuf,
+    process::{Command, Stdio},
+};
+
+struct Fixture(PathBuf);
+
+impl Fixture {
+    fn new(name: &str, rules: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("sheath-nono-{}-{name}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        fs::create_dir_all(dir.join(".config/sheath")).unwrap();
+        fs::write(
+            dir.join(".config/sheath/config.toml"),
+            format!("user_dirs = [\"~/bin\"]\n{rules}"),
+        )
+        .unwrap();
+        fs::create_dir(dir.join("bin")).unwrap();
+        let launcher = dir.join("bin/nono");
+        // Record individual argv entries. Only run the known worker in this test fixture.
+        fs::write(
+            &launcher,
+            r#"#!/bin/sh
+printf '<%s>\n' "$@" >> "$HOME/log"
+while test "$#" -gt 0 && test "$1" != --; do shift; done
+shift
+if test "$2" = --sandbox-worker; then exec "$@"; fi
+exit 43
+"#,
+        )
+        .unwrap();
+        fs::set_permissions(launcher, fs::Permissions::from_mode(0o700)).unwrap();
+        Self(dir)
+    }
+
+    fn run(&self, input: &str) -> (String, String, String) {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_sheath"))
+            .env("HOME", &self.0)
+            .env_remove("SHEATH_POLICY")
+            .env("PATH", format!("{}/bin:/usr/bin:/bin", self.0.display()))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(input.as_bytes())
+            .unwrap();
+        let result = child.wait_with_output().unwrap();
+        assert!(result.status.success(), "{result:?}");
+        (
+            String::from_utf8(result.stdout).unwrap(),
+            String::from_utf8(result.stderr).unwrap(),
+            fs::read_to_string(self.0.join("log")).unwrap_or_default(),
+        )
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        for name in ["bin/nono", ".config/sheath/config.toml", "log", "output"] {
+            let _ = fs::remove_file(self.0.join(name));
+        }
+        for name in ["bin", ".config/sheath", ".config", ""] {
+            let _ = fs::remove_dir(self.0.join(name));
+        }
+    }
+}
+
+#[test]
+fn direct_git_and_default_commands_use_nono_without_retry() {
+    let f = Fixture::new("git", "");
+    let (out, err, args) = f.run("git status\nls 'a b'\n");
+    assert_eq!(
+        args,
+        "<run>\n<--silent>\n<-p>\n<git>\n<-->\n<git>\n<status>\n<run>\n<--silent>\n<-->\n<ls>\n<a b>\n",
+        "{err}"
+    );
+    assert!(out.is_empty());
+    assert!(!err.contains("[y] sandbox") && !err.contains("using Seatbelt"));
+}
+
+#[test]
+fn user_override_covers_pipeline_and_redirect_inside_worker() {
+    let f = Fixture::new(
+        "worker",
+        r#"
+[[when]]
+tool = "cat"
+sandbox = { type = "nono", profile = "docs", args = ["--read", "/some path"] }
+"#,
+    );
+    let (_, err, args) = f.run("echo 'one word' | cat > ~/output\ny\n");
+    assert!(
+        args.starts_with("<run>\n<--silent>\n<-p>\n<docs>\n<--read>\n</some path>\n<-->\n"),
+        "{err} {args}"
+    );
+    assert!(args.ends_with("<--sandbox-worker>\n"));
+    assert_eq!(
+        fs::read_to_string(f.0.join("output")).unwrap(),
+        "one word\n"
+    );
+}
+
+#[test]
+fn conflicting_profiles_do_not_run() {
+    let f = Fixture::new(
+        "conflict",
+        r#"
+[[when]]
+tool = ["cat"]
+sandbox = { type = "nono", profile = "other" }
+"#,
+    );
+    let (_, err, args) = f.run("git status | cat\n");
+    assert!(err.contains("conflicting sandbox profiles"), "{err}");
+    assert!(args.is_empty());
+}

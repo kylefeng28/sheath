@@ -184,6 +184,8 @@ pub async fn inspect(
             access.push(a);
         }
         stages.push(Stage {
+            backend: policy.backend(tool, &args),
+            name,
             executable,
             origin,
             args,

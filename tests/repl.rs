@@ -275,6 +275,7 @@ fn sandbox_never_falls_back_to_unrestricted_execution() {
     std::fs::write(&config_file, "[sandbox]\ndeny_read_write = ['~/blocked']\n").unwrap();
     std::fs::write(&secret, "unmodified").unwrap();
     let mut child = Command::new(env!("CARGO_BIN_EXE_sheath"))
+        .env("PATH", "/usr/bin:/bin")
         .env("HOME", &home)
         .env_remove("SHEATH_POLICY")
         .stdin(Stdio::piped())
@@ -309,6 +310,7 @@ fn seatbelt_allows_normal_output_but_blocks_writing_documents() {
     std::fs::create_dir(&home).unwrap();
     std::fs::create_dir(home.join("Documents")).unwrap();
     let mut child = Command::new(env!("CARGO_BIN_EXE_sheath"))
+        .env("PATH", "/usr/bin:/bin")
         .env("HOME", &home)
         .env_remove("SHEATH_POLICY")
         .stdin(Stdio::piped())
@@ -369,6 +371,7 @@ echo changed > "$HOME/protected"
     std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o700)).unwrap();
 
     let mut child = Command::new(env!("CARGO_BIN_EXE_sheath"))
+        .env("PATH", "/usr/bin:/bin")
         .env("HOME", &home)
         .env_remove("SHEATH_POLICY")
         .stdin(Stdio::piped())

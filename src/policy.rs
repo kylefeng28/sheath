@@ -1,3 +1,4 @@
+use crate::sandbox::Backend;
 use serde::Deserialize;
 use std::{
     collections::BTreeMap,
@@ -48,6 +49,8 @@ pub struct Access {
 
 #[derive(Debug)]
 pub struct Stage {
+    pub name: String,
+    pub backend: Option<Backend>,
     pub executable: PathBuf,
     pub origin: Origin,
     pub args: Vec<String>,
@@ -79,6 +82,7 @@ pub struct Sandbox {
 pub struct Policy {
     pub ps1: Option<String>,
     pub sandbox: Sandbox,
+    pub default_sandbox: Option<Backend>,
     system_dirs: Vec<PathBuf>,
     user_dirs: Vec<PathBuf>,
     user_link_roots: Vec<PathBuf>,
@@ -91,7 +95,9 @@ pub struct Policy {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Rule {
+    #[serde(deserialize_with = "tools")]
     tool: Vec<String>,
+    sandbox: Option<Backend>,
     role: Option<String>,
     caps: Option<Vec<Cap>>,
     #[serde(default)]
@@ -108,6 +114,19 @@ struct Rule {
     skip: usize,
     default_path: Option<String>,
     destination: Option<Vec<Cap>>,
+}
+
+fn tools<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Tools {
+        One(String),
+        Many(Vec<String>),
+    }
+    Ok(match Tools::deserialize(d)? {
+        Tools::One(name) => vec![name],
+        Tools::Many(names) => names,
+    })
 }
 
 impl Rule {
@@ -212,6 +231,10 @@ impl Policy {
                 .sandbox;
         }
         policy.ps1 = user.ps1.or(policy.ps1);
+        policy.default_sandbox = user.default_sandbox.or(policy.default_sandbox);
+        if let Some(backend) = &policy.default_sandbox {
+            backend.validate()?;
+        }
         policy.system_dirs.extend(user.system_dirs);
         policy.user_dirs.extend(user.user_dirs);
         policy.user_link_roots.extend(user.user_link_roots);
@@ -229,7 +252,11 @@ impl Policy {
         user.when.append(&mut policy.when);
         policy.when = user.when;
         for rule in &policy.when {
+            if let Some(backend) = &rule.sandbox {
+                backend.validate()?;
+            }
             match (&rule.role, &rule.caps) {
+                (None, None) if rule.sandbox.is_some() => {}
                 (Some(role), None)
                     if policy.roles.get(role).is_some_and(|caps| !caps.is_empty()) => {}
                 (None, Some(_)) => {}
@@ -322,6 +349,13 @@ impl Policy {
         }
     }
 
+    pub fn backend(&self, name: &str, args: &[String]) -> Option<Backend> {
+        self.when
+            .iter()
+            .find(|r| r.sandbox.is_some() && r.matches(name, args))
+            .and_then(|r| r.sandbox.clone())
+    }
+
     pub fn classify(
         &self,
         cwd: &Path,
@@ -329,7 +363,11 @@ impl Policy {
         args: &[String],
     ) -> (Option<String>, Vec<Access>) {
         let unknown = || (None, vec![self.access(cwd, Cap::Unknown, None)]);
-        let Some(rule) = self.when.iter().find(|r| r.matches(name, args)) else {
+        let Some(rule) = self
+            .when
+            .iter()
+            .find(|r| (r.role.is_some() || r.caps.is_some()) && r.matches(name, args))
+        else {
             return unknown();
         };
         let caps = match &rule.role {
