@@ -112,6 +112,7 @@ tool = ["tee"]
 any_arg = ["-a", "-ai", "-ia", "--append"]
 caps = ["append_file"]
 flags = "ai"
+long_flags = ["--append"]
 
 [[when]]
 tool = ["tee"]

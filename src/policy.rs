@@ -91,6 +91,8 @@ struct Rule {
     first_only: bool,
     flags: Option<String>,
     #[serde(default)]
+    long_flags: Vec<String>,
+    #[serde(default)]
     skip: usize,
     default_path: Option<String>,
     destination: Option<Vec<Cap>>,
@@ -103,6 +105,7 @@ impl Rule {
                 || args
                     .iter()
                     .take(if self.first_only { 1 } else { args.len() })
+                    .take_while(|a| self.flags.is_none() || *a != "--")
                     .any(|a| self.any_arg.contains(a)))
     }
 
@@ -117,7 +120,7 @@ impl Rule {
             if !arg.starts_with('-') || arg == "-" {
                 break;
             }
-            if !arg[1..].chars().all(|c| flags.contains(c)) {
+            if !self.long_flags.contains(arg) && !arg[1..].chars().all(|c| flags.contains(c)) {
                 return Err(());
             }
             args = rest;
@@ -190,6 +193,15 @@ impl Policy {
                 return Err(format!("expected absolute policy path: {dir:?}"));
             }
         }
+        // Match both configured names and their physical locations.
+        let aliases = policy
+            .protected
+            .iter()
+            .map(|root| resolved(root))
+            .collect::<Vec<_>>();
+        policy.protected.extend(aliases);
+        policy.protected.sort();
+        policy.protected.dedup();
         Ok(policy)
     }
 
@@ -229,13 +241,7 @@ impl Policy {
                 return true;
             }
             let real = resolved(&path);
-            self.protected.iter().any(|root| {
-                real.starts_with(root)
-                    || real.starts_with(
-                        resolved(root.parent().unwrap_or(root))
-                            .join(root.file_name().unwrap_or_default()),
-                    )
-            })
+            self.protected.iter().any(|root| real.starts_with(root))
         });
         Access {
             cap,
@@ -319,10 +325,26 @@ mod tests {
     #[test]
     fn capabilities_distinguish_file_operations() {
         assert_eq!(classify("tee", &["-a", "log"]), [AppendFile]);
+        assert_eq!(classify("tee", &["--append", "log"]), [AppendFile]);
+        assert_eq!(classify("tee", &["--", "-a"]), [WriteFile]);
         assert_eq!(classify("rm", &["a"]), [DeleteFile]);
         assert_eq!(classify("cp", &["a", "b"]), [WriteFile, ReadFile]);
         assert_eq!(classify("stat", &["a"]), [ReadMeta]);
         assert_eq!(classify("mkdir", &["-p", "dir"]), [CreateDir]);
+    }
+
+    #[test]
+    fn custom_role_changes_the_review() {
+        let p = Policy::parse(&DEFAULT.replace(
+            "read = [\"read_file\"]",
+            "read = [\"read_meta\", \"write_file\"]",
+        ))
+        .unwrap();
+        let (_, access) = p.classify(Path::new("/"), "cat", &["file".into()]);
+        assert_eq!(
+            access.iter().map(|a| a.cap).collect::<Vec<_>>(),
+            [ReadMeta, WriteFile]
+        );
     }
 
     #[test]
