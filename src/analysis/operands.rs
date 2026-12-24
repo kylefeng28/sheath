@@ -1,68 +1,45 @@
 //! Argument layouts that need more than short-option and operand matching.
-use crate::policy::Cap;
+use super::{Analysis, Call, Cap, Reason, Target};
 use serde::Deserialize;
 
 #[derive(Deserialize, Copy, Clone, PartialEq)]
 #[serde(rename_all = "lowercase")]
 pub enum Syntax {
     Find,
+    Cd,
+    Ps,
+    Kill,
+    Shift,
+    Mktemp,
+    Wrapper,
     Date,
+    Stat,
+    Basename,
     Sed,
     Awk,
 }
 
 impl Syntax {
-    pub fn parse(self, args: &[String]) -> Result<(&[String], Option<Cap>), ()> {
-        if self == Self::Date {
-            // Bare numeric operands can set the system clock.
-            return if args
-                .iter()
-                .all(|a| a.starts_with('+') || matches!(a.as_str(), "-u" | "-R"))
-            {
-                Ok((&[], None))
-            } else {
-                Err(())
-            };
-        }
-        if self == Self::Find {
-            // Search roots precede the expression. Predicates, including their
-            // pattern arguments, must never be presented as input filenames.
-            let mut roots = args;
-            while let [flag, rest @ ..] = roots {
-                if !matches!(
-                    flag.as_str(),
-                    "-H" | "-L" | "-P" | "-E" | "-X" | "-d" | "-s" | "-x" | "--"
-                ) {
-                    break;
-                }
-                roots = rest;
-            }
-            let end = roots
-                .iter()
-                .position(|s| s.starts_with('-') || matches!(s.as_str(), "!" | "("))
-                .unwrap_or(roots.len());
-            return Ok((&roots[..end], None));
-        }
-
+    pub fn parse<'a>(self, args: &'a [&'a str]) -> Result<(&'a [&'a str], Option<Cap>), ()> {
         let awk = self == Self::Awk;
         let mut remaining = args;
         let mut inplace = false;
         let mut program = false;
         let mut script = false;
         while let [arg, rest @ ..] = remaining {
-            if arg == "--" {
+            if *arg == "--" {
                 remaining = rest;
                 break;
             }
-            if !arg.starts_with('-') || arg == "-" {
+            if !arg.starts_with('-') || *arg == "-" {
                 break;
             }
             remaining = rest;
-            if !awk && (arg == "--in-place" || arg.starts_with("--in-place=")) {
+            if !awk && (*arg == "--in-place" || arg.starts_with("--in-place=")) {
                 inplace = true;
                 continue;
             }
-            if awk && arg == "--include=inplace" {
+            if awk && *arg == "--include=inplace" {
                 inplace = true;
                 continue;
             }
@@ -86,7 +63,7 @@ impl Syntax {
                         let value = if flags.as_str().is_empty() {
                             let (value, rest) = remaining.split_first().ok_or(())?;
                             remaining = rest;
-                            value.as_str()
+                            *value
                         } else {
                             flags.as_str()
                         };
@@ -114,7 +91,7 @@ impl Syntax {
             script |= self.side_effects(expr);
             remaining = rest;
         }
-        if remaining.iter().any(|s| s.starts_with('-') && s != "-") {
+        if remaining.iter().any(|s| s.starts_with('-') && *s != "-") {
             return Err(());
         }
         let extra = if inplace {
@@ -146,6 +123,82 @@ impl Syntax {
                     || cmd.ends_with("/e")
                     || cmd.contains("/w ")
             })
+        }
+    }
+}
+
+impl<'a> Analysis<'a> {
+    pub(super) fn date(&mut self, call: Call<'a>) {
+        let mut words = call.args.iter().copied().enumerate();
+        while let Some((i, arg)) = words.next() {
+            if !call.known(i) {
+                self.unsure(Reason::Ambiguous);
+                continue;
+            }
+            match arg {
+                "-u" | "-R" | "-j" | "--utc" | "--universal" | "--iso-8601" => {}
+                s if s.starts_with('+') || s.starts_with("--date=") => {}
+                "-d" | "--date" => {
+                    if words.next().is_none() {
+                        self.unsure(Reason::Ambiguous);
+                    }
+                }
+                "-r" | "--reference" | "--file" | "-f" => {
+                    if let Some((_, path)) = words.next() {
+                        self.effects.push((
+                            if matches!(arg, "--file" | "-f") {
+                                Cap::ReadFile
+                            } else {
+                                Cap::ReadMeta
+                            },
+                            Target::Path(path),
+                        ));
+                    } else {
+                        self.unsure(Reason::Ambiguous);
+                    }
+                }
+                _ => self.unsure(Reason::Unsupported),
+            }
+        }
+    }
+
+    pub(super) fn stat(&mut self, call: Call<'a>) {
+        let mut flags = true;
+        let mut words = call.args.iter().copied().enumerate().peekable();
+        while let Some((i, arg)) = words.next() {
+            if flags && call.known(i) {
+                match arg {
+                    "--" => {
+                        flags = false;
+                        continue;
+                    }
+                    "-c" | "--format" | "--printf" => {
+                        if words.next().is_none() {
+                            self.unsure(Reason::Ambiguous);
+                        }
+                        continue;
+                    }
+                    "-f" => {
+                        // BSD consumes a format. GNU uses -f for filesystem status.
+                        self.unsure(Reason::Platform);
+                        if words.peek().is_some_and(|(_, s)| s.contains('%')) && words.len() > 1 {
+                            words.next();
+                        }
+                        continue;
+                    }
+                    "-L" | "-l" | "-n" | "-r" | "-s" | "-x" | "-t" => continue,
+                    s if s.starts_with("--format=") || s.starts_with("--printf=") => continue,
+                    s if s.starts_with('-') => {
+                        self.unsure(Reason::Unsupported);
+                        continue;
+                    }
+                    _ => {}
+                }
+            }
+            self.effects.push((Cap::ReadMeta, Target::Path(arg)));
+        }
+        if self.effects.is_empty() {
+            self.effects.push((Cap::ReadMeta, Target::None));
         }
     }
 }

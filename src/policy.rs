@@ -6,29 +6,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum Cap {
-    ReadFile,
-    ReadDir,
-    ReadMeta,
-    WriteFile,
-    AppendFile,
-    DeleteFile,
-    CreateDir,
-    DeleteDir,
-    Network,
-    RunCommand,
-    RunScript,
-    SetEnv,
-    Unknown,
-}
-
-impl Cap {
-    pub fn read_only(self) -> bool {
-        matches!(self, Self::ReadFile | Self::ReadDir | Self::ReadMeta)
-    }
-}
+pub use crate::analysis::Cap;
+use crate::analysis::{self, Call, Rule, Rules, Target};
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub enum Origin {
@@ -94,96 +73,6 @@ pub struct Policy {
     pub safe_env: Vec<String>,
     roles: BTreeMap<String, Vec<Cap>>,
     when: Vec<Rule>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "lowercase")]
-enum Prompt {
-    Always,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Rule {
-    #[serde(deserialize_with = "tools")]
-    tool: Vec<String>,
-    sandbox: Option<Backend>,
-    prompt: Option<Prompt>,
-    role: Option<String>,
-    caps: Option<Vec<Cap>>,
-    #[serde(default)]
-    any_arg: Vec<String>,
-    #[serde(default)]
-    first_only: bool,
-    syntax: Option<crate::operands::Syntax>,
-    flags: Option<String>,
-    #[serde(default)]
-    value_flags: String,
-    #[serde(default)]
-    long_flags: Vec<String>,
-    #[serde(default)]
-    skip: usize,
-    default_path: Option<String>,
-    destination: Option<Vec<Cap>>,
-}
-
-fn tools<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
-    #[derive(Deserialize)]
-    #[serde(untagged)]
-    enum Tools {
-        One(String),
-        Many(Vec<String>),
-    }
-    Ok(match Tools::deserialize(d)? {
-        Tools::One(name) => vec![name],
-        Tools::Many(names) => names,
-    })
-}
-
-impl Rule {
-    fn matches(&self, name: &str, args: &[String]) -> bool {
-        self.tool.iter().any(|n| n == name)
-            && (self.any_arg.is_empty()
-                || args
-                    .iter()
-                    .take(if self.first_only { 1 } else { args.len() })
-                    .take_while(|a| self.flags.is_none() || *a != "--")
-                    .any(|a| self.any_arg.contains(a)))
-    }
-
-    fn operands<'a>(&self, mut args: &'a [String]) -> Result<&'a [String], ()> {
-        let Some(flags) = &self.flags else {
-            return Ok(&[]);
-        };
-        while let [arg, rest @ ..] = args {
-            if arg == "--" {
-                return Ok(rest.get(self.skip..).unwrap_or_default());
-            }
-            if !arg.starts_with('-') || arg == "-" {
-                break;
-            }
-            args = rest;
-            if self.long_flags.contains(arg) {
-                continue;
-            }
-            let mut options = arg[1..].chars();
-            while let Some(c) = options.next() {
-                if !flags.contains(c) {
-                    return Err(());
-                }
-                if self.value_flags.contains(c) {
-                    if options.as_str().is_empty() {
-                        args = args.get(1..).ok_or(())?;
-                    }
-                    break;
-                }
-            }
-        }
-        if args.iter().any(|s| s.starts_with('-') && s != "-") {
-            return Err(());
-        }
-        Ok(args.get(self.skip..).unwrap_or_default())
-    }
 }
 
 fn home(path: &Path) -> PathBuf {
@@ -362,9 +251,10 @@ impl Policy {
 
     // A sandbox override must not hide an existing mandatory review.
     pub fn always_prompt(&self, name: &str, args: &[String]) -> bool {
+        let words = args.iter().map(String::as_str).collect::<Vec<_>>();
         self.when
             .iter()
-            .any(|r| matches!(r.prompt, Some(Prompt::Always)) && r.matches(name, args))
+            .any(|r| r.matches(name, args) && (r.prompt.is_some() || r.exceeds_flags(&words)))
     }
 
     pub fn backend(&self, name: &str, args: &[String]) -> Option<Backend> {
@@ -380,58 +270,58 @@ impl Policy {
         name: &str,
         args: &[String],
     ) -> (Option<String>, Vec<Access>) {
-        let unknown = || (None, vec![self.access(cwd, Cap::Unknown, None)]);
-        let Some(rule) = self
-            .when
-            .iter()
-            .find(|r| (r.role.is_some() || r.caps.is_some()) && r.matches(name, args))
-        else {
-            return unknown();
-        };
-        let caps = match &rule.role {
-            Some(role) => &self.roles[role],
-            None => rule.caps.as_ref().unwrap(),
-        };
-        let parsed = match rule.syntax {
-            Some(syntax) => syntax.parse(args),
-            None => rule.operands(args).map(|paths| (paths, None)),
-        };
-        let Ok((mut paths, extra)) = parsed else {
-            return unknown();
-        };
+        let words = args.iter().map(String::as_str).collect::<Vec<_>>();
+        let result = analysis::analyze(self.rules(), Call::concrete(name, &words));
         let mut access = vec![];
-        if let Some(dest) = &rule.destination {
-            let Some((last, sources)) = paths.split_last() else {
-                return unknown();
+        let role = result.role.map(str::to_owned);
+        self.collect_access(cwd, result, &mut access);
+        (role, access)
+    }
+
+    fn collect_access(&self, cwd: &Path, result: analysis::Analysis<'_>, access: &mut Vec<Access>) {
+        for (cap, target) in result.effects {
+            let expanded;
+            let target = match target {
+                Target::Stdin => continue,
+                Target::Process(pid) => {
+                    access.push(Access {
+                        cap,
+                        target: Some(pid.into()),
+                        protected: false,
+                        redirect: false,
+                    });
+                    continue;
+                }
+                Target::None => None,
+                Target::Path(path) => Some(path),
+                Target::Default(path) => {
+                    expanded = home(Path::new(path));
+                    Some(expanded.to_str().unwrap_or(path))
+                }
             };
-            access.extend(dest.iter().map(|&cap| self.access(cwd, cap, Some(last))));
-            paths = sources;
+            access.push(self.access(cwd, cap, target));
         }
-        for cap in caps.iter().copied().chain(extra) {
-            if cap == Cap::ReadFile
-                && paths.is_empty()
-                && (rule.flags.is_some() || rule.syntax.is_some())
-            {
-                continue;
-            }
-            if cap == Cap::RunScript {
-                access.push(self.access(cwd, cap, None));
-            } else if paths.is_empty() {
-                let default = rule
-                    .default_path
-                    .as_ref()
-                    .map(|p| home(Path::new(p)).to_string_lossy().into_owned());
-                access.push(self.access(cwd, cap, default.as_deref()));
-            } else {
-                access.extend(
-                    paths
-                        .iter()
-                        .filter(|path| cap != Cap::ReadFile || *path != "-")
-                        .map(|path| self.access(cwd, cap, Some(path))),
-                );
-            }
+        if !result.uncertainty.is_empty() {
+            access.push(self.access(cwd, Cap::Unknown, None));
         }
-        (rule.role.clone(), access)
+        for child in result.children {
+            self.collect_access(cwd, child.result, access);
+        }
+    }
+
+    fn rules(&self) -> Rules<'_> {
+        Rules {
+            roles: &self.roles,
+            when: &self.when,
+        }
+    }
+
+    // Parse only the embedded data. Never resolve HOME, protected paths or local overrides.
+    pub fn installer_rules() -> Rules<'static> {
+        static DEFAULT: std::sync::LazyLock<Policy> = std::sync::LazyLock::new(|| {
+            toml::from_str(include_str!("../policies/default.toml")).expect("embedded policy")
+        });
+        DEFAULT.rules()
     }
 }
 
@@ -459,8 +349,14 @@ mod tests {
     #[test]
     fn roles_and_specific_flags() {
         assert_eq!(classify("find", &["."]), [ReadDir, ReadMeta]);
-        assert_eq!(classify("find", &[".", "-exec", "echo"]), [RunCommand]);
-        assert_eq!(classify("find", &[".", "-delete"]), [DeleteFile]);
+        assert_eq!(
+            classify("find", &[".", "-exec", "echo"]),
+            [ReadDir, ReadMeta, RunCommand, Unknown]
+        );
+        assert_eq!(
+            classify("find", &[".", "-delete"]),
+            [ReadDir, ReadMeta, DeleteFile]
+        );
         assert_eq!(classify("python3", &["-c", "pass"]), [RunScript]);
         assert_eq!(classify("ping", &["example.org"]), [Network]);
         assert_eq!(classify("grep", &["-f", "pattern"]), [Unknown]);
@@ -563,8 +459,14 @@ deny_write = ["/sample"]
                 .iter()
                 .all(|a| a.cap.read_only() && a.target.as_deref() == Some("src"))
         );
-        assert_eq!(classify("find", &[".", "-okdir", "echo"]), [RunCommand]);
-        assert_eq!(classify("find", &[".", "-fprint", "out"]), [WriteFile]);
+        assert_eq!(
+            classify("find", &[".", "-okdir", "echo", ";"]),
+            [ReadDir, ReadMeta, RunCommand]
+        );
+        assert_eq!(
+            classify("find", &[".", "-fprint", "out"]),
+            [ReadDir, ReadMeta, WriteFile]
+        );
     }
 
     #[test]

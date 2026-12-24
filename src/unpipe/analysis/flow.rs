@@ -1,5 +1,9 @@
 //! Bounded symbolic execution. Values are data, never source for another shell.
 use super::{Plan, Risk::*, excerpt};
+use crate::{
+    analysis::{self, Call},
+    policy::Policy,
+};
 use brush_core::Shell;
 use brush_parser::{
     ast::{
@@ -38,6 +42,7 @@ pub(super) fn arch() -> &'static str {
 
 #[derive(Default, Clone, PartialEq)]
 struct Value {
+    symbolic: bool,
     text: String,
     // Origin of a runtime value, or the file whose digest it represents.
     source: Option<String>,
@@ -52,15 +57,19 @@ impl Value {
         }
     }
     fn unknown(name: &str) -> Self {
-        Self::literal(format!("⟦{name}⟧"))
+        Self {
+            symbolic: true,
+            ..Self::literal(format!("⟦{name}⟧"))
+        }
     }
     fn known(&self) -> bool {
-        !self.text.contains('⟦')
+        !self.symbolic
     }
     fn append(&mut self, other: Self) {
         if self.text.is_empty() {
             *self = other;
         } else if !other.text.is_empty() {
+            self.symbolic |= other.symbolic;
             self.text.push_str(&other.text);
             self.digest = None;
             self.source = self.source.take().or(other.source);
@@ -81,6 +90,9 @@ struct Scope {
 
 impl Scope {
     fn path(&self, s: &str) -> String {
+        if s == "." {
+            return self.cwd.clone();
+        }
         if s.starts_with(['/', '$', '~', '⟦']) || s == "-" {
             return s.to_owned();
         }
@@ -589,11 +601,12 @@ impl Walker<'_> {
     }
 
     fn simple(&mut self, cmd: &SimpleCommand, ctx: Context, input: Value, piped: bool) -> Output {
-        let command = cmd
+        let tool = cmd
             .word_or_name
             .as_ref()
-            .map(|w| self.word(&w.value, ctx).text)
+            .map(|w| self.word(&w.value, ctx))
             .unwrap_or_default();
+        let command = tool.text;
         let name = command.rsplit('/').next().unwrap_or_default();
         let declaration = matches!(name, "local" | "declare" | "typeset");
         let assigns = declaration || matches!(name, "export" | "readonly");
@@ -684,6 +697,16 @@ impl Walker<'_> {
                 ctx.conditional,
             );
         }
+        if tool.symbolic
+            || (command.contains('/')
+                && !["/bin/", "/usr/bin/", "/sbin/", "/usr/sbin/"]
+                    .iter()
+                    .any(|p| command.strip_prefix(p) == Some(name)))
+        {
+            self.plan
+                .action(High, "execute", &text, ctx.conditional || tool.symbolic);
+            return Output::default();
+        }
         if let Some(body) = self.functions.get(&command).cloned() {
             let saved = self.scope.clone();
             self.scope.locals.clear();
@@ -712,6 +735,18 @@ impl Walker<'_> {
         }
         let a: Vec<_> = args.iter().map(String::as_str).collect();
         let a = a.as_slice();
+        let symbolic: Vec<_> = values.iter().map(|v| !v.known()).collect();
+        let result = analysis::analyze(
+            Policy::installer_rules(),
+            Call {
+                tool: name,
+                args: a,
+                symbolic: &symbolic,
+            },
+        );
+        if let Some(output) = self.apply(&result, &text, ctx) {
+            return output;
+        }
         let last = a.last().copied().unwrap_or("");
         let mut rendered = text.clone();
         let (risk, label) = match name {
@@ -719,8 +754,6 @@ impl Walker<'_> {
                 self.scope.args = values.into_iter().skip(1).collect();
                 return Output::test(true);
             }
-            "shift" => return self.shift(a),
-            "basename" => return posix::basename(a),
             "dirname" if matches!(a, [_] | ["--", _]) && !last.contains('⟦') => {
                 let path = last.trim_end_matches('/');
                 let dir = match path.rsplit_once('/') {
@@ -745,15 +778,6 @@ impl Walker<'_> {
                 }
                 (High, "inspect shared libraries (may execute target)")
             }
-            "mktemp" => return self.mktemp(a, ctx),
-            "find" => return self.find(&args, ctx),
-            "stat" => return self.stat(a),
-            "ps" => return Output::data(Value::unknown("runtime")),
-            "date" => return self.date(a, ctx),
-            "kill" if matches!(a, ["-0" | "-l" | "-L", ..] | ["-s" | "-n", "0", ..]) => {
-                return Output::default();
-            }
-            "kill" => (High, "send process signal"),
             "return" => {
                 return Output {
                     returned: true,
@@ -822,14 +846,6 @@ impl Walker<'_> {
                 };
                 return Output::data(Value::literal(value));
             }
-            "cd" => {
-                self.scope.cwd = if a.is_empty() {
-                    "$HOME".into()
-                } else {
-                    self.scope.path(last)
-                };
-                return Output::default();
-            }
             "pwd" => return Output::data(Value::literal(&self.scope.cwd)),
             "id" if a == ["-u"] => return Output::data(Value::unknown("runtime")),
             "stty" if a == ["sane"] => return Output::default(),
@@ -839,6 +855,8 @@ impl Walker<'_> {
                 } else {
                     a.join(" ")
                 });
+                value.symbolic = symbolic.contains(&true)
+                    || matches!(value.text.as_str(), "⟦runtime⟧" | "⟦truncated⟧");
                 value.source = values.iter().find_map(|v| v.source.clone());
                 if !ctx.capture && !value.text.is_empty() && self.plan.messages.len() < 30 {
                     let msg = excerpt(value.text.trim_end_matches('\n'));
@@ -952,7 +970,6 @@ impl Walker<'_> {
             "sh" | "bash" | "dash" | "zsh" | "ksh" | "ash" if piped => {
                 (High, "execute piped script")
             }
-            "env" | "xargs" | "command" | "nohup" => (High, "launch another command"),
             "sudo" | "doas" | "su" => (High, "privilege escalation"),
             "eval" | "source" | "." | "trap" | "sh" | "bash" | "python" | "python3" | "node" => {
                 (High, "execute code")

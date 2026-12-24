@@ -1,20 +1,13 @@
-//! Model common installer utilities without probing processes or opening files.
+//! Apply shared effects to symbolic paths. No filesystem or process probes.
 use super::super::Risk::*;
 use super::{Context, Output, Value, Walker};
-use crate::operands::Syntax;
+use crate::analysis::{Analysis, Cap, Op, Reason, Target};
 
 fn runtime() -> Output {
     Output::data(Value::unknown("runtime"))
 }
 
-pub(super) fn basename(args: &[&str]) -> Output {
-    let args = args.strip_prefix(&["--"]).unwrap_or(args);
-    let (path, suffix) = match args {
-        [path] => (*path, ""),
-        [path, suffix] => (*path, *suffix),
-        ["-s", suffix, path] => (*path, *suffix),
-        _ => return runtime(),
-    };
+fn basename(path: &str, suffix: &str) -> Output {
     let base = path.trim_end_matches('/').rsplit('/').next().unwrap_or("");
     let base = if base.is_empty() && path.starts_with('/') {
         "/"
@@ -30,102 +23,14 @@ pub(super) fn basename(args: &[&str]) -> Output {
 }
 
 impl Walker<'_> {
-    pub(super) fn shift(&mut self, args: &[&str]) -> Output {
-        let count = match args {
-            [] => 1,
-            [n] if n.contains('⟦') => {
-                for value in &mut self.scope.args {
-                    *value = Value::unknown("argument");
-                }
-                return Output::default();
-            }
-            [n] if let Ok(n) = n.parse::<usize>() => n,
-            _ => return Output::test(false),
-        };
-        if count > self.scope.args.len() {
-            return Output::test(false);
-        }
-        self.scope.args.drain(..count);
-        Output::test(true)
-    }
-
-    pub(super) fn date(&mut self, args: &[&str], ctx: Context) -> Output {
-        let mut rest = args.iter().copied();
-        while let Some(arg) = rest.next() {
-            match arg {
-                "-u" | "-R" | "-j" | "--utc" | "--universal" | "--iso-8601" => {}
-                s if s.starts_with('+') || s.starts_with("--date=") => {}
-                "-d" | "--date" => {
-                    rest.next();
-                }
-                "-r" | "--reference" | "--file" => {
-                    if let Some(file) = rest.next()
-                        && !file.bytes().all(|b| b.is_ascii_digit())
-                    {
-                        self.plan.reads.insert(self.scope.path(file));
-                    }
-                }
-                _ => {
-                    self.plan.action(
-                        High,
-                        "possible system clock change",
-                        &format!("date {}", args.join(" ")),
-                        ctx.conditional,
-                    );
-                    break;
-                }
-            }
-        }
-        runtime()
-    }
-
-    pub(super) fn stat(&mut self, args: &[&str]) -> Output {
-        let mut flags = true;
-        let mut rest = args.iter().copied();
-        while let Some(arg) = rest.next() {
-            match arg {
-                "--" if flags => flags = false,
-                "-c" | "--format" | "--printf" if flags => {
-                    rest.next();
-                }
-                "-f" if flags && rest.clone().next().is_some_and(|s| s.contains('%')) => {
-                    rest.next();
-                }
-                s if flags && s.starts_with('-') => {}
-                file => {
-                    self.plan.reads.insert(self.scope.path(file));
-                }
-            }
-        }
-        runtime()
-    }
-
-    pub(super) fn mktemp(&mut self, args: &[&str], ctx: Context) -> Output {
-        let mut directory = false;
-        let mut parent = None;
-        let mut template = None;
-        let mut dry_run = false;
-        let mut rest = args.iter().copied();
-        while let Some(arg) = rest.next() {
-            match arg {
-                "-d" | "--directory" => directory = true,
-                "-u" | "--dry-run" => dry_run = true,
-                "-p" => parent = rest.next(),
-                "--tmpdir" | "-t" => parent = Some("$UNPIPE_TMP"),
-                "-q" | "--quiet" | "--" => {}
-                s if s.starts_with("--tmpdir=") => parent = s.strip_prefix("--tmpdir="),
-                s if s.starts_with('-') => {
-                    self.plan.action(
-                        High,
-                        "mktemp options require review",
-                        &args.join(" "),
-                        ctx.conditional,
-                    );
-                    return runtime();
-                }
-                s => template = Some(s),
-            }
-        }
+    fn scratch(
+        &mut self,
+        directory: bool,
+        dry_run: bool,
+        parent: Option<&str>,
+        template: Option<&str>,
+        ctx: Context,
+    ) -> Output {
         self.scratch += 1;
         let id = format!("tmp{}", self.scratch);
         let path = match template {
@@ -155,68 +60,179 @@ impl Walker<'_> {
             };
             self.plan.action(Low, label, &path, ctx.conditional);
         }
-        Output::data(Value::literal(path))
+        Output::data(Value {
+            symbolic: true,
+            ..Value::literal(path)
+        })
     }
 
-    pub(super) fn find(&mut self, args: &[String], ctx: Context) -> Output {
-        let (roots, _) = Syntax::Find
-            .parse(args)
-            .expect("find accepts arbitrary expressions");
-        if roots.is_empty() {
-            self.plan.reads.insert(self.scope.cwd.clone());
-        } else {
-            self.plan
-                .reads
-                .extend(roots.iter().map(|root| self.scope.path(root)));
-        }
-        let text = format!("find {}", args.join(" "));
-        let mut rest = args.iter().map(String::as_str);
-        while let Some(arg) = rest.next() {
-            match arg {
-                "-name" | "-iname" | "-path" | "-ipath" | "-regex" | "-iregex" | "-printf" => {
-                    rest.next();
+    fn inventory(&mut self, result: &Analysis<'_>, matched: bool) {
+        for &(cap, target) in &result.effects {
+            let path = match target {
+                Target::Path(path) | Target::Default(path) => path,
+                _ => continue,
+            };
+            if matched && path.contains("{}") {
+                continue;
+            }
+            let path = self.scope.path(path);
+            match cap {
+                Cap::ReadFile | Cap::ReadDir | Cap::ReadMeta => {
+                    self.plan.reads.insert(path);
                 }
-                "-fprint" | "-fprint0" | "-fls" | "-fprintf" => {
-                    if let Some(path) = rest.next() {
-                        self.plan.writes.insert(self.scope.path(path));
-                    }
-                    self.plan
-                        .action(High, "write search results", &text, ctx.conditional);
+                Cap::WriteFile | Cap::AppendFile => {
+                    self.plan.writes.insert(path);
                 }
-                "-delete" => {
-                    self.plan
-                        .action(High, "delete matching files", &text, ctx.conditional)
+                Cap::CreateDir => {
+                    self.plan.dirs.insert(path);
                 }
-                "-exec" | "-execdir" | "-ok" | "-okdir" => {
-                    let cmd: Vec<_> = rest
-                        .by_ref()
-                        .take_while(|s| !matches!(*s, ";" | "+"))
-                        .collect();
-                    match cmd.first().copied() {
-                        Some("stat" | "/usr/bin/stat") => {
-                            // The roots already cover find's matched paths.
-                            let operands: Vec<_> = cmd[1..]
-                                .iter()
-                                .copied()
-                                .filter(|arg| !arg.contains("{}"))
-                                .collect();
-                            self.stat(&operands);
-                        }
-                        Some("rm" | "/bin/rm" | "unlink" | "/usr/bin/unlink") => {
-                            self.plan
-                                .action(High, "remove matching files", &text, ctx.conditional)
-                        }
-                        _ => self.plan.action(
-                            High,
-                            "execute on matching files",
-                            &text,
-                            ctx.conditional,
-                        ),
-                    }
+                Cap::DeleteFile | Cap::DeleteDir if result.op != Op::Find => {
+                    self.plan.removes.insert(path);
                 }
                 _ => {}
             }
         }
-        runtime()
+    }
+
+    pub(super) fn apply(
+        &mut self,
+        result: &Analysis<'_>,
+        text: &str,
+        ctx: Context,
+    ) -> Option<Output> {
+        let uncertain = result.uncertainty.iter().any(|r| *r != Reason::Runtime);
+        let has = |cap| result.effects.iter().any(|(c, _)| *c == cap);
+        let mut warn = |label| self.plan.action(High, label, text, ctx.conditional);
+        match result.op {
+            Op::Plain => return None,
+            Op::Basename(path, suffix) => {
+                return Some(if result.uncertainty.is_empty() {
+                    basename(path, suffix)
+                } else {
+                    runtime()
+                });
+            }
+            Op::Shift(count) => {
+                let Some(count) = count else {
+                    if result.uncertainty.contains(&Reason::Runtime) {
+                        for value in &mut self.scope.args {
+                            *value = Value::unknown("argument");
+                        }
+                        return Some(Output::default());
+                    }
+                    return Some(Output::test(false));
+                };
+                if count > self.scope.args.len() {
+                    return Some(Output::test(false));
+                }
+                self.scope.args.drain(..count);
+                return Some(Output::test(true));
+            }
+            Op::Temp {
+                directory,
+                dry_run,
+                parent,
+                template,
+            } => {
+                if uncertain {
+                    warn("mktemp options require review");
+                }
+                return Some(self.scratch(directory, dry_run, parent, template, ctx));
+            }
+            Op::Date if uncertain => warn("possible system clock change"),
+            Op::Stat
+                if result
+                    .uncertainty
+                    .iter()
+                    .any(|r| matches!(r, Reason::Unsupported | Reason::Ambiguous)) =>
+            {
+                warn("stat options require review")
+            }
+            Op::Ps if uncertain => warn("ps options require review"),
+            Op::Kill if has(Cap::Signal) => warn("send process signal"),
+            Op::Cd => {
+                if uncertain || result.effects.len() != 1 {
+                    warn("directory change requires review");
+                    self.scope.cwd = "⟦cwd⟧".into();
+                } else {
+                    self.scope.cwd = match result.effects[0].1 {
+                        Target::Default("~") => "$HOME".into(),
+                        Target::Path(path) if path != "-" => self.scope.path(path),
+                        _ => "⟦cwd⟧".into(),
+                    };
+                }
+                return Some(Output::default());
+            }
+            Op::Find => {
+                if has(Cap::WriteFile) {
+                    warn("write search results");
+                }
+                if has(Cap::DeleteFile) {
+                    warn("delete matching files");
+                }
+                if uncertain {
+                    warn("find expression requires review");
+                }
+                for child in &result.children {
+                    let nested = &child.result;
+                    if nested
+                        .effects
+                        .iter()
+                        .any(|(cap, _)| *cap == Cap::DeleteFile)
+                    {
+                        warn("remove matching files");
+                    } else if nested.op != Op::Stat
+                        || nested.uncertainty.contains(&Reason::UnknownTool)
+                    {
+                        warn("execute on matching files");
+                    }
+                }
+            }
+            Op::Wrapper => {
+                warn(if text.starts_with("sudo ") {
+                    "privilege escalation"
+                } else {
+                    "launch another command"
+                });
+            }
+            _ => {}
+        }
+        self.inventory(result, false);
+        for child in &result.children {
+            self.nested(child, result.op == Op::Find, ctx.branch());
+        }
+        Some(runtime())
+    }
+
+    fn nested(&mut self, child: &crate::analysis::Child<'_>, matched: bool, ctx: Context) {
+        self.inventory(&child.result, matched);
+        let text = format!("{} {}", child.tool, child.args.join(" "));
+        if child
+            .result
+            .uncertainty
+            .iter()
+            .any(|r| !matches!(r, Reason::Runtime | Reason::Platform))
+        {
+            self.plan.action(
+                High,
+                "child command requires review",
+                &text,
+                ctx.conditional,
+            );
+        }
+        for &(cap, _) in &child.result.effects {
+            let label = match cap {
+                Cap::DeleteFile | Cap::DeleteDir if !matched => "remove files",
+                Cap::WriteFile | Cap::AppendFile | Cap::CreateDir => "modify files",
+                Cap::Signal => "send process signal",
+                Cap::Network => "network request",
+                Cap::RunScript => "execute code",
+                _ => continue,
+            };
+            self.plan.action(High, label, &text, ctx.conditional);
+        }
+        for nested in &child.result.children {
+            self.nested(nested, matched, ctx);
+        }
     }
 }

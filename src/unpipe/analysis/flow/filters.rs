@@ -1,6 +1,6 @@
 use super::super::Risk::*;
 use super::{Context, Output, Value, Walker};
-use crate::{operands::Syntax, policy::Cap};
+use crate::{analysis::Syntax, policy::Cap};
 
 impl Walker<'_> {
     pub(super) fn filter(
@@ -16,7 +16,8 @@ impl Walker<'_> {
         };
         let text = format!("{name} {}", args.join(" "));
         if name == "sed" {
-            match Syntax::Sed.parse(args) {
+            let words = args.iter().map(String::as_str).collect::<Vec<_>>();
+            match Syntax::Sed.parse(&words) {
                 Ok((files, None))
                     if args[..args.len() - files.len()]
                         .iter()
