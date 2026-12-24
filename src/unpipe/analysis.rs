@@ -41,19 +41,26 @@ struct Step {
     details: Vec<String>,
 }
 
-#[derive(PartialEq)]
-struct Reconstruction {
-    original: String,
-    decoded: String,
-    conditional: bool,
+enum Action {
+    Step(Step, usize),
+    Obfuscated {
+        original: String,
+        stages: Vec<(String, bool)>,
+    },
+}
+
+#[derive(Default)]
+struct PipelineFindings {
+    position: usize,
+    stages: Vec<(String, bool)>,
 }
 
 #[derive(Default)]
 struct Plan {
-    commands: Vec<Reconstruction>,
-    escapes: Vec<Reconstruction>,
+    command_count: usize,
+    escapes: Vec<(String, String, bool)>,
     messages: Vec<String>,
-    actions: Vec<(Step, usize)>,
+    actions: Vec<Action>,
     requests: BTreeMap<String, usize>,
     reads: BTreeSet<String>,
     writes: BTreeSet<String>,
@@ -67,30 +74,36 @@ struct Plan {
 }
 
 impl Plan {
-    fn obfuscated(&mut self, original: &str, decoded: &str, conditional: bool) {
+    fn obfuscated(&mut self, group: &mut PipelineFindings, decoded: &str, conditional: bool) {
         self.risk = Some(Risk::Critical);
-        if self.commands.len() >= 32 {
+        if self.command_count >= 32 {
             self.warn("Obfuscated command display limited to 32 entries");
             return;
         }
-        let item = Reconstruction {
-            original: preview(original),
-            decoded: preview(decoded),
-            conditional,
-        };
-        if !self.commands.contains(&item) {
-            self.commands.push(item);
+        if group.stages.is_empty() {
+            group.position = self.actions.len();
+        }
+        self.command_count += 1;
+        group.stages.push((preview(decoded), conditional));
+    }
+
+    fn finish_pipeline(&mut self, group: PipelineFindings, original: &str) {
+        if self.reserve_action(Risk::Critical) {
+            self.actions.insert(
+                group.position.min(self.actions.len()),
+                Action::Obfuscated {
+                    original: preview(original),
+                    stages: group.stages,
+                },
+            );
         }
     }
 
     fn decoded(&mut self, original: &str, decoded: &str, conditional: bool) {
         self.risk = Some(Risk::Critical);
         if self.escapes.len() < 8 {
-            self.escapes.push(Reconstruction {
-                original: preview(original),
-                decoded: preview(decoded),
-                conditional,
-            });
+            self.escapes
+                .push((preview(original), preview(decoded), conditional));
         }
     }
 
@@ -115,19 +128,8 @@ impl Plan {
         details: Vec<String>,
     ) {
         self.risk = self.risk.max(Some(risk));
-        if self.actions.len() >= 250 {
-            self.warn("Action display truncated after 250 entries");
-            // Never let a long preamble crowd the first critical finding out of the report.
-            if risk == Risk::Critical
-                && let Some(i) = self
-                    .actions
-                    .iter()
-                    .rposition(|(step, _)| step.risk != Risk::Critical)
-            {
-                self.actions.remove(i);
-            } else {
-                return;
-            }
+        if !self.reserve_action(risk) {
+            return;
         }
         let entry = Step {
             risk,
@@ -137,15 +139,33 @@ impl Plan {
             details,
         };
         if text.chars().count() <= 240
-            && let Some((_, count)) = self
+            && let Some(Action::Step(_, count)) = self
                 .actions
                 .iter_mut()
-                .find(|(previous, _)| *previous == entry)
+                .find(|a| matches!(a,Action::Step(previous,_) if *previous == entry))
         {
             *count += 1;
         } else {
-            self.actions.push((entry, 1));
+            self.actions.push(Action::Step(entry, 1));
         }
+    }
+
+    fn reserve_action(&mut self, risk: Risk) -> bool {
+        if self.actions.len() < 250 {
+            return true;
+        }
+        self.warn("Action display truncated after 250 entries");
+        // Never let a long preamble crowd out a critical finding.
+        if risk == Risk::Critical
+            && let Some(i) = self
+                .actions
+                .iter()
+                .rposition(|a| matches!(a,Action::Step(step,_) if step.risk!=Risk::Critical))
+        {
+            self.actions.remove(i);
+            return true;
+        }
+        false
     }
 }
 
@@ -250,28 +270,21 @@ pub fn report(shell: &Shell, text: &str, style: Style, inventory: bool) -> Strin
     }
     // Show the invoking command in preference to a wall of intermediate
     // printf assignments. Standalone numeric decoding still warrants review.
-    let (heading, findings) = if plan.commands.is_empty() {
-        ("[CRITICAL] decoded numeric escapes:", &plan.escapes)
-    } else {
-        (
-            "[CRITICAL] found obfuscated/assembled command:",
-            &plan.commands,
-        )
-    };
-    for item in findings {
-        writeln!(
-            out,
-            "\n{}{}",
-            style.paint(Risk::Critical.color(), heading),
-            if item.conditional {
-                " [conditional]"
-            } else {
-                ""
-            }
-        )
-        .unwrap();
-        writeln!(out, "  obfuscated: {}", item.original).unwrap();
-        writeln!(out, "  deobfuscated: {}", item.decoded).unwrap();
+    if plan.command_count == 0 {
+        for (original, decoded, conditional) in &plan.escapes {
+            writeln!(
+                out,
+                "\n{}{}",
+                style.paint(
+                    Risk::Critical.color(),
+                    "[CRITICAL] decoded numeric escapes:"
+                ),
+                if *conditional { " [conditional]" } else { "" }
+            )
+            .unwrap();
+            writeln!(out, "  obfuscated: {original}").unwrap();
+            writeln!(out, "  deobfuscated: {decoded}").unwrap();
+        }
     }
     if !plan.warnings.is_empty() {
         writeln!(out, "\n{}", style.paint("1;33", "Warnings")).unwrap();
@@ -303,7 +316,31 @@ pub fn report(shell: &Shell, text: &str, style: Style, inventory: bool) -> Strin
     if plan.actions.is_empty() {
         out.push_str("  No actions identified.\n");
     }
-    for (i, (step, count)) in plan.actions.iter().enumerate() {
+    for (i, action) in plan.actions.iter().enumerate() {
+        let (step, count) = match action {
+            Action::Step(step, count) => (step, count),
+            Action::Obfuscated { original, stages } => {
+                writeln!(
+                    out,
+                    "  {:>3}. {}",
+                    i + 1,
+                    style.paint(
+                        Risk::Critical.color(),
+                        "[CRITICAL] found obfuscated/assembled command:"
+                    )
+                )
+                .unwrap();
+                writeln!(out, "       obfuscated: {original}").unwrap();
+                for (decoded, conditional) in stages {
+                    write!(out, "       deobfuscated: {decoded}").unwrap();
+                    if *conditional {
+                        write!(out, "  {}", style.paint("2", "[conditional]")).unwrap();
+                    }
+                    out.push('\n');
+                }
+                continue;
+            }
+        };
         let badge = format!("[{}]", step.risk.label());
         let badge = style.paint(step.risk.color(), &format!("{badge:<10}"));
         write!(
