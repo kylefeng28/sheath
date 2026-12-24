@@ -112,7 +112,7 @@ fn excerpt(s: &str) -> String {
         .replace("<U+27E7>", "⟧")
 }
 
-pub fn report(shell: &Shell, text: &str, style: Style) -> String {
+pub fn report(shell: &Shell, text: &str, style: Style, inventory: bool) -> String {
     use std::fmt::Write;
     let mut plan = Plan::default();
     let mut unicode = vec![];
@@ -251,6 +251,29 @@ pub fn report(shell: &Shell, text: &str, style: Style) -> String {
             plan.dirs.len()
         )
         .unwrap();
+        if inventory {
+            for (operation, paths) in [
+                ("read", &plan.reads),
+                ("write", &plan.writes),
+                ("modify", &plan.modifies),
+                ("remove", &plan.removes),
+                ("mkdir", &plan.dirs),
+            ] {
+                for file in paths.iter().take(100) {
+                    writeln!(out, "  {operation:<9} {}", excerpt(file)).unwrap();
+                }
+                if paths.len() > 100 {
+                    writeln!(out, "  … {} more {operation} paths", paths.len() - 100).unwrap();
+                }
+            }
+        } else {
+            writeln!(
+                out,
+                "  {}",
+                style.paint("2", "Use unpipe --inventory for paths")
+            )
+            .unwrap();
+        }
         for (host, n) in &plan.requests {
             writeln!(out, "  Network   {n} request(s) to {}", excerpt(host)).unwrap();
         }

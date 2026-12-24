@@ -275,3 +275,26 @@ echo "$(touch sentinel)" | jq -r .key
     }
     assert!(!home.path().join("sentinel").exists());
 }
+
+#[test]
+fn inventory_tracks_filter_inputs_relative_to_cd_without_opening_them() {
+    let home = tempfile::tempdir().unwrap();
+    fs::write(
+        home.path().join("script"),
+        r#"
+cd "$HOME/downloads"
+checksum=$(jq -r .checksum manifest.json)
+label=$(sed 's/^v//' version.txt)
+"#,
+    )
+    .unwrap();
+    let log = run(home.path(), "unpipe --inventory script\n");
+    for item in [
+        "Reads 2",
+        "$HOME/downloads/manifest.json",
+        "$HOME/downloads/version.txt",
+    ] {
+        assert!(log.contains(item), "{log}");
+    }
+    assert!(!log.contains("unknown command"));
+}
