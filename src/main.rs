@@ -6,6 +6,7 @@ mod policy;
 mod preview;
 mod prompt;
 mod sandbox;
+mod selector;
 
 use brush_core::{ProfileLoadBehavior, RcLoadBehavior, Shell};
 use brush_parser::ast::{Command, CompoundCommand, CompoundList, Program};
@@ -47,7 +48,9 @@ async fn start(worker: Option<Program>) -> Result<u8, Box<dyn std::error::Error>
         return Ok(shell.run_program(program, &params).await?.exit_code.into());
     }
     let policy = Policy::load()?;
-    eprintln!("sheath: nono is the default sandbox. Only U grants full access at a prompt.");
+    eprintln!(
+        "sheath: Ctrl-X Ctrl-P selects a sandbox for one command. Only U grants full access at a prompt."
+    );
     let mut editor = editor::new()?;
     let history_path = editor::load_history(&mut editor);
     let mut approvals = rustyline::DefaultEditor::new()?;
@@ -64,7 +67,11 @@ async fn start(worker: Option<Program>) -> Result<u8, Box<dyn std::error::Error>
                 .unwrap_or_default()
                 .into_owned();
         }
-        let line = match editor.readline(&prompt::render(&shell, policy.ps1.as_deref(), status)) {
+        let (line, choice) = match selector::readline(
+            &mut editor,
+            &mut approvals,
+            &prompt::render(&shell, policy.ps1.as_deref(), status),
+        ) {
             Ok(line) => line,
             Err(ReadlineError::Interrupted) => {
                 status = 130;
@@ -108,7 +115,16 @@ async fn start(worker: Option<Program>) -> Result<u8, Box<dyn std::error::Error>
         if program.complete_commands.is_empty() {
             continue;
         }
-        status = match run(&policy, &mut shell, &mut approvals, program).await {
+        status = match run(
+            &policy,
+            &mut shell,
+            &mut approvals,
+            choice.as_ref(),
+            false,
+            program,
+        )
+        .await
+        {
             Ok(code) => code,
             Err((code, message)) => {
                 eprintln!("sheath: {message}");
@@ -129,6 +145,8 @@ async fn run(
     policy: &Policy,
     shell: &mut Shell,
     approvals: &mut rustyline::DefaultEditor,
+    choice: Option<&sandbox::Backend>,
+    condition: bool,
     mut program: Program,
 ) -> Result<u8, (u8, String)> {
     let pipeline = plan::pipeline(&mut program).map_err(|e| (2, e))?;
@@ -137,16 +155,21 @@ async fn run(
             complete_commands: vec![list.clone()],
         };
         eprintln!("  shell syntax · if");
-        if Box::pin(run(policy, shell, approvals, sub(&branch.condition))).await? == 0 {
-            return Box::pin(run(policy, shell, approvals, sub(&branch.then))).await;
+        let test = sub(&branch.condition);
+        let status = Box::pin(run(policy, shell, approvals, choice, true, test)).await?;
+        if status == 0 {
+            let body = sub(&branch.then);
+            return Box::pin(run(policy, shell, approvals, choice, condition, body)).await;
         }
         for clause in branch.elses.iter().flatten() {
-            if let Some(condition) = &clause.condition
-                && Box::pin(run(policy, shell, approvals, sub(condition))).await? != 0
-            {
-                continue;
+            if let Some(expr) = &clause.condition {
+                let test = sub(expr);
+                if Box::pin(run(policy, shell, approvals, choice, true, test)).await? != 0 {
+                    continue;
+                }
             }
-            return Box::pin(run(policy, shell, approvals, sub(&clause.body))).await;
+            let body = sub(&clause.body);
+            return Box::pin(run(policy, shell, approvals, choice, condition, body)).await;
         }
         return Ok(0);
     }
@@ -157,9 +180,8 @@ async fn run(
             plan::InspectError::Missing(message) => (127, message),
             plan::InspectError::Invalid(message) => (2, message),
         })?;
-    let launcher = sandbox::Launcher::select(policy, shell, &stages, None).map_err(|e| (1, e))?;
-    eprintln!("  sandbox · {}", launcher.label());
-    preview::preview(&stages);
+    let launcher = sandbox::Launcher::select(policy, shell, &stages, choice).map_err(|e| (1, e))?;
+    preview::preview(&stages, &launcher.label());
     let automatic = !stages.iter().any(Stage::needs_confirmation);
     if !automatic {
         const CONFIRM: &str = "Run? [N] no (default) / [y] sandbox / [U] unsandboxed > ";
@@ -183,7 +205,7 @@ async fn run(
         }
     }
     let status = launcher
-        .run(&policy.sandbox, shell, &stages, &program)
+        .run(&policy.sandbox, shell, &stages, &program, condition)
         .map_err(|e| (1, format!("sandbox: {e}")))?;
 
     // A worker can't change its parent's directory. Mirror only a successful

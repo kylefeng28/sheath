@@ -1,7 +1,7 @@
 use crate::policy::{Cap, Origin, Stage};
 use std::io::IsTerminal;
 
-pub fn preview(stages: &[Stage]) {
+pub fn preview(stages: &[Stage], sandbox: &str) {
     let color = std::io::stderr().is_terminal() && std::env::var_os("NO_COLOR").is_none();
     let (cyan, green, yellow, reset) = if color {
         ("\x1b[1;36m", "\x1b[32m", "\x1b[33m", "\x1b[0m")
@@ -9,6 +9,7 @@ pub fn preview(stages: &[Stage]) {
         ("", "", "", "")
     };
     eprintln!("{cyan}── Permissions ─────────────────────────────────{reset}");
+    eprintln!("  {cyan}sandbox{reset} · {sandbox}");
     for (index, stage) in stages.iter().enumerate() {
         let redact = !stage.sensitive.is_empty();
         let origin = match stage.origin {

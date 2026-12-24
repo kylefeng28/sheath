@@ -164,6 +164,7 @@ impl Launcher {
         shell: &Shell,
         stages: &[Stage],
         program: &Program,
+        condition: bool,
     ) -> io::Result<u8> {
         let mut command = Command::new(&self.executable);
         match &self.backend {
@@ -189,7 +190,10 @@ impl Launcher {
         }
         // Give nono the actual tool whenever Brush does not need to open files
         // or coordinate stages. Always pass argv directly without shell parsing.
-        if matches!(self.backend, Backend::Nono { .. })
+        // Conditions need the worker handshake to distinguish sandbox startup
+        // failure from a normal false result.
+        if !condition
+            && matches!(self.backend, Backend::Nono { .. })
             && let [stage] = stages
             && stage.origin != Origin::Builtin
             && !stage.access.iter().any(|a| a.redirect)
