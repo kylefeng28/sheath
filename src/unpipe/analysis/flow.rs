@@ -44,6 +44,9 @@ pub(super) fn arch() -> &'static str {
 #[derive(Default, Clone, PartialEq)]
 struct Value {
     symbolic: bool,
+    // Independent of whether the reconstructed bytes are known.
+    encoded: bool,
+    assembled: bool,
     text: String,
     // Origin of a runtime value, or the file whose digest it represents.
     source: Option<String>,
@@ -70,6 +73,11 @@ impl Value {
         if self.text.is_empty() {
             *self = other;
         } else if !other.text.is_empty() {
+            self.encoded |= other.encoded;
+            // Joining a directory with a filename is routine. Joining fragments
+            // inside the executable basename is evidence of assembly.
+            self.assembled =
+                other.assembled || (!other.text.contains('/') && !self.text.ends_with('/'));
             self.symbolic |= other.symbolic;
             self.text.push_str(&other.text);
             self.digest = None;
@@ -119,12 +127,18 @@ impl Scope {
                     .get(key)
                     .and_then(|x| x.source.clone())
                     .or_else(|| v.source.clone());
+                let encoded = v.encoded || other.vars.get(key).is_some_and(|x| x.encoded);
+                let assembled = v.assembled || other.vars.get(key).is_some_and(|x| x.assembled);
                 *v = Value::unknown(key);
+                v.encoded = encoded;
+                v.assembled = assembled;
                 v.source = source;
             }
         }
         for (key, v) in &other.vars {
             self.vars.entry(key.clone()).or_insert_with(|| Value {
+                encoded: v.encoded,
+                assembled: v.assembled,
                 source: v.source.clone(),
                 ..Value::unknown(key)
             });
@@ -174,6 +188,8 @@ impl Context {
 struct Walker<'a> {
     shell: &'a Shell,
     plan: &'a mut Plan,
+    // Preserve the outer assignment for stages nested in $(...).
+    assignment: Option<String>,
     scope: Scope,
     functions: BTreeMap<String, Rc<Block>>,
     downloads: BTreeMap<String, String>,
@@ -186,6 +202,7 @@ pub(super) fn analyze(shell: &Shell, text: &str, plan: &mut Plan) {
     let mut walker = Walker {
         shell,
         plan,
+        assignment: None,
         scope: Scope {
             cwd: "$PWD".into(),
             ..Scope::default()
@@ -561,7 +578,12 @@ impl Walker<'_> {
         let Some((name, rhs)) = raw.split_once('=') else {
             return;
         };
+        let outer = self.assignment.replace(raw.to_owned());
         let mut value = self.word(rhs, ctx);
+        self.assignment = outer;
+        if value.encoded && rhs.contains("$'") {
+            self.plan.decoded(raw, &value.text, ctx.conditional);
+        }
         let name = if let Some(key) = name.strip_suffix('+') {
             let mut prefix = self
                 .scope
@@ -764,6 +786,17 @@ impl Walker<'_> {
             );
         }
         let raw = cmd.to_string();
+        // Ordinary interpolation of paths and arguments is common. Treat a
+        // reconstructed executable name, or numeric escapes reaching argv,
+        // as a separate finding before normal dispatch can hide a pure tool.
+        let concealed = tool.encoded || tool.assembled || values.iter().any(|v| v.encoded);
+        if concealed && !command.is_empty() {
+            self.plan.obfuscated(
+                self.assignment.as_deref().unwrap_or(&raw),
+                &text,
+                ctx.conditional,
+            );
+        }
         if [
             "/.ssh",
             "/.aws",
@@ -983,6 +1016,15 @@ impl Walker<'_> {
                     (_, ["-n", rest @ ..]) => (None, Value::literal(rest.join(" "))),
                     _ => (None, Value::literal(a.join(" "))),
                 };
+                if value.encoded {
+                    self.plan.decoded(
+                        self.assignment.as_deref().unwrap_or(&raw),
+                        &value.text,
+                        ctx.conditional,
+                    );
+                }
+                value.encoded |= values.iter().any(|v| v.encoded);
+                value.assembled = name == "printf" || values.iter().any(|v| v.assembled);
                 value.symbolic |= symbolic.contains(&true);
                 value.source = values.iter().find_map(|v| v.source.clone());
                 if let Some(var) = destination {
@@ -1013,6 +1055,7 @@ impl Walker<'_> {
                     ..Value::unknown("runtime")
                 };
                 if name == "tr" && a == ["[:upper:]", "[:lower:]"] {
+                    value.encoded = input.encoded;
                     value.symbolic = input.symbolic;
                     value.text = input.text.to_ascii_lowercase();
                 }

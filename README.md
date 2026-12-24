@@ -65,6 +65,11 @@ after review. Use standalone `unpipe` for an ordinary review command.
   fetched or verified. Counts describe possible actions, including unresolved
   branches. Use `--inventory` to list inferred paths. Complex expressions,
   loops and dynamic code can hide behavior. A low rating cannot guarantee safety.
+- Unpipe also marks decoded numeric escapes and assembled command names
+  **CRITICAL** without a shell pipe. The report pairs the original assignment
+  or invocation with each reconstructed command, preserving unresolved values
+  as `⟦name⟧`. Numeric escapes used for terminal colors can also trigger this
+  warning. Ordinary interpolation in paths and arguments alone does not.
 - Unpipe marks pipelines into shells such as `zsh` as **CRITICAL**. It shows
   a bounded, escaped preview of the input assembled by `printf`, including
   `%s`, `%b`, octal, hex and Unicode escapes. Partial previews mark unresolved

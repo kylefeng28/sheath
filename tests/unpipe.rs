@@ -781,3 +781,91 @@ fn long_preambles_cannot_hide_the_critical_action() {
     );
     assert!(!home.path().join("item0").exists());
 }
+
+#[test]
+fn reports_reconstructed_pipeline_stages_with_the_enclosing_assignment() {
+    let home = tempfile::tempdir().unwrap();
+    fs::write(
+        home.path().join("script"),
+        r#"
+first=$(printf '\164\162')
+next=$(printf '\x63\u0075\U00000074')
+alias_name="$next"
+result=$(printf '%s' "$data" | ${first} a b | ${alias_name} -d "$separator" -f 1)
+"#,
+    )
+    .unwrap();
+    let log = run(home.path(), "unpipe script\n");
+    for item in [
+        "Risk     CRITICAL",
+        "[CRITICAL] found obfuscated/assembled command:",
+        r#"obfuscated: result=$(printf '%s' "$data" | ${first} a b | ${alias_name} -d "$separator" -f 1)"#,
+        "deobfuscated: tr a b",
+        "deobfuscated: cut -d ⟦separator⟧ -f 1",
+    ] {
+        assert!(log.contains(item), "{item}: {log}");
+    }
+    assert!(!log.contains("piped into a shell"), "{log}");
+}
+
+#[test]
+fn assembled_executables_and_encoded_arguments_are_critical_without_shell_pipes() {
+    let home = tempfile::tempdir().unwrap();
+    fs::write(
+        home.path().join("script"),
+        r#"
+left=ec
+right=ho
+"${left}${right}" hello
+prefix=/bin/ec
+"$prefix$right" path
+name=pr
+name+=intf
+"$name" '%s' world
+printf -v arg '%b' '\x1b[2J\u202e'
+echo "$arg"
+"#,
+    )
+    .unwrap();
+    let log = run(home.path(), "unpipe script\n");
+    for expected in [
+        "Risk     CRITICAL",
+        "deobfuscated: echo hello",
+        "deobfuscated: /bin/echo path",
+        "deobfuscated: printf %s world",
+        "deobfuscated: echo <U+001B>[2J<U+202E>",
+    ] {
+        assert!(log.contains(expected), "{expected}: {log}");
+    }
+    assert!(!log.contains(['\u{1b}', '\u{202e}']));
+}
+
+#[test]
+fn numeric_decoding_alone_is_critical_but_ordinary_formatting_is_not() {
+    let home = tempfile::tempdir().unwrap();
+    fs::write(
+        home.path().join("encoded"),
+        r#"v=$(printf '\141\x62\u0063')"#,
+    )
+    .unwrap();
+    let log = run(home.path(), "unpipe encoded\n");
+    assert!(
+        log.contains("Risk     CRITICAL") && log.contains("deobfuscated: abc"),
+        "{log}"
+    );
+    fs::write(
+        home.path().join("plain"),
+        r#"
+# printf '\141'
+dir="$HOME/bin"
+file=hello
+"$dir/$file" version
+printf '%s\n' "$dir/$file"
+printf '%s' '\x61'
+printf '\\u0061'
+"#,
+    )
+    .unwrap();
+    let log = run(home.path(), "unpipe plain\n");
+    assert!(!log.contains("CRITICAL"), "{log}");
+}

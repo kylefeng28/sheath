@@ -41,8 +41,17 @@ struct Step {
     details: Vec<String>,
 }
 
+#[derive(PartialEq)]
+struct Reconstruction {
+    original: String,
+    decoded: String,
+    conditional: bool,
+}
+
 #[derive(Default)]
 struct Plan {
+    commands: Vec<Reconstruction>,
+    escapes: Vec<Reconstruction>,
     messages: Vec<String>,
     actions: Vec<(Step, usize)>,
     requests: BTreeMap<String, usize>,
@@ -58,6 +67,33 @@ struct Plan {
 }
 
 impl Plan {
+    fn obfuscated(&mut self, original: &str, decoded: &str, conditional: bool) {
+        self.risk = Some(Risk::Critical);
+        if self.commands.len() >= 32 {
+            self.warn("Obfuscated command display limited to 32 entries");
+            return;
+        }
+        let item = Reconstruction {
+            original: preview(original),
+            decoded: preview(decoded),
+            conditional,
+        };
+        if !self.commands.contains(&item) {
+            self.commands.push(item);
+        }
+    }
+
+    fn decoded(&mut self, original: &str, decoded: &str, conditional: bool) {
+        self.risk = Some(Risk::Critical);
+        if self.escapes.len() < 8 {
+            self.escapes.push(Reconstruction {
+                original: preview(original),
+                decoded: preview(decoded),
+                conditional,
+            });
+        }
+    }
+
     fn warn(&mut self, msg: impl Into<String>) {
         self.risk = self.risk.max(Some(Risk::High));
         let msg = msg.into();
@@ -114,7 +150,15 @@ impl Plan {
 }
 
 fn excerpt(s: &str) -> String {
-    let mut text: String = s.chars().take(240).collect();
+    bounded(s, 240)
+}
+
+fn preview(s: &str) -> String {
+    bounded(s, 1024)
+}
+
+fn bounded(s: &str, limit: usize) -> String {
+    let mut text: String = s.chars().take(limit).collect();
     if text.len() < s.len() {
         text.push_str("...");
     }
@@ -203,6 +247,31 @@ pub fn report(shell: &Shell, text: &str, style: Style, inventory: bool) -> Strin
             )
         )
         .unwrap();
+    }
+    // Show the invoking command in preference to a wall of intermediate
+    // printf assignments. Standalone numeric decoding still warrants review.
+    let (heading, findings) = if plan.commands.is_empty() {
+        ("[CRITICAL] decoded numeric escapes:", &plan.escapes)
+    } else {
+        (
+            "[CRITICAL] found obfuscated/assembled command:",
+            &plan.commands,
+        )
+    };
+    for item in findings {
+        writeln!(
+            out,
+            "\n{}{}",
+            style.paint(Risk::Critical.color(), heading),
+            if item.conditional {
+                " [conditional]"
+            } else {
+                ""
+            }
+        )
+        .unwrap();
+        writeln!(out, "  obfuscated: {}", item.original).unwrap();
+        writeln!(out, "  deobfuscated: {}", item.decoded).unwrap();
     }
     if !plan.warnings.is_empty() {
         writeln!(out, "\n{}", style.paint("1;33", "Warnings")).unwrap();
