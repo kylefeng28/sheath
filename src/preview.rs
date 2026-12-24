@@ -15,6 +15,7 @@ pub fn preview(stages: &[Stage]) {
             Origin::Builtin => "builtin",
             Origin::System => "system",
             Origin::User => "user",
+            Origin::UserAlias => "user · alias (review required)",
             Origin::Untrusted => "WARNING: untrusted executable",
         };
         let role = stage
@@ -22,7 +23,7 @@ pub fn preview(stages: &[Stage]) {
             .as_ref()
             .map(|r| format!(" · {r}"))
             .unwrap_or_default();
-        let style = if stage.origin == Origin::Untrusted {
+        let style = if matches!(stage.origin, Origin::Untrusted | Origin::UserAlias) {
             yellow
         } else {
             cyan
@@ -94,7 +95,7 @@ pub fn preview(stages: &[Stage]) {
     {
         "requested"
     } else if stages.iter().any(|s| {
-        s.origin == Origin::Untrusted
+        matches!(s.origin, Origin::Untrusted | Origin::UserAlias)
             || s.access
                 .iter()
                 .any(|a| matches!(a.cap, Cap::RunCommand | Cap::RunScript | Cap::Unknown))
