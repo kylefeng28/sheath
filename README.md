@@ -3,11 +3,14 @@
 Run `cargo run` to start the REPL. The number in `sheath[0]> ` is the previous
 exit status. Type `exit` or press Ctrl-D to leave.
 
-**Automatic reads run in the macOS filesystem sandbox without prompting.**
+**Sheath uses [nono](https://github.com/nolabs-ai/nono) by default.**
+Automatic reads skip Sheath's approval prompt. The selected sandbox sets
+the actual permissions and may have its own prompts.
 At an approval prompt, `y` uses the same sandbox. Only uppercase `U` runs
 the pipeline with your normal user privileges.
 Use trusted input only. Piped input can supply its own approval.
 
+Press **Ctrl-X Ctrl-P** while editing to select a sandbox for this line.
 Try these lines individually. Answer `n` to preview an operation without running it.
 
 ```sh
@@ -62,7 +65,7 @@ Otherwise the prompt covers the whole pipeline.
 | Input | Result |
 |---|---|
 | Enter, `n`, `no` or unrecognized input | Cancel with status 130 |
-| `y` | Start a sandboxed worker on macOS |
+| `y` | Use the sandbox shown in the preview |
 | `U` | Run unsandboxed in the current session |
 
 Case matters. Lowercase `u` and uppercase `Y` cancel. A missing executable
@@ -85,20 +88,72 @@ such as `sed -i '' 's/x/y/g' file` or GNU awk's `-i inplace` prompts.
 These rules estimate effects from arguments. They cannot prove that a
 script is read-only and do not add support for flags absent from the utility.
 
-## macOS sandbox
+## Choosing the sandbox
 
-Sheath launches `/usr/bin/sandbox-exec -p <profile> <sheath> --sandbox-worker`.
-A separate local socket carries the reviewed Brush syntax tree. The worker opens
-redirects, runs builtins and starts all pipeline stages under the same profile.
-The worker inherits exported variables and the current working directory.
-After a standalone `cd` succeeds, Sheath updates the session's working
-directory. Other worker changes expire when the worker exits. Use `U`
-to persist a prompted `export` in the parent session.
+Install nono in a trusted directory on PATH. Use `nono profile list` to check
+available profiles. The bundled Git rule assumes you have a profile named
+`git`. For example, `git status` uses this command.
 
-The profile allows operations by default. `deny_read_write` blocks file reads
-and writes, while `deny_write` blocks writes only. Each entry covers the named
-path and its descendants. This sandbox permits network access. If Seatbelt
-cannot start, Sheath never retries unsandboxed. Automatic reads and `y` both fail when Seatbelt is unavailable.
+```sh
+nono run --silent -p git -- git status
+```
+
+**Ctrl-X Ctrl-P** opens a numbered menu without executing or discarding the line.
+
+1. **Default** uses your configured rules.
+2. **nono** asks for a profile and additional flags. Leave both blank to
+   request plain `nono run --silent`. For example, enter `--read "/some path"`
+   to pass two arguments. Quoting is supported. Variables and shell commands
+   aren't expanded. Omit the final `--` and program.
+3. **Seatbelt** selects the built-in macOS fallback.
+
+Ctrl-C cancels the menu. The original cursor position is restored. The
+choice applies to one submitted line, including its pipelines and conditional
+branches. Recalling a command from history uses the configured rules again.
+Menu responses stay out of history. Treat launcher arguments as trusted
+configuration because they can grant access and are visible to other processes.
+
+### Profile routing
+
+Put overrides in `~/.config/sheath/config.toml`. This example sets a default
+profile and gives Git its own profile.
+
+```toml
+default_sandbox = { type = "nono", profile = "default", args = ["--block-net"] }
+
+[[when]]
+tool = "git"
+sandbox = { type = "nono", profile = "git" }
+```
+
+A route replaces the entire default, including flags. You can also specify
+`{ type = "seatbelt" }`. The first matching sandbox rule and first matching
+approval rule are selected independently. A rule with just `tool` and
+`sandbox` preserves the existing approval checks. `tool` accepts a name or
+a list. A one-time menu choice takes priority over all rules.
+
+Simple external commands use separate argv entries after `--`. Builtins,
+redirects, pipelines and conditional tests launch a Sheath worker inside
+the chosen sandbox. A local socket on inherited descriptor 3 carries the
+reviewed syntax tree, leaving stdin available to the command. The worker
+opens redirects and starts every pipeline stage. The launcher must preserve
+that descriptor and permit the worker executable. If stages request different
+profiles, Sheath stops until you select one sandbox for the whole pipeline.
+Successful standalone `cd` updates the parent directory. Use `U` to persist
+a prompted `export` in the parent session.
+
+### Fallback behavior
+
+On macOS, when nono is absent from PATH and no explicit route was requested,
+Sheath announces the fallback and uses `/usr/bin/sandbox-exec`. Explicit
+nono selections and named profiles require nono. Unknown profiles, untrusted
+launchers and execution failures never trigger a retry under another sandbox.
+
+Only Seatbelt uses the `[sandbox]` filesystem lists below for enforcement.
+It allows operations by default, including network access. `deny_read_write`
+blocks file reads and writes, while `deny_write` blocks writes only. Entries
+cover the named path and descendants. Configure actual nono permissions
+in nono profiles. Sheath does not translate capability guesses into grants.
 
 ## Editing the policy
 
@@ -118,14 +173,14 @@ Lists extend the defaults. User rules come first, and a user role with an
 existing name replaces that role. A trusted directory identifies the origin
 of an executable. Unknown tools and same-directory aliases such as rustup
 proxies still require review. A sandbox read denial also marks the path
-as protected during review. The default sandbox protects Sheath's own
+as protected during review. The Seatbelt fallback protects Sheath's own
 config directory against writes.
 
 `SHEATH_POLICY=/path/to/profile.toml` selects a full replacement and skips
 the user overlay. Older replacement profiles without sandbox lists inherit
 the built-in sandbox. Invalid TOML stops startup. Only load trusted profiles.
 
-The first matching `[[when]]` rule wins. Put specific flags before general
+The first matching rule for each purpose wins. Put specific flags before general
 rules. Each rule selects one named role or a direct capability list.
 For example, this rule gives a tool the existing read role, skips a search
 pattern, and treats subsequent operands as paths.

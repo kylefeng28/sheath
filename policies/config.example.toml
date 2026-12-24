@@ -2,6 +2,13 @@
 ps1 = '\[\e[36m\]\u \w\[\e[0m\] sheath[$?]> '
 user_dirs = ["~/.cargo/bin"]
 
+# Optional defaults and per-tool routes. Keep top-level settings above [[when]].
+# default_sandbox = { type = "nono", profile = "default" }
+# [[when]]
+# tool = "git"
+# sandbox = { type = "nono", profile = "git", args = ["--block-net"] }
+
+# Additional restrictions for the macOS Seatbelt fallback.
 [sandbox]
 deny_read_write = ["~/Private"]
 deny_write = ["~/Projects/archive"]

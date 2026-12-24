@@ -122,3 +122,43 @@ sandbox = { type = "nono", profile = "other" }
     assert!(err.contains("conflicting sandbox profiles"), "{err}");
     assert!(args.is_empty());
 }
+
+#[test]
+fn named_profiles_never_downgrade_when_nono_is_missing() {
+    let f = Fixture::new("missing", "");
+    fs::remove_file(f.0.join("bin/nono")).unwrap();
+    let (out, err, _) = f.run("git status\n");
+    assert!(out.is_empty());
+    assert!(err.contains("nono missing from PATH"), "{err}");
+    assert!(!err.contains("using Seatbelt"));
+}
+
+#[test]
+fn startup_failure_does_not_select_an_else_branch() {
+    let f = Fixture::new("failed", "");
+    fs::write(f.0.join("bin/nono"), "#!/bin/sh\nexit 43\n").unwrap();
+    let (out, err, _) = f.run("if git status; then echo yes; else command echo wrong; fi\nU\n");
+    assert!(out.is_empty());
+    assert!(err.contains("worker failed to start"), "{err}");
+    assert!(!err.contains("[U] unsandboxed"));
+}
+
+#[test]
+fn default_route_and_specific_override_are_independent() {
+    let f = Fixture::new(
+        "default",
+        r#"
+default_sandbox = { type = "nono", profile = "restricted", args = ["--block-net"] }
+[[when]]
+tool = "git"
+sandbox = { type = "nono", profile = "my-git" }
+"#,
+    );
+    let (_, err, args) = f.run("ls\ngit status\n");
+    assert_eq!(
+        args,
+        "<run>\n<--silent>\n<-p>\n<restricted>\n<--block-net>\n<-->\n<ls>\n<run>\n<--silent>\n<-p>\n<my-git>\n<-->\n<git>\n<status>\n",
+        "{err}"
+    );
+    assert!(!err.contains("[y] sandbox"));
+}
