@@ -177,8 +177,8 @@ async fn run(
             plan::InspectError::Invalid(message) => (2, message),
         })?;
     if let Some(request) = unpipe::intercept(&stages) {
-        let source = request.map_err(|e| (126, e))?;
-        unpipe::review(policy, shell, approvals, source)
+        let request = request.map_err(|e| (126, e))?;
+        unpipe::review(policy, shell, approvals, request)
             .await
             .map_err(|e| (1, format!("unpipe: {e}")))?;
         if stages.len() > 1 {

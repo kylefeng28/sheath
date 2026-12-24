@@ -26,7 +26,7 @@ if false; then echo skipped; else echo selected; fi
 
 ```sh
 unpipe https://claude.ai/install.sh
-unpipe ./installer.sh
+unpipe --inventory ./installer.sh
 ```
 
 Sheath intercepts `curl -fsSL https://claude.ai/install.sh | sh` before
@@ -45,14 +45,19 @@ after review. Use standalone `unpipe` for an ordinary review command.
 - The most recent source and SHA-1 for each URL or local path live in
   `~/.cache/sheath/unpipe/`. These private files contain plaintext.
   Sheath compares the actual bytes. A matching SHA-1 provides no assurance
-  of authenticity. On change, type `y` for a unified diff or Enter to skip.
+  of authenticity. On first review in a terminal, type `y` to see the numbered script.
+  On change, type `y` for a unified diff or Enter to skip.
   The baseline is the last review, regardless of whether the script ran elsewhere.
 - The report separates script messages from possible actions. Brush parses
-  functions, conditional branches, pipelines and command substitutions without
-  executing them. Actions are grouped by first occurrence. Counts refer to
-  occurrences in the source. Host information is descriptive. The analyzer
-  does not resolve runtime values, select host-specific branches or inspect
-  downloaded payloads. A low rating does not guarantee safety.
+  the script without running it. The analyzer follows function calls, tracks
+  working directories and uses host information for simple `uname` probes.
+  It folds common `jq` and `sed` filters into the actions that use their
+  results. In-place edits and potentially executable filters stay visible.
+  `⟦name⟧` marks a runtime value. Checksum comparisons show the inferred
+  origins of the expected value and file when available. No payloads are
+  fetched or verified. Counts describe possible actions, including unresolved
+  branches. Use `--inventory` to list inferred paths. Complex expressions,
+  loops and dynamic code can hide behavior. A low rating cannot guarantee safety.
 - Green, yellow and red labels indicate increasing risk. A critical banner
   flags bidirectional, invisible or control characters, including in comments.
   Untrusted characters are escaped before coloring. Set `NO_COLOR=1` or

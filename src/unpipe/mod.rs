@@ -131,10 +131,25 @@ fn compare(editor: &mut DefaultEditor, key: &str, text: &str, style: Style) {
     eprintln!("  Script   SHA-1 {sha1}");
     match snapshot(key, &sha1, text) {
         Err(e) => eprintln!("  ! cache unavailable: {e}"),
-        Ok(None) => eprintln!(
-            "  History  {}",
-            style.paint("36", "First review · no previous snapshot")
-        ),
+        Ok(None) => {
+            eprintln!(
+                "  History  {}",
+                style.paint("36", "First review · no previous snapshot")
+            );
+            if io::stdin().is_terminal() && io::stderr().is_terminal() {
+                let prompt = format!(
+                    "Show the script ({} lines) before going on? [y/N] ",
+                    text.lines().count()
+                );
+                if matches!(editor.readline(&prompt), Ok(answer) if matches!(answer.trim(), "y" | "yes"))
+                {
+                    for (index, line) in text.split_terminator('\n').enumerate() {
+                        let number = style.paint("2", &format!("{:>5} │", index + 1));
+                        eprintln!("{number} {}", visible(line));
+                    }
+                }
+            }
+        }
         Ok(Some(old)) if old == text => eprintln!(
             "  History  {}",
             style.paint("32", "Unchanged since last review")
@@ -246,15 +261,30 @@ fn curl_url(stage: &Stage) -> Option<&str> {
     url
 }
 
-pub fn intercept(stages: &[Stage]) -> Option<Result<&str, String>> {
+pub struct Request<'a> {
+    source: &'a str,
+    inventory: bool,
+}
+
+pub fn intercept(stages: &[Stage]) -> Option<Result<Request<'_>, String>> {
     let redirected = stages.iter().any(|s| s.access.iter().any(|a| a.redirect));
     if stages.iter().any(|s| s.name == "unpipe") {
         return Some(match stages {
             [stage] if !stage.sensitive.is_empty() => {
                 Err("unpipe refuses sensitive variable expansion".into())
             }
-            [stage] if stage.args.len() == 1 && !redirected => Ok(&stage.args[0]),
-            _ => Err("usage: unpipe URL_OR_FILE (standalone only)".into()),
+            [stage] if !redirected => match stage.args.as_slice() {
+                [source] if source != "--inventory" => Ok(Request {
+                    source,
+                    inventory: false,
+                }),
+                [flag, source] if flag == "--inventory" => Ok(Request {
+                    source,
+                    inventory: true,
+                }),
+                _ => Err("usage: unpipe [--inventory] URL_OR_FILE".into()),
+            },
+            _ => Err("unpipe requires a standalone command".into()),
         });
     }
     if !stages.iter().skip(1).any(shell_sink) {
@@ -267,7 +297,10 @@ pub fn intercept(stages: &[Stage]) -> Option<Result<&str, String>> {
         && basename(&source.name) == "curl"
         && let Some(url) = curl_url(source)
     {
-        return Some(Ok(url));
+        return Some(Ok(Request {
+            source: url,
+            inventory: false,
+        }));
     }
     Some(Err(
         "producer was not run. Review the source with unpipe URL or unpipe FILE".into(),
@@ -278,7 +311,7 @@ pub async fn review(
     policy: &Policy,
     shell: &Shell,
     editor: &mut DefaultEditor,
-    source: &str,
+    Request { source, inventory }: Request<'_>,
 ) -> Result<(), String> {
     let style = Style::stderr();
     eprintln!(
@@ -315,7 +348,7 @@ pub async fn review(
     }
     let text = std::str::from_utf8(&bytes).map_err(|_| "script is not UTF-8")?;
     compare(editor, &key, text, style);
-    eprintln!("{}", analysis::report(shell, text, style));
+    eprintln!("{}", analysis::report(shell, text, style, inventory));
     Ok(())
 }
 
