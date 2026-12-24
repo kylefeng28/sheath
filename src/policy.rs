@@ -61,8 +61,8 @@ pub struct Stage {
 }
 
 impl Stage {
-    pub fn needs_confirmation(&self) -> bool {
-        if self.always_prompt || self.backend.is_some() {
+    pub fn needs_confirmation(&self, sandboxed: bool) -> bool {
+        if self.always_prompt || (sandboxed && self.backend.is_some()) {
             return self.always_prompt;
         }
         matches!(self.origin, Origin::Untrusted | Origin::UserAlias)

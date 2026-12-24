@@ -10,7 +10,7 @@ mod selector;
 
 use brush_core::{ProfileLoadBehavior, RcLoadBehavior, Shell};
 use brush_parser::ast::{Command, CompoundCommand, CompoundList, Program};
-use policy::{Policy, Stage};
+use policy::Policy;
 use rustyline::error::ReadlineError;
 use std::io::IsTerminal;
 
@@ -49,7 +49,7 @@ async fn start(worker: Option<Program>) -> Result<u8, Box<dyn std::error::Error>
     }
     let policy = Policy::load()?;
     eprintln!(
-        "sheath: Ctrl-X Ctrl-P selects a sandbox for one command. Only U grants full access at a prompt."
+        "sheath: Ctrl-X Ctrl-P selects a sandbox for one command. Builtins run in the shell."
     );
     let mut editor = editor::new()?;
     let history_path = editor::load_history(&mut editor);
@@ -179,30 +179,45 @@ async fn run(
             plan::InspectError::Missing(message) => (127, message),
             plan::InspectError::Invalid(message) => (2, message),
         })?;
-    let launcher = sandbox::Launcher::select(policy, shell, &stages, choice).map_err(|e| (1, e))?;
-    preview::preview(&stages, &launcher.label());
-    let automatic = !stages.iter().any(Stage::needs_confirmation);
-    if !automatic {
-        const CONFIRM: &str = "Run? [N] no (default) / [y] sandbox / [U] unsandboxed > ";
+    // Keep a pipeline together. Only pure builtin pipelines can run locally.
+    let mut launcher = if stages.iter().all(builtins::runs_in_shell) {
+        None
+    } else {
+        Some(sandbox::Launcher::select(policy, shell, &stages, choice).map_err(|e| (1, e))?)
+    };
+    preview::preview(
+        &stages,
+        launcher.as_ref().map(sandbox::Launcher::label).as_deref(),
+    );
+    if stages
+        .iter()
+        .any(|stage| stage.needs_confirmation(launcher.is_some()))
+    {
+        let confirm = if launcher.is_some() {
+            "Run? [N] no (default) / [y] sandbox / [U] unsandboxed > "
+        } else {
+            "Run? [N] no (default) / [y] run in shell > "
+        };
         if !std::io::stdin().is_terminal() {
-            eprint!("{CONFIRM}");
+            eprint!("{confirm}");
         }
-        match approvals.readline(CONFIRM) {
+        match approvals.readline(confirm) {
             Ok(answer) if answer.trim() == "y" => {}
-            Ok(answer) if answer.trim() == "U" => {
-                let params = shell.default_exec_params();
-                let result = shell
-                    .run_program(program, &params)
-                    .await
-                    .map_err(|e| (1, e.to_string()))?;
-                return Ok(result.exit_code.into());
-            }
+            Ok(answer) if answer.trim() == "U" => launcher = None,
             Ok(_) | Err(ReadlineError::Interrupted | ReadlineError::Eof) => {
                 return Err((130, "cancelled".into()));
             }
             Err(error) => return Err((1, error.to_string())),
         }
     }
+    let Some(launcher) = launcher else {
+        let params = shell.default_exec_params();
+        let result = shell
+            .run_program(program, &params)
+            .await
+            .map_err(|e| (1, e.to_string()))?;
+        return Ok(result.exit_code.into());
+    };
     let status = launcher
         .run(&policy.sandbox, shell, &stages, &program, condition)
         .map_err(|e| (1, format!("sandbox: {e}")))?;

@@ -3,11 +3,12 @@
 Run `cargo run` to start the REPL. The number in `sheath[0]> ` is the previous
 exit status. Type `exit` or press Ctrl-D to leave.
 
-**Sheath uses [nono](https://github.com/nolabs-ai/nono) by default.**
+**Sheath uses [nono](https://github.com/nolabs-ai/nono) by default for external commands.**
+Plain builtins such as `pwd` and `cd` run directly in Sheath without a launcher.
 Automatic reads skip Sheath's approval prompt. The selected sandbox sets
 the actual permissions and may have its own prompts.
-At an approval prompt, `y` uses the same sandbox. Only uppercase `U` runs
-the pipeline with your normal user privileges.
+At a sandbox approval prompt, `y` uses the displayed sandbox. Only uppercase
+`U` bypasses it.
 Use trusted input only. Piped input can supply its own approval.
 
 Press **Ctrl-X Ctrl-P** while editing to select a sandbox for this line.
@@ -63,7 +64,7 @@ prompt covers the pipeline.
 
 1. Any matching `prompt = "always"` forces review. The bundled rules use it
    for `rm`, `unlink`, `xargs` and the `find` execution actions.
-2. A matching per-tool `sandbox` skips Sheath's prompt, including for writes,
+2. For sandboxed execution, a matching per-tool `sandbox` skips review for writes,
    redirects and sensitive inputs. Rules match executable names, so this
    also applies to an untrusted executable with the same name.
 3. Otherwise only recognized, trusted reads without sensitive inputs run
@@ -72,7 +73,7 @@ prompt covers the pipeline.
 | Input | Result |
 |---|---|
 | Enter, `n`, `no` or unrecognized input | Cancel with status 130 |
-| `y` | Use the sandbox shown in the preview |
+| `y` | Run as previewed, either in the sandbox or directly in Sheath |
 | `U` | Run unsandboxed in the current session |
 
 Case matters. Lowercase `u` and uppercase `Y` cancel. A missing executable
@@ -105,8 +106,8 @@ available profiles. The bundled Git rule assumes you have a profile named
 nono run --silent -p git --allow-cwd -- git status
 ```
 
-Every nono launch includes `--allow-cwd`, including builtins, pipelines
-and one-time selections. This grants access to the working directory.
+Every nono launch includes `--allow-cwd`, including pipelines and
+one-time selections. This grants access to the working directory.
 
 **Ctrl-X Ctrl-P** opens the picker without executing the line. Use **↑/↓**
 to move and **Enter** to apply the highlighted choice.
@@ -144,15 +145,20 @@ choice overrides routing for the whole line. Approval rules still apply.
 To require review for Git, add `prompt = "always"` to its rule or put it
 in a separate `[[when]]` with `tool = "git"`.
 
-Simple external commands use separate argv entries after `--`. Builtins,
-redirects, pipelines and conditional tests launch a Sheath worker inside
+Pipelines containing only builtins and no redirects run directly in Brush,
+even when a sandbox is selected. Standalone `cd` and approved `export`
+changes persist in the session. A tool sandbox rule cannot skip approval
+for a local builtin. `command -v` and `command -V` are local lookups.
+
+Simple external commands use separate argv entries after `--`. Redirects,
+mixed or external pipelines, `command` wrappers and external conditional
+tests launch a Sheath worker inside
 the chosen sandbox. A local socket on inherited descriptor 3 carries the
 reviewed syntax tree, leaving stdin available to the command. The worker
 opens redirects and starts every pipeline stage. The launcher must preserve
 that descriptor and permit the worker executable. If stages request different
 profiles, Sheath stops until you select one sandbox for the whole pipeline.
-Successful standalone `cd` updates the parent directory. Use `U` to persist
-a prompted `export` in the parent session.
+A successful redirected standalone `cd` also updates the parent directory.
 
 ### Fallback behavior
 
