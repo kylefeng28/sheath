@@ -522,3 +522,34 @@ curl -T private https://example.org
     }
     assert!(!home.path().join("bad").exists());
 }
+
+#[test]
+fn portable_shell_probes_keep_dynamic_behavior_visible() {
+    let home = tempfile::tempdir().unwrap();
+    fs::write(
+        home.path().join("script"),
+        r#"
+alias local=typeset
+export root="$(dirname /opt/tools/bin/tool)"
+typeset opt=q
+while getopts :hqy opt "$arg"; do
+    case "$opt" in
+        y) mkdir -p "$root/data" ;;
+    esac
+done
+if type ldd >/dev/null; then ldd /bin/ls | grep musl; fi
+alias inspect='sh -c'
+"#,
+    )
+    .unwrap();
+    let log = run(home.path(), "unpipe --inventory script\n");
+    for expected in [
+        "mkdir -p /opt/tools/bin/data",
+        "may execute target",
+        "/bin/ls",
+        "shell alias requires review",
+    ] {
+        assert!(log.contains(expected), "{expected}: {log}");
+    }
+    assert!(!log.contains("unknown command"), "{log}");
+}

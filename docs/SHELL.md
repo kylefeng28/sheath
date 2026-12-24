@@ -55,7 +55,8 @@ after review. Use standalone `unpipe` for an ordinary review command.
   string-only `printf` formats and tracks global and local variables. Common
   `fold`, `awk`, `jq` and `sed` filters feed later actions. Programs with
   possible shell or file effects stay visible for review. The report shows
-  archive extraction, copies, moves and symlink targets. It tracks `shift`, `basename` and symbolic `mktemp -d` paths such
+  archive extraction, copies, moves and symlink targets.
+  It tracks `shift`, `dirname`, `basename` and symbolic `mktemp -d` paths such
   as `$UNPIPE_TMP/tmp1` without creating directories. Read-only `date`,
   `stat`, `find`, `ps` and `kill -0` probes stay out of the action list.
   Clock changes, signals, destructive searches and redirects stay visible.

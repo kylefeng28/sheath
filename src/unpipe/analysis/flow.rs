@@ -595,6 +595,8 @@ impl Walker<'_> {
             .map(|w| self.word(&w.value, ctx).text)
             .unwrap_or_default();
         let name = command.rsplit('/').next().unwrap_or_default();
+        let declaration = matches!(name, "local" | "declare" | "typeset");
+        let assigns = declaration || matches!(name, "export" | "readonly");
         let mut values = vec![];
         let mut dest = None;
         let mut redirected = false;
@@ -609,7 +611,7 @@ impl Walker<'_> {
         {
             match part {
                 Item::Word(w) | Item::AssignmentWord(_, w) => {
-                    if matches!(name, "local" | "declare") && !w.value.starts_with('-') {
+                    if declaration && !w.value.starts_with('-') {
                         self.scope
                             .locals
                             .insert(w.value.split('=').next().unwrap().into());
@@ -617,16 +619,13 @@ impl Walker<'_> {
                     if index < prefix_len
                         && !command.is_empty()
                         && matches!(part, Item::AssignmentWord(..))
-                        && !matches!(name, "local" | "export" | "readonly" | "declare")
+                        && !assigns
                     {
                         // Prefix assignments can contain substitutions but are not argv.
                         self.word(&w.value, ctx);
                     } else if w.value == "\"$@\"" || w.value == "$@" {
                         values.extend(self.scope.args.iter().cloned());
-                    } else if command.is_empty()
-                        || matches!(name, "local" | "export" | "readonly" | "declare")
-                            && w.value.contains('=')
-                    {
+                    } else if command.is_empty() || assigns && w.value.contains('=') {
                         self.assign(&w.value, ctx);
                     } else {
                         values.push(self.word(&w.value, ctx));
@@ -722,6 +721,30 @@ impl Walker<'_> {
             }
             "shift" => return self.shift(a),
             "basename" => return posix::basename(a),
+            "dirname" if matches!(a, [_] | ["--", _]) && !last.contains('⟦') => {
+                let path = last.trim_end_matches('/');
+                let dir = match path.rsplit_once('/') {
+                    Some((parent, _)) => parent.trim_end_matches('/'),
+                    None if last.starts_with('/') => "/",
+                    None => ".",
+                };
+                return Output::data(Value::literal(if dir.is_empty() { "/" } else { dir }));
+            }
+            "getopts" if a.len() >= 2 => {
+                for key in [a[1], "OPTARG", "OPTIND"] {
+                    self.scope.vars.insert(key.into(), Value::unknown(key));
+                }
+                return Output::default();
+            }
+            "type" => return Output::data(Value::unknown("runtime")),
+            "alias" if a == ["local=typeset"] => return Output::default(),
+            "alias" | "unalias" => (High, "shell alias requires review"),
+            "ldd" => {
+                for file in a.iter().filter(|word| !word.starts_with('-')) {
+                    self.plan.reads.insert(self.scope.path(file));
+                }
+                (High, "inspect shared libraries (may execute target)")
+            }
             "mktemp" => return self.mktemp(a, ctx),
             "find" => return self.find(&args, ctx),
             "stat" => return self.stat(a),
@@ -778,6 +801,7 @@ impl Walker<'_> {
             {
                 return Output::default();
             }
+            "export" | "declare" | "typeset" => return Output::default(),
             "" | "local" | "readonly" | "exit" | "continue" | "break" | "sleep" | "set" | ":" => {
                 return Output::default();
             }
