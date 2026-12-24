@@ -77,6 +77,7 @@ pub struct Sandbox {
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Policy {
+    pub ps1: Option<String>,
     pub sandbox: Sandbox,
     system_dirs: Vec<PathBuf>,
     user_dirs: Vec<PathBuf>,
@@ -210,6 +211,7 @@ impl Policy {
                 .map_err(|e| e.to_string())?
                 .sandbox;
         }
+        policy.ps1 = user.ps1.or(policy.ps1);
         policy.system_dirs.extend(user.system_dirs);
         policy.user_dirs.extend(user.user_dirs);
         policy.user_link_roots.extend(user.user_link_roots);

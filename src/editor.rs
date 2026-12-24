@@ -1,10 +1,13 @@
-use std::{collections::BTreeSet, env, fs, os::unix::fs::PermissionsExt, path::PathBuf};
+use std::{
+    borrow::Cow, collections::BTreeSet, env, fs, io::IsTerminal, os::unix::fs::PermissionsExt,
+    path::PathBuf,
+};
 
 use rustyline::{
     Config, Context, EditMode, Helper, Result,
     completion::{Completer, FilenameCompleter, Pair, Quote, escape, extract_word, unescape},
-    highlight::Highlighter,
-    hint::Hinter,
+    highlight::{CmdKind, Highlighter},
+    hint::{Hinter, HistoryHinter},
     history::DefaultHistory,
     validate::Validator,
 };
@@ -16,10 +19,37 @@ pub struct Completion {
 }
 
 impl Helper for Completion {}
-impl Highlighter for Completion {}
+impl Highlighter for Completion {
+    fn highlight<'l>(&self, line: &'l str, _: usize) -> Cow<'l, str> {
+        let input = line.trim_start();
+        let end = input.find(boundary).unwrap_or(input.len());
+        let name = &input[..end];
+        if name.is_empty() || name.starts_with('#') {
+            return Cow::Borrowed(line);
+        }
+        let valid = self.valid_command(name);
+        let color = if valid { 32 } else { 31 };
+        Cow::Owned(format!(
+            "{}\x1b[{color}m{name}\x1b[0m{}",
+            &line[..line.len() - input.len()],
+            &input[end..]
+        ))
+    }
+
+    fn highlight_char(&self, _: &str, _: usize, _: CmdKind) -> bool {
+        true
+    }
+
+    fn highlight_hint<'h>(&self, hint: &'h str) -> Cow<'h, str> {
+        Cow::Owned(format!("\x1b[90m{hint}\x1b[0m"))
+    }
+}
 impl Validator for Completion {}
 impl Hinter for Completion {
     type Hint = String;
+    fn hint(&self, line: &str, pos: usize, ctx: &Context<'_>) -> Option<String> {
+        HistoryHinter::new().hint(line, pos, ctx)
+    }
 }
 
 fn boundary(c: char) -> bool {
@@ -27,6 +57,17 @@ fn boundary(c: char) -> bool {
 }
 
 impl Completion {
+    fn valid_command(&self, word: &str) -> bool {
+        if crate::builtins::NAMES.contains(&word) || matches!(word, "exit" | "if" | "!!") {
+            return true;
+        }
+        let expanded = word
+            .strip_prefix("~/")
+            .and_then(|s| self.home.as_ref().map(|home| home.join(s)));
+        let name = expanded.as_deref().and_then(|p| p.to_str()).unwrap_or(word);
+        crate::plan::resolve(std::path::Path::new("."), &self.path, name).is_some()
+    }
+
     fn paths(&self, line: &str, pos: usize) -> Result<(usize, Vec<Pair>)> {
         let (start, token) = extract_word(line, pos, Some('\\'), boundary);
         let Some((directory, fragment)) = token.rsplit_once('/') else {
@@ -121,8 +162,41 @@ impl Completer for Completion {
 
 pub type Editor = rustyline::Editor<Completion, DefaultHistory>;
 
+pub fn load_history(editor: &mut Editor) -> Option<PathBuf> {
+    if !std::io::stdin().is_terminal() {
+        return None;
+    }
+    let file = PathBuf::from(env::var_os("HOME")?).join(".sheath_history");
+    if !file.is_absolute() {
+        return None;
+    }
+    match file.symlink_metadata() {
+        Ok(meta) if !meta.is_file() => {
+            eprintln!("sheath: refusing non-regular history file {file:?}");
+            return None;
+        }
+        Ok(_) => {
+            if let Err(error) = editor.load_history(&file) {
+                eprintln!("sheath: history: {error}");
+                return None;
+            }
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => {
+            eprintln!("sheath: history: {error}");
+            return None;
+        }
+    }
+    Some(file)
+}
+
 pub fn new() -> Result<Editor> {
-    let config = Config::builder().edit_mode(EditMode::Emacs).build();
+    let config = Config::builder()
+        .edit_mode(EditMode::Emacs)
+        .max_history_size(5000)?
+        .history_ignore_space(true)
+        .history_ignore_dups(true)?
+        .build();
     let mut editor = Editor::with_config(config)?;
     editor.set_helper(Some(Completion {
         files: FilenameCompleter::new(),
@@ -178,5 +252,46 @@ mod tests {
             assert!(choices.iter().any(|c| c.replacement == "editor.rs"));
             assert!(!choices.iter().any(|c| c.replacement == "Cargo.toml"));
         }
+    }
+
+    #[test]
+    fn hints_and_first_word_colors() {
+        let mut editor = new().unwrap();
+        editor.add_history_entry("echo remembered").unwrap();
+        let helper = editor.helper().unwrap();
+        let ctx = Context::new(editor.history());
+        let hint = helper.hint("echo r", 6, &ctx).unwrap();
+        assert_eq!(hint, "emembered");
+        assert_eq!(helper.highlight_hint(&hint), "\x1b[90memembered\x1b[0m");
+        assert!(helper.hint("echo r", 1, &ctx).is_none());
+        for name in ["cd", "ls", "/bin/ls"] {
+            assert!(helper.valid_command(name));
+        }
+        assert_eq!(
+            helper.highlight("  echo arg", 4),
+            "  \x1b[32mecho\x1b[0m arg"
+        );
+        assert_eq!(
+            helper.highlight("./Cargo.toml", 4),
+            "\x1b[31m./Cargo.toml\x1b[0m"
+        );
+    }
+
+    #[test]
+    fn history_round_trip_ignores_private_lines() {
+        let dir = env::temp_dir().join(format!("sheath-history-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join(".sheath_history");
+        let mut editor = new().unwrap();
+        assert!(editor.add_history_entry("ls -la").unwrap());
+        assert!(!editor.add_history_entry("ls -la").unwrap());
+        assert!(!editor.add_history_entry(" hidden").unwrap());
+        editor.append_history(&path).unwrap();
+        let mut next = new().unwrap();
+        next.load_history(&path).unwrap();
+        assert_eq!(next.history().iter().next_back().unwrap(), "ls -la");
+        assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o077, 0);
+        fs::remove_file(path).unwrap();
+        fs::remove_dir(dir).unwrap();
     }
 }

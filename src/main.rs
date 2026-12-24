@@ -4,6 +4,7 @@ mod operands;
 mod plan;
 mod policy;
 mod preview;
+mod prompt;
 mod sandbox;
 
 use brush_core::{ProfileLoadBehavior, RcLoadBehavior, Shell};
@@ -48,6 +49,8 @@ async fn start(worker: Option<Program>) -> Result<u8, Box<dyn std::error::Error>
     let policy = Policy::load()?;
     eprintln!("sheath: automatic reads use Seatbelt. Only U grants full access at a prompt.");
     let mut editor = editor::new()?;
+    let history_path = editor::load_history(&mut editor);
+    let mut approvals = rustyline::DefaultEditor::new()?;
     let mut status: u8 = 0;
     loop {
         if let Some(helper) = editor.helper_mut() {
@@ -61,7 +64,7 @@ async fn start(worker: Option<Program>) -> Result<u8, Box<dyn std::error::Error>
                 .unwrap_or_default()
                 .into_owned();
         }
-        let line = match editor.readline(&format!("sheath[{status}]> ")) {
+        let line = match editor.readline(&prompt::render(&shell, policy.ps1.as_deref(), status)) {
             Ok(line) => line,
             Err(ReadlineError::Interrupted) => {
                 status = 130;
@@ -75,7 +78,24 @@ async fn start(worker: Option<Program>) -> Result<u8, Box<dyn std::error::Error>
             "exit" => break,
             _ => {}
         }
-        editor.add_history_entry(line.as_str())?;
+        let line = if line.trim() == "!!" {
+            let Some(last) = editor.history().iter().next_back() else {
+                eprintln!("sheath: no previous command");
+                status = 1;
+                continue;
+            };
+            eprintln!("{last}");
+            last.to_owned()
+        } else {
+            line
+        };
+        if line.split_whitespace().next() != Some("export")
+            && editor.add_history_entry(line.as_str())?
+            && let Some(path) = &history_path
+            && let Err(error) = editor.append_history(path)
+        {
+            eprintln!("sheath: history: {error}");
+        }
         shell.set_last_exit_status(status);
         let program = match shell.parse_string(line) {
             Ok(program) => program,
@@ -88,7 +108,7 @@ async fn start(worker: Option<Program>) -> Result<u8, Box<dyn std::error::Error>
         if program.complete_commands.is_empty() {
             continue;
         }
-        status = match run(&policy, &mut shell, &mut editor, program).await {
+        status = match run(&policy, &mut shell, &mut approvals, program).await {
             Ok(code) => code,
             Err((code, message)) => {
                 eprintln!("sheath: {message}");
@@ -108,7 +128,7 @@ async fn start(worker: Option<Program>) -> Result<u8, Box<dyn std::error::Error>
 async fn run(
     policy: &Policy,
     shell: &mut Shell,
-    editor: &mut editor::Editor,
+    approvals: &mut rustyline::DefaultEditor,
     mut program: Program,
 ) -> Result<u8, (u8, String)> {
     let pipeline = plan::pipeline(&mut program).map_err(|e| (2, e))?;
@@ -117,16 +137,16 @@ async fn run(
             complete_commands: vec![list.clone()],
         };
         eprintln!("  shell syntax · if");
-        if Box::pin(run(policy, shell, editor, sub(&branch.condition))).await? == 0 {
-            return Box::pin(run(policy, shell, editor, sub(&branch.then))).await;
+        if Box::pin(run(policy, shell, approvals, sub(&branch.condition))).await? == 0 {
+            return Box::pin(run(policy, shell, approvals, sub(&branch.then))).await;
         }
         for clause in branch.elses.iter().flatten() {
             if let Some(condition) = &clause.condition
-                && Box::pin(run(policy, shell, editor, sub(condition))).await? != 0
+                && Box::pin(run(policy, shell, approvals, sub(condition))).await? != 0
             {
                 continue;
             }
-            return Box::pin(run(policy, shell, editor, sub(&clause.body))).await;
+            return Box::pin(run(policy, shell, approvals, sub(&clause.body))).await;
         }
         return Ok(0);
     }
@@ -144,7 +164,7 @@ async fn run(
         if !std::io::stdin().is_terminal() {
             eprint!("{CONFIRM}");
         }
-        match editor.readline(CONFIRM) {
+        match approvals.readline(CONFIRM) {
             Ok(answer) if answer.trim() == "y" => {}
             Ok(answer) if answer.trim() == "U" => {
                 let params = shell.default_exec_params();

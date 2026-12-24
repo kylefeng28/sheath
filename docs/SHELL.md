@@ -18,6 +18,37 @@ find . -exec echo {} \;
 if false; then echo skipped; else echo selected; fi
 ```
 
+## Editing and shortcuts
+
+| Input | Action |
+|---|---|
+| `cd`, `cd ..`, `cd -` | Go home, go up one directory, or switch to the previous directory and print it. |
+| `~+`, `~-`, `$?` | Expand the current directory, previous directory, or last exit status. |
+| `!!` | Repeat the last recorded command through normal permission review. |
+| Tab, Right Arrow | Complete a path or command, or accept the gray history suggestion at the end of the line. |
+| Ctrl-P/N, Ctrl-R, Ctrl-B/F, Ctrl-L | Browse history, search history, move the cursor, or clear the screen. |
+
+A green first word indicates a builtin or executable. Red means lookup
+failed. Colors indicate availability only. The permission preview still
+determines whether approval is needed.
+
+Interactive commands are saved immediately to `~/.sheath_history` (up to
+5,000 entries). Start a line with a space to keep it out of history.
+Approval responses, commands starting with `export`, and consecutive duplicates
+are excluded. Other commands, including cancelled ones, can contain secrets.
+
+To customize the prompt, set `ps1` at the top of `~/.config/sheath/config.toml`,
+before any section headings. An exported `PS1` takes precedence.
+
+```toml
+ps1 = '\[\e[36m\]\u@\h \w\[\e[0m\] sheath[$?]> '
+```
+
+This shows the user, short hostname and directory in cyan, followed by
+the previous exit status. Use `\H` for the full hostname and `\W` for just
+the directory name. Other supported escapes include `\s`, `\n`, `\$` and
+ANSI styles like `\e[1;32m`. Prompt text never runs shell commands.
+
 ## Reviewing a command
 
 Sheath prints the preview on stderr, between horizontal rules. It uses cyan
@@ -46,15 +77,23 @@ stops the pipeline with status 127.
   as `python3` can execute scripts. Both require approval. Sheath doesn't
   inspect the child commands or script contents.
 
+Common reads include `df -h`, `man ls`, `less` with a file or stdin, and
+`find src -name '*.rs'`. Quote patterns to pass them literally. Search
+actions that execute commands, delete files, or write output files prompt.
+Ordinary inline `sed` and `awk` filters run automatically. In-place editing
+such as `sed -i '' 's/x/y/g' file` or GNU awk's `-i inplace` prompts.
+These rules estimate effects from arguments. They cannot prove that a
+script is read-only and do not add support for flags absent from the utility.
+
 ## macOS sandbox
 
 Sheath launches `/usr/bin/sandbox-exec -p <profile> <sheath> --sandbox-worker`.
 A separate local socket carries the reviewed Brush syntax tree. The worker opens
 redirects, runs builtins and starts all pipeline stages under the same profile.
 The worker inherits exported variables and the current working directory.
-After an automatic standalone `cd` succeeds, Sheath updates the session's
-working directory. Changes in a prompted worker expire when it exits.
-Use `U` if a prompted builtin needs to change the parent session.
+After a standalone `cd` succeeds, Sheath updates the session's working
+directory. Other worker changes expire when the worker exits. Use `U`
+to persist a prompted `export` in the parent session.
 
 The profile allows operations by default. `deny_read_write` blocks file reads
 and writes, while `deny_write` blocks writes only. Each entry covers the named
@@ -104,7 +143,7 @@ skip = 1
 | `system_dirs`, `user_dirs` | Exact trusted executable directories. Symlinks leaving the directory require review unless a user link resolves under `user_link_roots`, such as Homebrew's Cellar. |
 | `protected`, `safe_env` | Direct access under a protected path prompts even for reads. Expanding an unlisted variable prompts and hides argument and target values in the preview. |
 | `any_arg`, `first_only` | Match exact arguments, optionally just the first one. |
-| `flags`, `long_flags` | Allowed short flag letters and long options without values. Unsupported options prompt. Omitting `flags` applies capabilities to the whole command without inferring paths. |
+| `flags`, `long_flags` | Short flag letters and long options. List short flags taking arguments in `value_flags`. Use `syntax` for specialized `find`, `sed`, `awk` or `date` parsing. |
 | `skip`, `default_path`, `destination` | Skip leading operands, infer a missing path, or apply separate capabilities to the last operand. |
 
 Use `read_meta` for metadata, `read_dir` for listings and `read_file` for file
@@ -129,10 +168,6 @@ Brush expands `~`, `~/dir`, `$NAME` and `${NAME}` before review. Double quotes
 preserve spaces and single quotes keep text literal. Redirects must expand
 to one path. Command substitution, arithmetic, globs, background jobs and
 general command lists remain unsupported.
-
-Tab completes commands and filenames. Ctrl-B/F moves backward/forward,
-Ctrl-P/N walks session history, Ctrl-L clears the screen, and Ctrl-C cancels
-input. Approval answers are excluded from history.
 
 Run `cargo test` for policy and REPL tests. To test live Seatbelt enforcement
 in a macOS terminal that permits `sandbox_apply`, run
