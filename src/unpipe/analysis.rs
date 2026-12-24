@@ -1,14 +1,8 @@
 //! Walk syntax only. Never ask Brush to evaluate an installer word.
-use brush_core::Shell;
-use brush_parser::{
-    ast::{
-        Command, CommandPrefixOrSuffixItem as Item, CompoundCommand as Block, CompoundList,
-        IoFileRedirectKind as Kind, IoFileRedirectTarget as Target, IoRedirect, SimpleCommand,
-    },
-    word::{self, WordPiece, WordPieceWithSource},
-};
-
+mod flow;
 use super::{Style, visible};
+use brush_core::Shell;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 enum Risk {
@@ -44,13 +38,20 @@ struct Step {
     label: &'static str,
     text: String,
     conditional: bool,
+    details: Vec<String>,
 }
 
 #[derive(Default)]
 struct Plan {
     messages: Vec<String>,
     actions: Vec<(Step, usize)>,
-    functions: std::collections::BTreeSet<String>,
+    requests: BTreeMap<String, usize>,
+    reads: BTreeSet<String>,
+    writes: BTreeSet<String>,
+    removes: BTreeSet<String>,
+    dirs: BTreeSet<String>,
+    modifies: BTreeSet<String>,
+    executables: BTreeSet<String>,
     warnings: Vec<String>,
     risk: Option<Risk>,
 }
@@ -65,6 +66,17 @@ impl Plan {
     }
 
     fn action(&mut self, risk: Risk, label: &'static str, text: &str, conditional: bool) {
+        self.detailed(risk, label, text, conditional, vec![]);
+    }
+
+    fn detailed(
+        &mut self,
+        risk: Risk,
+        label: &'static str,
+        text: &str,
+        conditional: bool,
+        details: Vec<String>,
+    ) {
         self.risk = self.risk.max(Some(risk));
         if self.actions.len() >= 250 {
             self.warn("Action display truncated after 250 entries");
@@ -75,6 +87,7 @@ impl Plan {
             label,
             text: excerpt(text),
             conditional,
+            details,
         };
         if text.chars().count() <= 240
             && let Some((_, count)) = self
@@ -87,299 +100,6 @@ impl Plan {
             self.actions.push((entry, 1));
         }
     }
-
-    fn parse(&mut self, shell: &Shell, text: &str, conditional: bool, depth: usize) {
-        if depth > 12 {
-            self.warn("Nested substitutions exceed the analysis limit");
-            return;
-        }
-        match shell.parse_string(text) {
-            Ok(program) => {
-                for list in &program.complete_commands {
-                    self.list(shell, list, conditional, depth);
-                }
-            }
-            Err(_) => self.warn("Could not parse shell syntax. Analysis incomplete"),
-        }
-    }
-
-    fn list(&mut self, shell: &Shell, list: &CompoundList, conditional: bool, depth: usize) {
-        for item in &list.0 {
-            for (index, (_, pipeline)) in item.0.iter().enumerate() {
-                for (stage, cmd) in pipeline.seq.iter().enumerate() {
-                    let conditional = conditional || index > 0;
-                    match cmd {
-                        Command::Simple(s) => self.simple(shell, s, conditional, stage > 0, depth),
-                        Command::Function(f) => {
-                            self.functions.insert(f.fname.value.clone());
-                            self.block(shell, &f.body.0, true, depth);
-                            if f.body.1.is_some() {
-                                self.warn("Function redirection requires review");
-                            }
-                        }
-                        Command::Compound(block, redirects) => {
-                            self.block(shell, block, conditional, depth);
-                            if let Some(r) = redirects {
-                                self.action(
-                                    Risk::High,
-                                    "compound redirection",
-                                    &r.to_string(),
-                                    conditional,
-                                );
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    fn block(&mut self, shell: &Shell, block: &Block, conditional: bool, depth: usize) {
-        match block {
-            Block::ExtendedTest(_) => {
-                let expression = block.to_string();
-                if expression.contains("$(") || expression.contains('`') {
-                    self.action(
-                        Risk::High,
-                        "unresolved substitution in test",
-                        &expression,
-                        conditional,
-                    );
-                }
-            }
-            Block::IfClause(b) => {
-                self.list(shell, &b.condition, conditional, depth);
-                self.list(shell, &b.then, true, depth);
-                for branch in b.elses.iter().flatten() {
-                    if let Some(test) = &branch.condition {
-                        self.list(shell, test, true, depth);
-                    }
-                    self.list(shell, &branch.body, true, depth);
-                }
-            }
-            Block::CaseClause(b) => {
-                self.word(shell, &b.value.value, conditional, depth);
-                for case in &b.cases {
-                    if let Some(body) = &case.cmd {
-                        self.list(shell, body, true, depth);
-                    }
-                }
-            }
-            Block::ForClause(b) => {
-                for value in b.values.iter().flatten() {
-                    self.word(shell, &value.value, conditional, depth);
-                }
-                self.list(shell, &b.body.list, true, depth);
-            }
-            Block::WhileClause(b) | Block::UntilClause(b) => {
-                self.list(shell, &b.0, conditional, depth);
-                self.list(shell, &b.1.list, true, depth);
-            }
-            Block::BraceGroup(b) => self.list(shell, &b.list, conditional, depth),
-            Block::Subshell(b) => self.list(shell, &b.list, conditional, depth),
-            Block::ArithmeticForClause(b) => {
-                self.warn("Arithmetic loop not evaluated");
-                self.list(shell, &b.body.list, true, depth);
-            }
-            _ => self.action(
-                Risk::High,
-                "unresolved shell expression",
-                &block.to_string(),
-                conditional,
-            ),
-        }
-    }
-
-    fn word(&mut self, shell: &Shell, raw: &str, conditional: bool, depth: usize) {
-        if !raw.contains(['$', '`']) {
-            return;
-        }
-        match word::parse(raw, &shell.parser_options()) {
-            Ok(parts) => self.parts(shell, &parts, conditional, depth),
-            Err(_) => self.warn("Could not parse an expansion"),
-        }
-    }
-
-    fn parts(
-        &mut self,
-        shell: &Shell,
-        parts: &[WordPieceWithSource],
-        conditional: bool,
-        depth: usize,
-    ) {
-        for part in parts {
-            match &part.piece {
-                WordPiece::DoubleQuotedSequence(inner)
-                | WordPiece::GettextDoubleQuotedSequence(inner) => {
-                    self.parts(shell, inner, conditional, depth)
-                }
-                WordPiece::CommandSubstitution(body)
-                | WordPiece::BackquotedCommandSubstitution(body) => {
-                    self.warn("Command substitutions use runtime output. Values may be unresolved");
-                    self.parse(shell, body, conditional, depth + 1);
-                }
-                _ => {}
-            }
-        }
-    }
-
-    fn simple(
-        &mut self,
-        shell: &Shell,
-        cmd: &SimpleCommand,
-        conditional: bool,
-        piped: bool,
-        depth: usize,
-    ) {
-        use Risk::*;
-        let text = cmd.to_string();
-        let mut redirected = false;
-        for part in cmd
-            .prefix
-            .iter()
-            .flat_map(|p| &p.0)
-            .chain(cmd.suffix.iter().flat_map(|s| &s.0))
-        {
-            match part {
-                Item::Word(w) | Item::AssignmentWord(_, w) => {
-                    self.word(shell, &w.value, conditional, depth)
-                }
-                Item::ProcessSubstitution(_, sub) => {
-                    self.warn("Process substitution launches another command");
-                    self.list(shell, &sub.list, conditional, depth);
-                }
-                Item::IoRedirect(r) => {
-                    match r {
-                        IoRedirect::File(_, _, Target::Filename(w) | Target::Duplicate(w))
-                        | IoRedirect::OutputAndError(w, _)
-                        | IoRedirect::HereString(_, w) => {
-                            if w.value == "/dev/null" {
-                                continue;
-                            }
-                            self.word(shell, &w.value, conditional, depth);
-                        }
-                        IoRedirect::File(_, _, Target::ProcessSubstitution(_, sub)) => {
-                            self.list(shell, &sub.list, conditional, depth);
-                        }
-                        _ => {}
-                    }
-                    let (risk, label) = match r {
-                        IoRedirect::File(_, Kind::DuplicateOutput | Kind::DuplicateInput, _) => {
-                            continue;
-                        }
-                        IoRedirect::File(_, Kind::Read, _) => (Low, "read file"),
-                        IoRedirect::File(_, Kind::Append, _) => (Medium, "append file"),
-                        IoRedirect::HereDocument(..) | IoRedirect::HereString(..) => {
-                            (High, "embedded input not evaluated")
-                        }
-                        _ => (High, "write or replace file"),
-                    };
-                    redirected = true;
-                    self.action(risk, label, &r.to_string(), conditional);
-                }
-            }
-        }
-        if [
-            "/.ssh",
-            "/.aws",
-            "/.gnupg",
-            "/.bashrc",
-            "/.zshrc",
-            "/.profile",
-            "/etc/",
-            "/autostart/",
-            "/systemd/",
-            "/LaunchAgents/",
-        ]
-        .iter()
-        .any(|path| text.contains(path))
-        {
-            self.action(
-                High,
-                "sensitive path or startup configuration",
-                &text,
-                conditional,
-            );
-        }
-        let Some(word) = &cmd.word_or_name else {
-            if text.contains("https://") || text.contains("http://") {
-                self.action(Low, "URL assignment", &text, conditional);
-            } else if text.contains('/') && !text.contains("$(") {
-                self.action(Low, "path assignment", &text, conditional);
-            }
-            return;
-        };
-        self.word(shell, &word.value, conditional, depth);
-        let name = word
-            .value
-            .trim_matches(['\'', '"'])
-            .rsplit('/')
-            .next()
-            .unwrap_or("");
-        let (risk, label) = match name {
-            _ if self.functions.contains(name) => (Medium, "call script function"),
-            "command" if text.starts_with("command -v ") || text.starts_with("command -V ") => {
-                return;
-            }
-            "local" if !text.contains('[') => return,
-            "echo" | "printf" if !redirected => {
-                if text == "echo" || text.starts_with("echo \"\"") {
-                    return;
-                }
-                if self.messages.len() < 30 {
-                    let message = text.strip_prefix(name).unwrap_or(&text).trim();
-                    let message = message.strip_suffix(" >& 2").unwrap_or(message);
-                    let message = excerpt(message.trim_matches(['\'', '"']));
-                    if !message.is_empty() && !self.messages.contains(&message) {
-                        self.messages.push(message);
-                    }
-                }
-                return;
-            }
-            "echo" | "printf" => (Medium, "redirect output"),
-            "curl" | "wget"
-                if [
-                    " -T", "--upload", "--data", " -d", " -F", "--form", "--post",
-                ]
-                .iter()
-                .any(|s| text.contains(s)) =>
-            {
-                (High, "possible upload")
-            }
-            "curl" | "wget" => (Medium, "download or network request"),
-            "sh" | "bash" | "dash" | "zsh" | "ksh" | "ash" if piped => {
-                (High, "execute piped script")
-            }
-            "find"
-                if [" -exec", " -ok", " -delete"]
-                    .iter()
-                    .any(|flag| text.contains(flag)) =>
-            {
-                (High, "execute or delete matching files")
-            }
-            "env" | "xargs" | "command" | "nohup" => (High, "launch another command"),
-            "sudo" | "doas" | "su" => (High, "privilege escalation"),
-            "eval" | "source" | "." | "exec" | "trap" | "sh" | "bash" | "python" | "python3"
-            | "node" => (High, "execute code"),
-            "rm" | "unlink" | "rmdir" => (High, "remove files"),
-            "chmod" | "chown" | "chgrp" => (Medium, "change permissions"),
-            "cp" | "mv" | "install" | "ln" | "touch" | "tee" => (Medium, "modify files"),
-            "mkdir" => (Low, "create directory"),
-            "tar" | "unzip" | "zstd" | "gzip" => (Medium, "archive operation"),
-            "apt" | "apt-get" | "dnf" | "yum" | "brew" | "npm" | "pip" | "cargo" => {
-                (High, "package manager")
-            }
-            "sha256sum" | "shasum" | "openssl" | "gpg" => {
-                (Medium, "checksum or cryptographic operation")
-            }
-            "cat" | "head" | "tail" | "grep" | "wc" | "cut" | "tr" | "uname" | "dirname" => {
-                (Low, "read or inspect")
-            }
-            "true" | "false" | "exit" | "return" | ":" | "[" | "test" | "set" => return,
-            _ => (High, "execute or unknown command"),
-        };
-        self.action(risk, label, &text, conditional);
-    }
 }
 
 fn excerpt(s: &str) -> String {
@@ -388,11 +108,15 @@ fn excerpt(s: &str) -> String {
         text.push_str("...");
     }
     visible(&text)
+        .replace("<U+27E6>", "⟦")
+        .replace("<U+27E7>", "⟧")
 }
 
 pub fn report(shell: &Shell, text: &str, style: Style) -> String {
     use std::fmt::Write;
     let mut plan = Plan::default();
+    let mut unicode = vec![];
+    let mut count = 0;
     for (i, line) in text.split('\n').enumerate() {
         for (j, c) in line.chars().enumerate() {
             let kind = match c {
@@ -409,18 +133,40 @@ pub fn report(shell: &Shell, text: &str, style: Style) -> String {
                 | '\u{2029}' => "invisible Unicode character",
                 '\t' => continue,
                 c if c.is_control() => "control character",
+                c if !c.is_ascii() => {
+                    count += 1;
+                    if unicode.len() < 6 {
+                        unicode.push(format!(
+                            "{}:{} U+{:04X} · {}",
+                            i + 1,
+                            j + 1,
+                            c as u32,
+                            excerpt(line.trim())
+                        ));
+                    }
+                    continue;
+                }
                 _ => continue,
             };
             plan.risk = Some(Risk::Critical);
             plan.warn(format!("{kind} U+{:04X} at {}:{}", c as u32, i + 1, j + 1));
         }
     }
-    plan.parse(shell, text, false, 0);
+    if count > 0 {
+        plan.detailed(
+            Risk::Low,
+            "non-ASCII text",
+            &format!("{count} character(s)"),
+            false,
+            unicode,
+        );
+    }
+    flow::analyze(shell, text, &mut plan);
     let risk = plan.risk.unwrap_or(Risk::Low);
     let mut out = format!(
         "  Host     {}/{}\n  Risk     {}    {}\n",
-        std::env::consts::OS,
-        std::env::consts::ARCH,
+        flow::os().to_ascii_lowercase(),
+        flow::arch(),
         style.paint(risk.color(), &risk.label().to_uppercase()),
         style.paint("1", "REVIEW ONLY")
     );
@@ -459,7 +205,7 @@ pub fn report(shell: &Shell, text: &str, style: Style) -> String {
         out,
         "\n{}  {}",
         style.heading("Possible actions"),
-        style.paint("2", "Includes branches and function bodies")
+        style.paint("2", "Unresolved branches are conditional")
     )
     .unwrap();
     if plan.actions.is_empty() {
@@ -483,6 +229,34 @@ pub fn report(shell: &Shell, text: &str, style: Style) -> String {
             write!(out, " {}", style.paint("36", &format!("(x{count})"))).unwrap();
         }
         out.push('\n');
+        for line in &step.details {
+            writeln!(out, "                  {line}").unwrap();
+        }
+    }
+    if !plan.requests.is_empty()
+        || !plan.reads.is_empty()
+        || !plan.writes.is_empty()
+        || !plan.modifies.is_empty()
+        || !plan.removes.is_empty()
+        || !plan.dirs.is_empty()
+    {
+        writeln!(out, "\n{}", style.heading("Inventory · files and network")).unwrap();
+        writeln!(
+            out,
+            "  Reads {} · writes {} · modifies {} · removes {} · directories {}",
+            plan.reads.len(),
+            plan.writes.len(),
+            plan.modifies.len(),
+            plan.removes.len(),
+            plan.dirs.len()
+        )
+        .unwrap();
+        for (host, n) in &plan.requests {
+            writeln!(out, "  Network   {n} request(s) to {}", excerpt(host)).unwrap();
+        }
+        for exe in &plan.executables {
+            writeln!(out, "  chmod +x  {}", excerpt(exe)).unwrap();
+        }
     }
     writeln!(
         out,
