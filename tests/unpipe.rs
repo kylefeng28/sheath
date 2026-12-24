@@ -791,20 +791,25 @@ fn reports_reconstructed_pipeline_stages_with_the_enclosing_assignment() {
 first=$(printf '\164\162')
 next=$(printf '\x63\u0075\U00000074')
 alias_name="$next"
-result=$(printf '%s' "$data" | ${first} a b | ${alias_name} -d "$separator" -f 1)
+mkdir out
+result=$(printf '%s' "$data" | ${first} a b | ${alias_name} -d "$separator" -f 1 | ${first} a b)
 "#,
     )
     .unwrap();
     let log = run(home.path(), "unpipe script\n");
-    for item in [
-        "Risk     CRITICAL",
-        "[CRITICAL] found obfuscated/assembled command:",
-        r#"obfuscated: result=$(printf '%s' "$data" | ${first} a b | ${alias_name} -d "$separator" -f 1)"#,
-        "deobfuscated: tr a b",
-        "deobfuscated: cut -d ⟦separator⟧ -f 1",
-    ] {
-        assert!(log.contains(item), "{item}: {log}");
-    }
+    let heading = "[CRITICAL] found obfuscated/assembled command:";
+    assert_eq!(log.matches(heading).count(), 1, "{log}");
+    assert_eq!(log.matches("obfuscated: result=").count(), 1, "{log}");
+    let expected = r#"2. [CRITICAL] found obfuscated/assembled command:
+       obfuscated: result=$(printf '%s' "$data" | ${first} a b | ${alias_name} -d "$separator" -f 1 | ${first} a b)
+       deobfuscated: tr a b
+       deobfuscated: cut -d ⟦separator⟧ -f 1  [conditional]
+       deobfuscated: tr a b
+"#;
+    assert!(
+        log.contains(expected) && log.contains("Risk     CRITICAL"),
+        "{log}"
+    );
     assert!(!log.contains("piped into a shell"), "{log}");
 }
 
@@ -868,4 +873,31 @@ printf '\\u0061'
     .unwrap();
     let log = run(home.path(), "unpipe plain\n");
     assert!(!log.contains("CRITICAL"), "{log}");
+}
+
+#[test]
+fn reconstructed_commands_group_by_pipeline_not_assignment_or_decoded_name() {
+    let home = tempfile::tempdir().unwrap();
+    fs::write(
+        home.path().join("script"),
+        r#"
+a=ca
+a+=t
+b=w
+b+=c
+"$a" | "$b" -c
+both=$("$a" | "$b" -l; "$a" | "$b" -w)
+"#,
+    )
+    .unwrap();
+    let log = run(home.path(), "unpipe script\n");
+    assert_eq!(
+        log.matches("[CRITICAL] found obfuscated/assembled command:")
+            .count(),
+        3,
+        "{log}"
+    );
+    assert_eq!(log.matches("deobfuscated: cat").count(), 3, "{log}");
+    assert!(log.contains(r#"obfuscated: "$a" | "$b" -c"#), "{log}");
+    assert_eq!(log.matches("obfuscated: both=").count(), 2, "{log}");
 }

@@ -1,5 +1,5 @@
 //! Bounded symbolic execution. Values are data, never source for another shell.
-use super::{Plan, Risk::*, excerpt};
+use super::{PipelineFindings, Plan, Risk::*, excerpt};
 use crate::{
     analysis::{self, Call, Cap, Reason},
     policy::Policy,
@@ -256,11 +256,16 @@ impl Walker<'_> {
                 let ctx = if uncertain { ctx.branch() } else { ctx };
                 let mut input = Value::default();
                 let previous = std::mem::take(&mut result);
+                // Keep nested substitutions and separate pipelines independent,
+                // even when their enclosing assignment has identical text.
+                let mut group = PipelineFindings::default();
+                let mut interrupted = false;
                 for (stage, cmd) in pipeline.seq.iter().enumerate() {
                     if self.remaining == 0 || ctx.depth > 12 {
                         self.plan
                             .warn("Analysis limit reached. Review remaining commands manually");
-                        return Output::default();
+                        interrupted = true;
+                        break;
                     }
                     self.remaining -= 1;
                     let stage_ctx = Context {
@@ -274,6 +279,7 @@ impl Walker<'_> {
                             stage_ctx,
                             input,
                             stage.checked_sub(1).map(|idx| &pipeline.seq[idx]),
+                            &mut group,
                         ),
                         Command::Function(f) => {
                             self.functions
@@ -297,6 +303,24 @@ impl Walker<'_> {
                     }
                     input = next.value.clone();
                     result = next;
+                }
+                if !group.stages.is_empty() {
+                    let source;
+                    let original = if let Some(raw) = &self.assignment {
+                        raw
+                    } else {
+                        source = pipeline
+                            .seq
+                            .iter()
+                            .map(ToString::to_string)
+                            .collect::<Vec<_>>()
+                            .join(" | ");
+                        &source
+                    };
+                    self.plan.finish_pipeline(group, original);
+                }
+                if interrupted {
+                    return Output::default();
                 }
                 if ctx.capture && !previous.value.text.is_empty() {
                     if result.value.text.is_empty() {
@@ -700,6 +724,7 @@ impl Walker<'_> {
         ctx: Context,
         input: Value,
         producer: Option<&Command>,
+        group: &mut PipelineFindings,
     ) -> Output {
         let piped = producer.is_some();
         let tool = cmd
@@ -792,9 +817,9 @@ impl Walker<'_> {
         let concealed = tool.encoded || tool.assembled || values.iter().any(|v| v.encoded);
         if concealed && !command.is_empty() {
             self.plan.obfuscated(
-                self.assignment.as_deref().unwrap_or(&raw),
+                group,
                 &text,
-                ctx.conditional,
+                ctx.conditional || tool.symbolic || values.iter().any(|v| v.symbolic),
             );
         }
         if [
