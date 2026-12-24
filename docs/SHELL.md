@@ -51,8 +51,11 @@ after review. Use standalone `unpipe` for an ordinary review command.
 - The report separates script messages from possible actions. Brush parses
   the script without running it. The analyzer follows function calls, tracks
   working directories and uses host information for simple `uname` probes.
-  It folds common `jq` and `sed` filters into the actions that use their
-  results. It tracks `shift`, `basename` and symbolic `mktemp -d` paths such
+  It follows simple `return` paths and named `EXIT` cleanup functions, expands
+  string-only `printf` formats and tracks global and local variables. Common
+  `fold`, `awk`, `jq` and `sed` filters feed later actions. Programs with
+  possible shell or file effects stay visible for review. The report shows
+  archive extraction, copies, moves and symlink targets. It tracks `shift`, `basename` and symbolic `mktemp -d` paths such
   as `$UNPIPE_TMP/tmp1` without creating directories. Read-only `date`,
   `stat`, `find`, `ps` and `kill -0` probes stay out of the action list.
   Clock changes, signals, destructive searches and redirects stay visible.

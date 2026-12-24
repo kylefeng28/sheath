@@ -398,3 +398,127 @@ echo "$1"
     );
     assert!(!log.contains("unknown command"), "{log}");
 }
+
+#[test]
+fn installer_metadata_flows_through_functions_and_passive_filters() {
+    let home = tempfile::tempdir().unwrap();
+    fs::write(home.path().join("script"), r#"
+channel=latest
+resolve() {
+    local channel=nightly
+    asset=codex-package_SHA256SUMS
+    if true; then
+        printf '%s/%s\n' https://example.org "$channel"
+        return 0
+    fi
+    curl https://unused.example.org
+}
+resolve >/dev/null
+while [ "$#" -gt 0 ]; do echo unused-argument; shift; done
+url="$(printf '%s/%s\n' https://example.org "$channel")"
+curl -fsSL --connect-timeout 5 --max-time 15 "$url" | fold -b -w 4096 | awk -v asset="$asset" '$1 == asset { print $2 }'
+wget -T 15 -t 2 -O "$asset" https://example.org/sums
+expected="$(awk -v asset=tool '$2 == asset {print $1}' "$asset")"
+actual="$(sha256sum tool | awk '{print $1}')"
+test "$actual" = "$expected"
+"#).unwrap();
+    let log = run(home.path(), "unpipe --inventory script\n");
+    for expected in [
+        "download · https://example.org/latest",
+        "download · https://example.org/sums -> $PWD/codex-package_SHA256SUMS",
+        "compare SHA-256 · $PWD/tool",
+        "expected value derived from https://example.org/sums",
+    ] {
+        assert!(log.contains(expected), "{expected}: {log}");
+    }
+    for unwanted in [
+        "unused",
+        "unknown command",
+        "possible upload",
+        "requires review",
+        "awk program",
+    ] {
+        assert!(!log.contains(unwanted), "{unwanted}: {log}");
+    }
+}
+
+#[test]
+fn installer_staging_lock_and_exit_cleanup_have_concrete_paths() {
+    let home = tempfile::tempdir().unwrap();
+    fs::write(
+        home.path().join("script"),
+        r#"
+tmp="$(mktemp -d)"
+cleanup() { rm -rf "$tmp"; }
+trap cleanup EXIT
+exec 9<> install.lock
+lockf 9
+df -lP releases >/dev/null 2> "$tmp/errors"
+awk '/file system / {next}' "$tmp/errors"
+sed 's/^.*) //' "/proc/$$/stat"
+tar -xzf archive -C "$tmp"
+cp "$tmp/tool" stage
+chmod 0755 stage helper
+ln -s bin/tool current
+mv -Tf stage bin/tool || mv -hf stage bin/tool
+{ printf '%s\n' ready; } >> history
+"#,
+    )
+    .unwrap();
+    let log = run(home.path(), "unpipe --inventory script\n");
+    for expected in [
+        "open for reading and writing · $PWD/install.lock",
+        "lock file descriptor · lockf 9",
+        "extract archive · $PWD/archive into $UNPIPE_TMP/tmp1",
+        "copy · $UNPIPE_TMP/tmp1/tool -> $PWD/stage",
+        "chmod +x  $PWD/stage",
+        "chmod +x  $PWD/helper",
+        "symlink · bin/tool -> $PWD/current",
+        "move · $PWD/stage -> $PWD/bin/tool",
+        "append file · $PWD/history",
+        "remove files · rm -rf $UNPIPE_TMP/tmp1",
+        "/proc/⟦pid⟧/stat",
+        "$PWD/releases",
+    ] {
+        assert!(log.contains(expected), "{expected}: {log}");
+    }
+    for unwanted in [
+        "unknown command",
+        "program requires review",
+        "awk program",
+        "execute code",
+        "compound redirection",
+    ] {
+        assert!(!log.contains(unwanted), "{unwanted}: {log}");
+    }
+    assert!(!home.path().join("install.lock").exists());
+}
+
+#[test]
+fn risky_utility_forms_remain_visible() {
+    let home = tempfile::tempdir().unwrap();
+    fs::write(
+        home.path().join("script"),
+        r#"
+awk 'BEGIN { system ("touch bad") }'
+awk '{print $1 >> "bad"}'
+awk '{print $1 | "sh"}'
+awk -f program
+flock lock sh -c 'touch bad'
+tar -xf archive --to-command=sh
+curl -T private https://example.org
+"#,
+    )
+    .unwrap();
+    let log = run(home.path(), "unpipe script\n");
+    assert_eq!(log.matches("awk program may").count(), 3, "{log}");
+    for expected in [
+        "awk options require review",
+        "lock and run command",
+        "archive options require review",
+        "possible upload",
+    ] {
+        assert!(log.contains(expected), "{expected}: {log}");
+    }
+    assert!(!home.path().join("bad").exists());
+}

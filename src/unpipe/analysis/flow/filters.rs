@@ -18,10 +18,9 @@ impl Walker<'_> {
         if name == "sed" {
             match Syntax::Sed.parse(args) {
                 Ok((files, None))
-                    if !text.contains('⟦')
-                        && args[..args.len() - files.len()]
-                            .iter()
-                            .all(|a| passive_sed(a)) =>
+                    if args[..args.len() - files.len()]
+                        .iter()
+                        .all(|a| !a.contains('⟦') && passive_sed(a)) =>
                 {
                     for file in files {
                         self.plan.reads.insert(self.scope.path(file));
@@ -90,15 +89,21 @@ impl Walker<'_> {
         let mut unsupported = false;
         while let Some(arg) = rest.next() {
             match (name, arg) {
+                ("curl", "--connect-timeout" | "--max-time" | "-m" | "--retry")
+                | ("wget", "-t" | "-T" | "--timeout" | "--tries") => {
+                    unsupported |= rest.next().is_none();
+                }
                 ("curl", "-o" | "--output") | ("wget", "-O" | "--output-document") => {
                     output = rest.next()
                 }
                 (_, s)
-                    if s.starts_with("https://") || s.starts_with("http://") || s.contains('⟦') =>
+                    if s.starts_with("https://")
+                        || s.starts_with("http://")
+                        || (!s.starts_with('-') && s.contains('⟦')) =>
                 {
                     unsupported |= url.replace(s).is_some();
                 }
-                (_, "-T" | "-d" | "-F") => {
+                ("curl", "-T" | "-d" | "-F" | "--data" | "--upload-file") => {
                     self.plan
                         .action(High, "possible upload", &text, ctx.conditional);
                     return Output::default();
@@ -190,6 +195,20 @@ impl Walker<'_> {
                     return Output::test((a.text == b.text) != (op.text == "!="));
                 }
                 Output::default()
+            }
+            [a, op, b] => {
+                let (Ok(x), Ok(y)) = (a.text.parse::<i64>(), b.text.parse::<i64>()) else {
+                    return Output::default();
+                };
+                Output::test(match op.text.as_str() {
+                    "-eq" => x == y,
+                    "-ne" => x != y,
+                    "-gt" => x > y,
+                    "-lt" => x < y,
+                    "-ge" => x >= y,
+                    "-le" => x <= y,
+                    _ => return Output::default(),
+                })
             }
             _ => Output::default(),
         }
