@@ -70,7 +70,11 @@ async fn start(worker: Option<Program>) -> Result<u8, Box<dyn std::error::Error>
         let (line, choice) = match selector::readline(
             &mut editor,
             &prompt::render(&shell, policy.ps1.as_deref(), status),
-        ) {
+            &policy,
+            &mut shell,
+        )
+        .await
+        {
             Ok(line) => line,
             Err(ReadlineError::Interrupted) => {
                 status = 130;

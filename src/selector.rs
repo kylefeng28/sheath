@@ -1,6 +1,12 @@
 //! One-shot sandbox selection. End the current edit before displaying the
 //! selector, then restore the buffer and cursor without submitting it.
-use crate::{editor::Editor, sandbox::Backend};
+use crate::{
+    editor::Editor,
+    plan,
+    policy::Policy,
+    sandbox::{Backend, nono_args},
+};
+use brush_core::Shell;
 use rustyline::{
     Cmd, ConditionalEventHandler, DefaultEditor, Event, EventContext, EventHandler, KeyCode,
     KeyEvent, Modifiers, Prompt, RepeatCount, Result, error::ReadlineError,
@@ -11,20 +17,25 @@ use std::sync::{
 };
 
 const SUBMITTED: usize = usize::MAX;
-struct OpenSelector(Arc<AtomicUsize>);
+struct CaptureCursor(Arc<AtomicUsize>);
 
-impl ConditionalEventHandler for OpenSelector {
+impl ConditionalEventHandler for CaptureCursor {
     fn handle(&self, _: &Event, _: RepeatCount, _: bool, ctx: &EventContext<'_>) -> Option<Cmd> {
         self.0.store(ctx.pos(), Ordering::Relaxed);
         Some(Cmd::AcceptLine)
     }
 }
 
-pub fn readline(editor: &mut Editor, prompt: &str) -> Result<(String, Option<Backend>)> {
+pub async fn readline(
+    editor: &mut Editor,
+    prompt: &str,
+    policy: &Policy,
+    shell: &mut Shell,
+) -> Result<(String, Option<Backend>)> {
     let cursor = Arc::new(AtomicUsize::new(SUBMITTED));
     editor.bind_sequence(
         Event::KeySeq(vec![KeyEvent::ctrl('X'), KeyEvent::ctrl('P')]),
-        EventHandler::Conditional(Box::new(OpenSelector(cursor.clone()))),
+        EventHandler::Conditional(Box::new(CaptureCursor(cursor.clone()))),
     );
     let mut choice: Option<Backend> = None;
     let mut buffer = String::new();
@@ -40,11 +51,68 @@ pub fn readline(editor: &mut Editor, prompt: &str) -> Result<(String, Option<Bac
             return Ok((buffer, choice));
         }
         match choose(choice.as_ref()) {
-            Ok(selection) => choice = selection,
+            Ok(Action::Apply(selection)) => choice = selection,
+            Ok(Action::Insert(selection)) => {
+                match nono_line(policy, shell, &buffer, selection.as_ref()).await {
+                    Ok(line) => {
+                        buffer = line;
+                        pos = buffer.len();
+                        choice = None;
+                    }
+                    Err(e) => eprintln!("sheath: {e}"),
+                }
+            }
             Err(ReadlineError::Interrupted | ReadlineError::Eof) => {}
             Err(e) => return Err(e),
         }
     }
+}
+
+enum Action {
+    Apply(Option<Backend>),
+    Insert(Option<Backend>),
+}
+
+async fn nono_line(
+    policy: &Policy,
+    shell: &mut Shell,
+    buffer: &str,
+    choice: Option<&Backend>,
+) -> std::result::Result<String, String> {
+    // Inspect a separate AST for routing. Never put expanded variables into
+    // the editable command or its eventual history entry.
+    let stages = if buffer.trim().is_empty() {
+        vec![]
+    } else {
+        let mut program = shell.parse_string(buffer).map_err(|e| e.to_string())?;
+        let pipeline = plan::pipeline(&mut program)?;
+        let stages = plan::inspect(policy, shell, pipeline)
+            .await
+            .map_err(|err| match err {
+                plan::InspectError::Invalid(e) | plan::InspectError::Missing(e) => e,
+            })?;
+        if stages.len() != 1 || stages[0].access.iter().any(|a| a.redirect) {
+            return Err("use Enter to sandbox pipelines or redirects".into());
+        }
+        if stages[0]
+            .executable
+            .file_name()
+            .is_some_and(|name| name == "nono")
+        {
+            return Err("command already invokes nono".into());
+        }
+        stages
+    };
+    let args = match Backend::select(policy, &stages, choice)? {
+        Some(Backend::Seatbelt) => return Err("select nono to insert a nono command".into()),
+        Some(Backend::Nono { profile, args }) => nono_args(profile.as_deref(), args),
+        None => nono_args(None, &[]),
+    };
+    Ok(format!(
+        "nono {} {}",
+        shell_words::join(args),
+        buffer.trim_start()
+    ))
 }
 
 // All rows have the same display width across repaints, so rustyline
@@ -73,8 +141,13 @@ impl ConditionalEventHandler for Navigate {
     }
 }
 
-fn choose(current: Option<&Backend>) -> Result<Option<Backend>> {
+fn choose(current: Option<&Backend>) -> Result<Action> {
     let mut menu = DefaultEditor::new()?;
+    let insert = Arc::new(AtomicUsize::new(SUBMITTED));
+    menu.bind_sequence(
+        KeyEvent::ctrl('T'),
+        EventHandler::Conditional(Box::new(CaptureCursor(insert.clone()))),
+    );
     let (index, mut input) = match current {
         None => (0, String::new()),
         Some(Backend::Nono { profile, args }) => {
@@ -116,20 +189,25 @@ fn choose(current: Option<&Backend>) -> Result<Option<Backend>> {
         );
     }
     eprintln!(
-        "Sandbox · ↑/↓ select · Enter apply · Ctrl-C cancel\nnono accepts optional flags, e.g. -p myprofile --block-net"
+        "Sandbox · ↑/↓ select · Enter apply · Ctrl-T insert nono · Ctrl-C cancel\nnono accepts optional flags, e.g. -p myprofile --block-net"
     );
     loop {
         input = menu.readline_with_initial(&picker, (&input, ""))?;
+        let action = if insert.swap(SUBMITTED, Ordering::Relaxed) == SUBMITTED {
+            Action::Apply
+        } else {
+            Action::Insert
+        };
         match picker.selected.load(Ordering::Relaxed) {
             0 | 2 if !input.trim().is_empty() && input != original => {
                 eprintln!("sheath: select nono to apply flags or clear the field");
             }
-            0 => return Ok(None),
+            0 => return Ok(action(None)),
             1 => match nono(&input) {
-                Ok(backend) => return Ok(Some(backend)),
+                Ok(backend) => return Ok(action(Some(backend))),
                 Err(e) => eprintln!("sheath: {e}"),
             },
-            _ => return Ok(Some(Backend::Seatbelt)),
+            _ => return Ok(action(Some(Backend::Seatbelt))),
         }
     }
 }
@@ -161,6 +239,50 @@ fn nono(input: &str) -> std::result::Result<Backend, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn inserted_command_uses_routing_and_preserves_unexpanded_input() {
+        let mut shell = Shell::builder()
+            .profile(brush_core::ProfileLoadBehavior::Skip)
+            .rc(brush_core::RcLoadBehavior::Skip)
+            .build()
+            .await
+            .unwrap();
+        let policy = Policy::parse(include_str!("../policies/default.toml")).unwrap();
+        assert_eq!(
+            nono_line(&policy, &mut shell, r#"git log "$HOME""#, None)
+                .await
+                .unwrap(),
+            r#"nono run --silent -p git --allow-cwd -- git log "$HOME""#
+        );
+        let custom = nono("-p custom --read 'a b'").unwrap();
+        let line = nono_line(&policy, &mut shell, "git status", Some(&custom))
+            .await
+            .unwrap();
+        assert_eq!(
+            shell_words::split(&line).unwrap(),
+            [
+                "nono",
+                "run",
+                "--silent",
+                "-p",
+                "custom",
+                "--allow-cwd",
+                "--read",
+                "a b",
+                "--",
+                "git",
+                "status"
+            ]
+        );
+        assert_eq!(
+            nono_line(&policy, &mut shell, "", None).await.unwrap(),
+            "nono run --silent --allow-cwd -- "
+        );
+        for input in ["git status | cat", "git status > file"] {
+            assert!(nono_line(&policy, &mut shell, input, None).await.is_err());
+        }
+    }
+
     #[test]
     fn flags_preserve_quoting_without_expanding_or_accepting_a_separator() {
         assert_eq!(
