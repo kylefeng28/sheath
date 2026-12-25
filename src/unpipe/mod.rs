@@ -228,28 +228,7 @@ fn basename(s: &str) -> &str {
     s.rsplit('/').next().unwrap_or(s)
 }
 
-fn is_shell(s: &str) -> bool {
-    matches!(
-        basename(s),
-        "sh" | "bash" | "dash" | "ash" | "zsh" | "ksh" | "fish"
-    )
-}
-
-fn shell_wrapper(s: &str) -> bool {
-    matches!(
-        basename(s),
-        "sudo"
-            | "doas"
-            | "env"
-            | "command"
-            | "nice"
-            | "nohup"
-            | "xargs"
-            | "busybox"
-            | "time"
-            | "exec"
-    )
-}
+use crate::analysis::detectors::{is_shell, shell_wrapper};
 
 pub(crate) fn shell_sink(stage: &Stage) -> bool {
     is_shell(&stage.name)

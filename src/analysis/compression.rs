@@ -80,10 +80,9 @@ impl<'a> Analysis<'a> {
                 return;
             };
             if unzip {
-                self.effects.push((Cap::ReadFile, Target::Path(archive)));
+                self.effect(Cap::ReadFile, Target::Path(archive));
                 if !inspect && !stdout {
-                    self.effects
-                        .push((Cap::WriteFile, Target::Path(destination)));
+                    self.effect(Cap::WriteFile, Target::Path(destination));
                 }
             } else {
                 if archive != "-" {
@@ -92,34 +91,34 @@ impl<'a> Analysis<'a> {
                     } else {
                         Target::Path(archive)
                     };
-                    self.effects.push((Cap::WriteFile, output));
+                    self.effect(Cap::WriteFile, output);
                 }
                 for &file in inputs {
                     if file == "-" {
-                        self.effects.push((Cap::ReadFile, Target::Stdin));
+                        self.effect(Cap::ReadFile, Target::Stdin);
                         continue;
                     }
                     if recursive {
-                        self.effects.push((Cap::ReadDir, Target::Path(file)));
+                        self.effect(Cap::ReadDir, Target::Path(file));
                     }
-                    self.effects.push((Cap::ReadFile, Target::Path(file)));
+                    self.effect(Cap::ReadFile, Target::Path(file));
                     if !keep {
-                        self.effects.push((Cap::DeleteFile, Target::Path(file)));
+                        self.effect(Cap::DeleteFile, Target::Path(file));
                     }
                 }
             }
             return;
         }
         if files.is_empty() {
-            self.effects.push((Cap::ReadFile, Target::Stdin));
+            self.effect(Cap::ReadFile, Target::Stdin);
         }
         let bzip = matches!(call.tool, "bzip2" | "bunzip2");
         for file in files {
             if file == "-" {
-                self.effects.push((Cap::ReadFile, Target::Stdin));
+                self.effect(Cap::ReadFile, Target::Stdin);
                 continue;
             }
-            self.effects.push((Cap::ReadFile, Target::Path(file)));
+            self.effect(Cap::ReadFile, Target::Path(file));
             if inspect || stdout {
                 continue;
             }
@@ -134,9 +133,9 @@ impl<'a> Analysis<'a> {
                 self.unsure(Reason::Unsupported);
                 Target::None
             };
-            self.effects.push((Cap::WriteFile, output));
+            self.effect(Cap::WriteFile, output);
             if !keep {
-                self.effects.push((Cap::DeleteFile, Target::Path(file)));
+                self.effect(Cap::DeleteFile, Target::Path(file));
             }
         }
     }

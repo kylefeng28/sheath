@@ -8,7 +8,7 @@ impl<'a> Analysis<'a> {
         match syntax {
             Syntax::Ps => {
                 self.op = Op::Ps;
-                self.effects.push((Cap::ReadMeta, Target::None));
+                self.effect(Cap::ReadMeta, Target::None);
                 let mut words = args.iter().copied();
                 while let Some(arg) = words.next() {
                     match arg {
@@ -39,7 +39,7 @@ impl<'a> Analysis<'a> {
                     && (matches!(args, ["-0" | "-l" | "-L", ..])
                         || (call.known(1) && matches!(args, ["-s" | "-n", "0", ..])));
                 if probe {
-                    self.effects.push((Cap::ReadMeta, Target::None));
+                    self.effect(Cap::ReadMeta, Target::None);
                 } else {
                     let targets = match args {
                         ["-s" | "-n", _, rest @ ..] => rest,
@@ -48,10 +48,10 @@ impl<'a> Analysis<'a> {
                     };
                     if targets.iter().all(|s| *s == "--") {
                         self.unsure(Reason::Ambiguous);
-                        self.effects.push((Cap::Signal, Target::None));
+                        self.effect(Cap::Signal, Target::None);
                     }
                     for pid in targets.iter().filter(|s| **s != "--") {
-                        self.effects.push((Cap::Signal, Target::Process(pid)));
+                        self.effect(Cap::Signal, Target::Process(pid));
                     }
                 }
             }
@@ -107,7 +107,7 @@ impl<'a> Analysis<'a> {
                     template,
                 };
                 if !dry_run {
-                    self.effects.push((
+                    self.effect(
                         if directory {
                             Cap::CreateDir
                         } else {
@@ -118,7 +118,7 @@ impl<'a> Analysis<'a> {
                             TempParent::System => Target::None,
                             TempParent::Implicit => template.map_or(Target::None, Target::Path),
                         },
-                    ));
+                    );
                 }
             }
             _ => unreachable!(),
@@ -126,7 +126,7 @@ impl<'a> Analysis<'a> {
     }
 
     fn child(&mut self, rules: Rules<'a>, call: Call<'a>, start: usize, end: usize, depth: usize) {
-        self.effects.push((Cap::RunCommand, Target::None));
+        self.effect(Cap::RunCommand, Target::None);
         if start >= end || !call.known(start) {
             self.unsure(Reason::Ambiguous);
             return;
@@ -171,7 +171,7 @@ impl<'a> Analysis<'a> {
                 ("xargs", "-0" | "-r") => i += 1,
                 (_, s) if s.starts_with('-') || call.tool == "nono" => {
                     self.unsure(Reason::Unsupported);
-                    self.effects.push((Cap::RunCommand, Target::None));
+                    self.effect(Cap::RunCommand, Target::None);
                     return;
                 }
                 _ => break,
@@ -220,8 +220,7 @@ impl<'a> Analysis<'a> {
                     } else {
                         Cap::WriteFile
                     };
-                    self.effects
-                        .push((cap, args.get(i).map_or(Target::None, |p| Target::Path(p))));
+                    self.effect(cap, args.get(i).map_or(Target::None, |p| Target::Path(p)));
                     i += if arg == "-fprintf" { 2 } else { 1 };
                 }
                 "-delete" => {

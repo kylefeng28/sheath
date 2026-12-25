@@ -24,8 +24,8 @@ impl Walker<'_> {
         };
         let mut has_files = false;
         let mut active = false;
-        for &(cap, target) in &result.effects {
-            match (cap, target) {
+        for effect in &result.effects {
+            match (effect.cap, effect.target) {
                 (Cap::ReadFile, Target::Path(file)) => {
                     has_files = true;
                     let path = self.scope.path(file);

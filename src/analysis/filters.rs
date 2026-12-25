@@ -22,7 +22,7 @@ impl<'a> Analysis<'a> {
             self.op = Op::DecodeBytes;
         }
         if call.tool == "xxd" && files.len() >= 2 {
-            self.effects.push((Cap::WriteFile, Target::Path(files[1])));
+            self.effect(Cap::WriteFile, Target::Path(files[1]));
             if files.len() > 2 {
                 self.unsure(Reason::Ambiguous);
             }
@@ -128,7 +128,7 @@ impl<'a> Analysis<'a> {
                         match flag {
                             'i' if known && value == "inplace" => inplace = true,
                             'i' | 'f' => {
-                                self.effects.push((Cap::ReadFile, Target::Path(value)));
+                                self.effect(Cap::ReadFile, Target::Path(value));
                                 external = true;
                             }
                             'e' => {
@@ -181,7 +181,7 @@ impl<'a> Analysis<'a> {
                 _ => unreachable!(),
             })
         {
-            self.effects.push((Cap::RunScript, Target::None));
+            self.effect(Cap::RunScript, Target::None);
         }
         self.op = Op::Filter {
             syntax,
@@ -191,7 +191,7 @@ impl<'a> Analysis<'a> {
     }
 
     pub(super) fn download(&mut self, call: Call<'a>) {
-        self.effects.push((Cap::Network, Target::None));
+        self.effect(Cap::Network, Target::None);
         let (mut url, mut output, mut upload) = (None, None, false);
         let mut words = call.args.iter().copied().enumerate();
         while let Some((i, arg)) = words.next() {
@@ -217,7 +217,7 @@ impl<'a> Analysis<'a> {
                         self.unsure(Reason::Ambiguous);
                     }
                     if path != "-" {
-                        self.effects.push((Cap::WriteFile, Target::Path(path)));
+                        self.effect(Cap::WriteFile, Target::Path(path));
                     }
                 }
                 ("curl", "-T" | "-d" | "-F" | "--data" | "--upload-file" | "--data-binary")
@@ -233,14 +233,14 @@ impl<'a> Analysis<'a> {
                         _ => data.strip_prefix('@'),
                     };
                     if let Some(path) = path {
-                        self.effects.push((
+                        self.effect(
                             Cap::ReadFile,
                             if path == "-" {
                                 Target::Stdin
                             } else {
                                 Target::Path(path)
                             },
-                        ));
+                        );
                     }
                 }
                 (_, s) if s.starts_with("https://") || s.starts_with("http://") => {

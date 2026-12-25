@@ -128,6 +128,13 @@ async fn start(
             eprintln!("sheath: history: {error}");
         }
         shell.set_last_exit_status(status);
+        // Comments disappear from the AST. Report untrusted controls before
+        // parsing, including on a line that does not produce a pipeline.
+        preview::warnings(
+            &mut std::io::stderr().lock(),
+            &preview::source(&line),
+            false,
+        )?;
         let program = match shell.parse_string(line) {
             Ok(program) => program,
             Err(error) => {
@@ -163,7 +170,7 @@ async fn describe(policy: &Policy, shell: &mut Shell, text: &str, cli: bool) -> 
     if let Ok(pipeline) = plan::pipeline(&mut program)
         && let Ok(stages) = plan::describe(policy, shell, pipeline).await
     {
-        return preview::analysis(&stages, cli).map_err(|e| e.to_string());
+        return preview::analysis(&stages, text, cli).map_err(|e| e.to_string());
     }
     // Compound syntax and substitutions need the symbolic script walker.
     let report = unpipe::analyze_text(shell, text);

@@ -40,7 +40,7 @@ impl<'a> Analysis<'a> {
                 "-u" | "-R" | "-j" | "--utc" | "--universal" | "--iso-8601" => {}
                 s if s.starts_with('+') || s.starts_with("--date=") => {}
                 "-s" | "--set" => {
-                    self.effects.push((Cap::SetClock, Target::None));
+                    self.effect(Cap::SetClock, Target::None);
                     if words.next().is_none() {
                         self.unsure(Reason::Ambiguous);
                     }
@@ -48,7 +48,7 @@ impl<'a> Analysis<'a> {
                 s if s.starts_with("--set=")
                     || s.as_bytes().first().is_some_and(u8::is_ascii_digit) =>
                 {
-                    self.effects.push((Cap::SetClock, Target::None));
+                    self.effect(Cap::SetClock, Target::None);
                 }
                 "-d" | "--date" => {
                     if words.next().is_none() {
@@ -57,14 +57,14 @@ impl<'a> Analysis<'a> {
                 }
                 "-r" | "--reference" | "--file" | "-f" => {
                     if let Some((_, path)) = words.next() {
-                        self.effects.push((
+                        self.effect(
                             if matches!(arg, "--file" | "-f") {
                                 Cap::ReadFile
                             } else {
                                 Cap::ReadMeta
                             },
                             Target::Path(path),
-                        ));
+                        );
                     } else {
                         self.unsure(Reason::Ambiguous);
                     }
@@ -107,10 +107,10 @@ impl<'a> Analysis<'a> {
                     _ => {}
                 }
             }
-            self.effects.push((Cap::ReadMeta, Target::Path(arg)));
+            self.effect(Cap::ReadMeta, Target::Path(arg));
         }
         if self.effects.is_empty() {
-            self.effects.push((Cap::ReadMeta, Target::None));
+            self.effect(Cap::ReadMeta, Target::None);
         }
     }
 }

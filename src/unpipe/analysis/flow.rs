@@ -41,38 +41,7 @@ pub(super) fn arch() -> &'static str {
     }
 }
 
-// Track how a value was built independently of its display text. Only use
-// these signals for code or command positions, never to authorize execution.
-#[derive(Default, Clone, Copy, PartialEq)]
-struct Trace {
-    layers: u8,
-    joins: u8,
-    numeric: bool,
-    decoded: bool,
-}
-
-impl Trace {
-    fn merge(&mut self, other: Self) {
-        self.layers = self.layers.max(other.layers);
-        self.joins = self.joins.max(other.joins);
-        self.numeric |= other.numeric;
-        self.decoded |= other.decoded;
-    }
-
-    fn assigned(&mut self) {
-        self.layers = self.layers.saturating_add(1);
-    }
-
-    fn concealed(self, text: &str) -> bool {
-        // Directory variables often have long chains of their own. Counting
-        // those as executable aliases would flag ordinary installation paths.
-        let path = text
-            .split_whitespace()
-            .next()
-            .is_some_and(|s| s.contains('/'));
-        self.numeric || self.decoded || self.joins >= 2 || (!path && self.layers >= 3)
-    }
-}
+use crate::analysis::detectors::{self, Trace};
 
 #[derive(Default, Clone, PartialEq)]
 struct Value {
@@ -723,7 +692,10 @@ impl Walker<'_> {
     }
 
     fn piped_shell(&mut self, text: &str, producer: &Command, input: &Value, ctx: Context) {
-        self.plan.shell_pipe = true;
+        detectors::shell_pipe(
+            &mut self.plan.findings,
+            input.source.as_deref().is_some_and(detectors::remote),
+        );
         let mut details = vec![];
         if input.symbolic || input.text.is_empty() {
             details.push(format!("Producer · {}", excerpt(&producer.to_string())));
@@ -854,48 +826,29 @@ impl Walker<'_> {
             );
         }
         let raw = cmd.to_string();
-        // Printing a value is different from interpreting it as a command.
-        let code_arg = match name {
-            "eval" | "exec" | "source" | "." | "trap" => values.first(),
-            shell if crate::unpipe::is_shell(shell) => values
-                .windows(2)
-                .find(|pair| pair[0].text.starts_with('-') && pair[0].text.contains('c'))
-                .map(|pair| &pair[1]),
-            _ => None,
-        };
-        let concealed =
-            tool.trace.concealed(&command) || code_arg.is_some_and(|v| v.trace.concealed(&v.text));
-        if concealed && !command.is_empty() {
+        let code_arg = detectors::code_index(name, &args).and_then(|i| values.get(i));
+        if let Some(finding) = detectors::execution(
+            (&command, tool.trace),
+            code_arg.map(|v| (v.text.as_str(), v.trace)),
+        ) {
+            self.plan.findings.add(finding);
             self.plan.obfuscated(
                 group,
                 &text,
                 ctx.conditional || tool.symbolic || values.iter().any(|v| v.symbolic),
             );
         }
-        if [
-            "/.ssh",
-            "/.aws",
-            "/.gnupg",
-            "/.bashrc",
-            "/.zshrc",
-            "/.profile",
-            "/etc/",
-            "/autostart/",
-            "/systemd/",
-            "/LaunchAgents/",
-        ]
-        .iter()
-        .any(|s| text.contains(s) || raw.contains(s))
+        let downloaded = |word: &str, source: Option<&str>| {
+            source.is_some_and(detectors::remote)
+                || self.downloads.contains_key(&self.scope.path(word))
+        };
+        if downloaded(&command, tool.source.as_deref())
+            || code_arg.is_some_and(|v| downloaded(&v.text, v.source.as_deref()))
         {
-            self.plan.action(
-                High,
-                "sensitive path or startup configuration",
-                &raw,
-                ctx.conditional,
-            );
+            self.plan.findings.add(detectors::download_execution());
         }
         if let Some(producer) = producer
-            && crate::unpipe::is_shell(&command)
+            && detectors::is_shell(&command)
         {
             self.piped_shell(&text, producer, &input, ctx);
             return Output::default();
@@ -943,19 +896,20 @@ impl Walker<'_> {
                 symbolic: &symbolic,
             },
         );
+        self.plan.findings.merge(&result.findings);
         if let Some(producer) = producer {
             // Prefer the decoded child over guessing from unrelated arguments.
             let mut child = &result;
             while let [next] = child.children.as_slice() {
-                if crate::unpipe::is_shell(next.tool) {
+                if detectors::is_shell(next.tool) {
                     self.piped_shell(&text, producer, &input, ctx);
                     return Output::default();
                 }
                 child = &next.result;
             }
             if result.children.is_empty()
-                && crate::unpipe::shell_wrapper(name)
-                && args.iter().any(|arg| crate::unpipe::is_shell(arg))
+                && detectors::shell_wrapper(name)
+                && args.iter().any(|arg| detectors::is_shell(arg))
             {
                 self.piped_shell(&text, producer, &input, ctx);
                 return Output::default();
@@ -974,7 +928,7 @@ impl Walker<'_> {
         if !special {
             self.inventory(&result, false);
         }
-        let has = |cap| result.effects.iter().any(|(c, _)| *c == cap);
+        let has = |cap| result.effects.iter().any(|effect| effect.cap == cap);
         let unsupported = result
             .uncertainty
             .iter()
@@ -987,7 +941,7 @@ impl Walker<'_> {
             return Output::default();
         }
         if !result.effects.is_empty()
-            && result.effects.iter().all(|(cap, _)| cap.read_only())
+            && result.effects.iter().all(|effect| effect.cap.read_only())
             && name != "cut"
         {
             let mut value = Value {
@@ -995,8 +949,8 @@ impl Walker<'_> {
                 source: input.source,
                 ..Value::unknown("runtime")
             };
-            for &(_, target) in &result.effects {
-                if let analysis::Target::Path(file) = target {
+            for effect in &result.effects {
+                if let analysis::Target::Path(file) = effect.target {
                     let path = self.scope.path(file);
                     value.source = Some(self.downloads.get(&path).cloned().unwrap_or(path));
                 }

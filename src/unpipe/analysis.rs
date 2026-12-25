@@ -4,33 +4,7 @@ use super::{Style, visible};
 use brush_core::Shell;
 use std::collections::{BTreeMap, BTreeSet};
 
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
-enum Risk {
-    Low,
-    Medium,
-    High,
-    Critical,
-}
-
-impl Risk {
-    fn label(self) -> &'static str {
-        match self {
-            Self::Low => "low",
-            Self::Medium => "medium",
-            Self::High => "high",
-            Self::Critical => "critical",
-        }
-    }
-
-    fn color(self) -> &'static str {
-        match self {
-            Self::Low => "32",
-            Self::Medium => "33",
-            Self::High => "1;31",
-            Self::Critical => "1;97;41",
-        }
-    }
-}
+use crate::analysis::{Cap, FindingKind, Findings, Severity as Risk, detectors};
 
 #[derive(PartialEq)]
 struct Step {
@@ -70,12 +44,16 @@ struct Plan {
     executables: BTreeSet<String>,
     warnings: Vec<String>,
     risk: Option<Risk>,
-    shell_pipe: bool,
+    findings: Findings,
 }
 
 impl Plan {
-    fn binary_changes(&mut self, shell: &Shell) {
+    fn inspect_paths(&mut self, shell: &Shell) {
         let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+        for path in &self.reads {
+            self.findings
+                .path(Cap::ReadFile, path.as_str().as_ref(), home.as_deref());
+        }
         let destinations = self
             .writes
             .iter()
@@ -96,6 +74,8 @@ impl Plan {
                 } else {
                     raw.to_owned()
                 };
+            self.findings
+                .path(Cap::WriteFile, &expanded, home.as_deref());
             if let Some(cap) = crate::analysis::binary_cap(&expanded, home.as_deref()) {
                 binary_changes.push((cap, path.clone()));
             }
@@ -226,56 +206,30 @@ fn bounded(s: &str, limit: usize) -> String {
 pub fn report(shell: &Shell, text: &str, style: Style, inventory: bool) -> String {
     use std::fmt::Write;
     let mut plan = Plan::default();
-    let mut unicode = vec![];
-    let mut count = 0;
-    for (i, line) in text.split('\n').enumerate() {
-        for (j, c) in line.chars().enumerate() {
-            let kind = match c {
-                '\u{061c}'
-                | '\u{200e}'
-                | '\u{200f}'
-                | '\u{202a}'..='\u{202e}'
-                | '\u{2066}'..='\u{2069}' => "bidirectional Unicode control",
-                '\u{200b}'..='\u{200d}'
-                | '\u{2060}'
-                | '\u{feff}'
-                | '\u{00ad}'
-                | '\u{2028}'
-                | '\u{2029}' => "invisible Unicode character",
-                '\t' => continue,
-                c if c.is_control() => "control character",
-                c if !c.is_ascii() => {
-                    count += 1;
-                    if unicode.len() < 6 {
-                        unicode.push(format!(
-                            "{}:{} U+{:04X} · {}",
-                            i + 1,
-                            j + 1,
-                            c as u32,
-                            excerpt(line.trim())
-                        ));
-                    }
-                    continue;
-                }
-                _ => continue,
-            };
-            plan.risk = Some(Risk::Critical);
-            plan.warn(format!("{kind} U+{:04X} at {}:{}", c as u32, i + 1, j + 1));
-        }
-    }
-    if count > 0 {
+    let unicode = detectors::unicode::scan(text, &mut plan.findings);
+    if unicode.count > 0 {
+        let examples = unicode
+            .examples
+            .into_iter()
+            .map(|(line, col, c, source)| {
+                format!(
+                    "{line}:{col} U+{:04X} · {}",
+                    c as u32,
+                    excerpt(source.trim())
+                )
+            })
+            .collect();
         plan.detailed(
             Risk::Low,
             "non-ASCII text",
-            &format!("{count} character(s)"),
+            &format!("{} character(s)", unicode.count),
             false,
-            unicode,
+            examples,
         );
     }
-    let hidden_characters = plan.risk == Some(Risk::Critical);
     flow::analyze(shell, text, &mut plan);
-    plan.binary_changes(shell);
-    let risk = plan.risk.unwrap_or(Risk::Low);
+    plan.inspect_paths(shell);
+    let risk = plan.risk.max(plan.findings.highest()).unwrap_or(Risk::Low);
     let mut out = format!(
         "  Host     {}/{}\n  Risk     {}    {}\n",
         flow::os().to_ascii_lowercase(),
@@ -284,38 +238,24 @@ pub fn report(shell: &Shell, text: &str, style: Style, inventory: bool) -> Strin
         style.paint("1", "REVIEW ONLY")
     );
     let mut alerts = String::new();
-    if plan.shell_pipe {
-        writeln!(
-            alerts,
-            "\n{}",
-            style.paint(
-                Risk::Critical.color(),
-                " DANGER · Text piped into a shell can execute arbitrary commands. "
+    for kind in [
+        FindingKind::ShellPipe,
+        FindingKind::HiddenCharacter,
+        FindingKind::ObfuscatedCommand,
+    ] {
+        if let Some(finding) = plan.findings.iter().find(|f| f.kind == kind) {
+            let message = if kind == FindingKind::HiddenCharacter {
+                "WARNING · Hidden or control characters may disguise the script."
+            } else {
+                &finding.evidence
+            };
+            writeln!(
+                alerts,
+                "\n{}",
+                style.paint(finding.severity.color(), &format!(" {message} "))
             )
-        )
-        .unwrap();
-    }
-    if hidden_characters {
-        writeln!(
-            alerts,
-            "\n{}",
-            style.paint(
-                Risk::Critical.color(),
-                " WARNING · Hidden or control characters may disguise the script. "
-            )
-        )
-        .unwrap();
-    }
-    if plan.command_count > 0 {
-        writeln!(
-            alerts,
-            "\n{}",
-            style.paint(
-                Risk::Critical.color(),
-                " DANGER: the script constructs command names from obfuscated or assembled inputs. "
-            )
-        )
-        .unwrap();
+            .unwrap();
+        }
     }
     out.push_str(&alerts);
     // Show the invoking command in preference to a wall of intermediate
@@ -332,6 +272,27 @@ pub fn report(shell: &Shell, text: &str, style: Style, inventory: bool) -> Strin
             writeln!(out, "  obfuscated: {original}").unwrap();
             writeln!(out, "  deobfuscated: {decoded}").unwrap();
         }
+    }
+    for finding in plan.findings.iter() {
+        // The pipeline and assembly alerts already include their evidence.
+        if matches!(
+            finding.kind,
+            FindingKind::ShellPipe | FindingKind::ObfuscatedCommand
+        ) {
+            continue;
+        }
+        let label = format!(
+            "[{}] {}",
+            finding.severity.label().to_uppercase(),
+            finding.kind.label()
+        );
+        writeln!(
+            out,
+            "  {} · {}",
+            style.paint(finding.severity.color(), &label),
+            finding.evidence
+        )
+        .unwrap();
     }
     if !plan.warnings.is_empty() {
         writeln!(out, "\n{}", style.paint("1;33", "Warnings")).unwrap();
@@ -467,7 +428,7 @@ pub fn report(shell: &Shell, text: &str, style: Style, inventory: bool) -> Strin
     )
     .unwrap();
     out.push_str(&alerts);
-    if plan.command_count > 0 {
+    if plan.findings.has(FindingKind::ObfuscatedCommand) {
         writeln!(
             out,
             "{}",

@@ -1,6 +1,6 @@
 //! Infer the default installation scope without running a package manager or
 //! reading arbitrary project/user configuration.
-use super::{Analysis, Call, Cap, Op, Reason, Target};
+use super::{Analysis, Call, Cap, Effect, Op, Reason, Target};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PackageScope {
@@ -101,29 +101,29 @@ impl Analysis<'_> {
             }
         };
         self.op = Op::Package(scope);
-        if scope == Query {
-            self.effects.push((Cap::ReadMeta, Target::None));
-            if !matches!(call.tool, "dpkg" | "rpm") && !matches!(args, ["--version" | "--help", ..])
-            {
-                self.effects.push((Cap::Network, Target::None));
+        let remote = !matches!(call.tool, "dpkg" | "rpm");
+        if scope != Query {
+            if remote {
+                self.effect(Cap::Network, Target::None);
             }
-            return;
+            self.effect(Cap::RunScript, Target::None);
         }
-        if !matches!(call.tool, "dpkg" | "rpm") {
-            self.effects.push((Cap::Network, Target::None));
-        }
-        self.effects.push((Cap::RunScript, Target::None));
-        if matches!(scope, System | Configured) {
-            self.effects.push((Cap::WriteSystemBin, Target::None));
-        }
-        if matches!(scope, User | Configured) {
-            self.effects.push((Cap::WriteUserBin, Target::None));
-        }
-        if scope == Workspace {
-            self.effects.push((Cap::WriteFile, Target::Default(".")));
-        }
-        if scope == Unknown {
-            self.unsure(Reason::Unsupported);
+        match scope {
+            Query => {
+                self.effect(Cap::ReadMeta, Target::None);
+                if remote && !matches!(args, ["--version" | "--help", ..]) {
+                    self.effect(Cap::Network, Target::None);
+                }
+            }
+            System => self.effect(Cap::WriteSystemBin, Target::None),
+            User => self.effect(Cap::WriteUserBin, Target::None),
+            Configured => {
+                for cap in [Cap::WriteSystemBin, Cap::WriteUserBin] {
+                    self.effects.push(Effect::possible(cap, Target::None));
+                }
+            }
+            Workspace => self.effect(Cap::WriteFile, Target::Default(".")),
+            Unknown => self.unsure(Reason::Unsupported),
         }
     }
 }

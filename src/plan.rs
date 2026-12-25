@@ -193,6 +193,8 @@ async fn inspect_pipeline(
             None
         };
         let crate::policy::Review {
+            mut findings,
+            streams_download,
             role,
             mut access,
             child_prompt,
@@ -207,7 +209,10 @@ async fn inspect_pipeline(
             a.redirect = true;
             policy.record(cwd, &mut access, a);
         }
+        crate::policy::inspect_paths(cwd, &access, &mut findings);
         stages.push(Stage {
+            findings,
+            streams_download,
             backend: policy.backend(tool, &args),
             always_prompt: child_prompt || policy.always_prompt(tool, &args),
             name,
@@ -220,6 +225,20 @@ async fn inspect_pipeline(
         });
     }
     Ok(stages)
+}
+
+pub fn findings(stages: &[Stage]) -> crate::analysis::Findings {
+    let mut findings = crate::analysis::Findings::default();
+    for (index, stage) in stages.iter().enumerate() {
+        findings.merge(&stage.findings);
+        if index > 0 && crate::unpipe::shell_sink(stage) {
+            crate::analysis::detectors::shell_pipe(
+                &mut findings,
+                stages[index - 1].streams_download,
+            );
+        }
+    }
+    findings
 }
 
 // Validate recursively before calling Brush. In particular, substitutions

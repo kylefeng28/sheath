@@ -14,36 +14,50 @@ fn concrete_and_literal_script_arguments_produce_identical_effects() {
         (
             "stat",
             &["-c", "%i", "file"],
-            vec![(ReadMeta, Path("file"))],
+            vec![Effect::new(ReadMeta, Path("file"))],
         ),
         (
             "stat",
             &["-f", "%d", "file"],
-            vec![(ReadMeta, Path("file"))],
+            vec![Effect::new(ReadMeta, Path("file"))],
         ),
-        ("ps", &["-axo", "uid=,comm="], vec![(ReadMeta, None)]),
-        ("kill", &["-0", "42"], vec![(ReadMeta, None)]),
-        ("kill", &["-TERM", "42"], vec![(Signal, Process("42"))]),
+        (
+            "ps",
+            &["-axo", "uid=,comm="],
+            vec![Effect::new(ReadMeta, None)],
+        ),
+        ("kill", &["-0", "42"], vec![Effect::new(ReadMeta, None)]),
+        (
+            "kill",
+            &["-TERM", "42"],
+            vec![Effect::new(Signal, Process("42"))],
+        ),
         ("shift", &["2"], vec![]),
         ("basename", &["/a/file.sh", ".sh"], vec![]),
-        ("mktemp", &["-d"], vec![(CreateDir, None)]),
+        ("mktemp", &["-d"], vec![Effect::new(CreateDir, None)]),
         ("mktemp", &["-u", "-d"], vec![]),
         ("mktemp", &["-du"], vec![]),
         (
             "mktemp",
             &["-p", "here", "x.XXXX"],
-            vec![(WriteFile, Path("here"))],
+            vec![Effect::new(WriteFile, Path("here"))],
         ),
-        ("cat", &["-"], vec![(ReadFile, Stdin)]),
+        ("cat", &["-"], vec![Effect::new(ReadFile, Stdin)]),
         (
             "ls",
             &[],
-            vec![(ReadDir, Default(".")), (ReadMeta, Default("."))],
+            vec![
+                Effect::new(ReadDir, Default(".")),
+                Effect::new(ReadMeta, Default(".")),
+            ],
         ),
         (
             "cp",
             &["in", "out"],
-            vec![(WriteFile, Path("out")), (ReadFile, Path("in"))],
+            vec![
+                Effect::new(WriteFile, Path("out")),
+                Effect::new(ReadFile, Path("in")),
+            ],
         ),
     ] {
         let concrete = analyze_words(tool, args);
@@ -65,8 +79,16 @@ fn concrete_and_literal_script_arguments_produce_identical_effects() {
 fn decoding_preserves_file_effects_and_distinguishes_encoding() {
     let result = analyze_words("xxd", &["-r", "-p", "input", "output"]);
     assert_eq!(result.op, Op::DecodeBytes);
-    assert!(result.effects.contains(&(ReadFile, Path("input"))));
-    assert!(result.effects.contains(&(WriteFile, Path("output"))));
+    assert!(
+        result
+            .effects
+            .contains(&Effect::new(ReadFile, Path("input")))
+    );
+    assert!(
+        result
+            .effects
+            .contains(&Effect::new(WriteFile, Path("output")))
+    );
     assert_eq!(analyze_words("base64", &["-d"]).op, Op::DecodeBytes);
     assert_ne!(analyze_words("base64", &["input"]).op, Op::DecodeBytes);
 }
@@ -83,11 +105,11 @@ fn find_effects_accumulate_and_preserve_unknown_children() {
     assert_eq!(
         result.effects,
         [
-            (ReadDir, Path("src")),
-            (ReadMeta, Path("src")),
-            (WriteFile, Path("out")),
-            (DeleteFile, Path("src")),
-            (RunCommand, None)
+            Effect::new(ReadDir, Path("src")),
+            Effect::new(ReadMeta, Path("src")),
+            Effect::new(WriteFile, Path("out")),
+            Effect::new(DeleteFile, Path("src")),
+            Effect::new(RunCommand, None)
         ]
     );
     assert_eq!(
@@ -98,7 +120,7 @@ fn find_effects_accumulate_and_preserve_unknown_children() {
         analyze_words("find", &["-name", "-delete"])
             .effects
             .iter()
-            .all(|(cap, _)| cap.read_only())
+            .all(|effect| effect.cap.read_only())
     );
     assert!(
         !analyze_words("find", &["-exec", "cat"])
@@ -117,7 +139,11 @@ fn runtime_flags_are_not_safe_probes() {
             symbolic: &[true, false],
         },
     );
-    assert!(result.effects.contains(&(Signal, Process("42"))));
+    assert!(
+        result
+            .effects
+            .contains(&Effect::possible(Signal, Process("42")))
+    );
     assert!(result.uncertainty.contains(&Reason::Runtime));
     for (tool, arg) in [
         ("ps", "--unknown"),
@@ -143,9 +169,9 @@ fn filters_retain_both_edits_and_program_risk() {
         assert_eq!(
             analyze_words(tool, args).effects,
             [
-                (ReadFile, Path("file")),
-                (WriteFile, Path("file")),
-                (RunScript, None)
+                Effect::new(ReadFile, Path("file")),
+                Effect::new(WriteFile, Path("file")),
+                Effect::new(RunScript, None)
             ]
         );
     }
@@ -154,7 +180,7 @@ fn filters_retain_both_edits_and_program_risk() {
         let args = [expr, "file"];
         assert_eq!(
             analyze_words(tool, &args).effects,
-            [(ReadFile, Path("file"))]
+            [Effect::new(ReadFile, Path("file"))]
         );
         let dynamic = analyze(
             rules,
@@ -164,7 +190,7 @@ fn filters_retain_both_edits_and_program_risk() {
                 symbolic: &[true, false],
             },
         );
-        assert!(dynamic.effects.contains(&(RunScript, None)));
+        assert!(dynamic.effects.contains(&Effect::possible(RunScript, None)));
     }
     assert_eq!(
         analyze_words("shasum", &["-a", "256", "payload"]).op,
@@ -172,7 +198,10 @@ fn filters_retain_both_edits_and_program_risk() {
     );
     assert_eq!(
         analyze_words("grep", &["-f", "patterns", "file"]).effects,
-        [(ReadFile, Path("patterns")), (ReadFile, Path("file"))]
+        [
+            Effect::new(ReadFile, Path("patterns")),
+            Effect::new(ReadFile, Path("file"))
+        ]
     );
 }
 
@@ -183,7 +212,13 @@ fn download_options_have_tool_specific_effects_even_with_unknown_flags() {
         "wget",
         &["-T", "5", "-O", "tool", "https://example.org/tool"],
     );
-    assert_eq!(wget.effects, [(Network, None), (WriteFile, Path("tool"))]);
+    assert_eq!(
+        wget.effects,
+        [
+            Effect::new(Network, None),
+            Effect::new(WriteFile, Path("tool"))
+        ]
+    );
     assert_eq!(
         wget.op,
         Op::Download {
@@ -206,9 +241,9 @@ fn download_options_have_tool_specific_effects_even_with_unknown_flags() {
     assert_eq!(
         curl.effects,
         [
-            (Network, None),
-            (ReadFile, Path("file")),
-            (WriteFile, Path("response"))
+            Effect::new(Network, None),
+            Effect::new(ReadFile, Path("file")),
+            Effect::new(WriteFile, Path("response"))
         ]
     );
     assert!(curl.uncertainty.contains(&Reason::Unsupported));
@@ -228,4 +263,51 @@ fn nested_analysis_is_bounded_and_an_explicit_path_is_not_a_builtin() {
     assert_eq!(cursor.uncertainty, [Reason::Ambiguous]);
     let result = analyze_words("nice", &["-n", "3", "./stat", "file"]);
     assert_eq!(result.children[0].result.uncertainty, [Reason::UnknownTool]);
+}
+
+#[test]
+fn configured_destinations_are_possible_independently_of_other_effects() {
+    for (tool, args) in [
+        ("npm", &["install", "-g", "tool"][..]),
+        ("pip", &["install", "tool"]),
+    ] {
+        let result = analyze_words(tool, args);
+        assert_eq!(
+            result.effects,
+            [
+                Effect::new(Network, None),
+                Effect::new(RunScript, None),
+                Effect::possible(WriteSystemBin, None),
+                Effect::possible(WriteUserBin, None),
+            ]
+        );
+    }
+    let user = analyze_words("pip", &["install", "--user", "tool"]);
+    assert!(user.effects.contains(&Effect::new(WriteUserBin, None)));
+    assert!(
+        !user
+            .effects
+            .iter()
+            .any(|effect| effect.cap == WriteSystemBin)
+    );
+}
+
+#[test]
+fn runtime_targets_retain_paths_and_do_not_erase_child_effects() {
+    let result = analyze(
+        Policy::installer_rules(),
+        Call {
+            tool: "sudo",
+            args: &["cp", "input", "⟦destination⟧"],
+            symbolic: &[false, false, true],
+        },
+    );
+    assert_eq!(result.effects, [Effect::possible(RunCommand, None)]);
+    let child = &result.children[0].result;
+    assert_eq!(child.uncertainty, [Reason::Runtime]);
+    assert!(
+        child
+            .effects
+            .contains(&Effect::possible(WriteFile, Path("⟦destination⟧")))
+    );
 }

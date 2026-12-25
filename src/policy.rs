@@ -7,7 +7,7 @@ use std::{
 };
 
 pub use crate::analysis::Cap;
-use crate::analysis::{self, Call, Rule, Rules, Target};
+use crate::analysis::{self, Call, Certainty, Effect, Findings, Rule, Rules, Target};
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub enum Origin {
@@ -24,12 +24,14 @@ pub struct Access {
     pub cap: Cap,
     pub target: Option<String>,
     pub protected: bool,
-    pub possible: bool,
+    pub certainty: Certainty,
     pub redirect: bool,
 }
 
 #[derive(Default)]
 pub struct Review {
+    pub findings: Findings,
+    pub streams_download: bool,
     pub role: Option<String>,
     pub access: Vec<Access>,
     pub child_prompt: bool,
@@ -37,6 +39,8 @@ pub struct Review {
 
 #[derive(Debug)]
 pub struct Stage {
+    pub findings: Findings,
+    pub streams_download: bool,
     pub name: String,
     pub backend: Option<Backend>,
     pub always_prompt: bool,
@@ -82,6 +86,8 @@ pub struct Policy {
     pub safe_env: Vec<String>,
     roles: BTreeMap<String, Vec<Cap>>,
     when: Vec<Rule>,
+    #[serde(skip)]
+    custom_classification: bool,
 }
 
 fn home(path: &Path) -> PathBuf {
@@ -106,6 +112,22 @@ pub(crate) fn resolved(path: &Path) -> PathBuf {
         }
     }
     path.to_owned()
+}
+
+pub fn inspect_paths(cwd: &Path, access: &[Access], findings: &mut Findings) {
+    let home = env::var_os("HOME").map(PathBuf::from);
+    for item in access {
+        if let Some(target) = &item.target
+            && (item.cap.changes_path() || item.cap.read_only())
+        {
+            let path = cwd.join(target);
+            findings.path(item.cap, &path, home.as_deref());
+            let real = resolved(&path);
+            if real != path {
+                findings.path(item.cap, &real, home.as_deref());
+            }
+        }
+    }
 }
 
 impl Policy {
@@ -157,6 +179,12 @@ impl Policy {
         policy
             .protected
             .extend(policy.sandbox.deny_read_write.iter().cloned());
+        policy.custom_classification = base != include_str!("../policies/default.toml")
+            || !user.roles.is_empty()
+            || user
+                .when
+                .iter()
+                .any(|rule| rule.caps.is_some() || rule.role.is_some());
         policy.roles.extend(user.roles);
         user.when.append(&mut policy.when);
         policy.when = user.when;
@@ -252,7 +280,7 @@ impl Policy {
         });
         Access {
             cap,
-            possible: false,
+            certainty: Certainty::Inferred,
             redirect: false,
             target: target.map(str::to_owned),
             protected,
@@ -271,7 +299,9 @@ impl Policy {
                         .iter()
                         .any(|a| a.cap == cap && a.target == item.target)
                 {
-                    access.push(self.access(cwd, cap, Some(target)));
+                    let mut binary = self.access(cwd, cap, Some(target));
+                    binary.certainty = item.certainty;
+                    access.push(binary);
                 }
             }
         }
@@ -302,18 +332,42 @@ impl Policy {
             role: result.role.map(str::to_owned),
             ..Review::default()
         };
+        review.findings.merge(&result.findings);
         self.collect_access(cwd, result, &mut review);
+        // User policy owns the concrete permissions. Keep the built-in
+        // detector evidence even if the policy replaced a command decoder.
+        if self.custom_classification {
+            let baseline = analysis::analyze(Self::installer_rules(), Call::concrete(name, &words));
+            review.findings.merge(&baseline.findings);
+            let mut embedded = Review::default();
+            self.collect_access(cwd, baseline, &mut embedded);
+            review.streams_download |= embedded.streams_download;
+            inspect_paths(cwd, &embedded.access, &mut review.findings);
+        }
         review
     }
 
     fn collect_access(&self, cwd: &Path, result: analysis::Analysis<'_>, review: &mut Review) {
+        if let analysis::Op::Download {
+            output: None,
+            url: Some(url),
+            ..
+        } = result.op
+        {
+            review.streams_download |= analysis::detectors::remote(url);
+        }
         if let analysis::Op::Compression(label) = result.op {
             review.role = Some(label.into());
         }
         if let analysis::Op::Package(scope) = result.op {
             review.role = Some(scope.label().into());
         }
-        for (cap, target) in result.effects {
+        for Effect {
+            cap,
+            target,
+            certainty,
+        } in result.effects
+        {
             let expanded;
             let generated;
             let target = match target {
@@ -327,7 +381,7 @@ impl Policy {
                         cap,
                         target: Some(pid.into()),
                         protected: false,
-                        possible: false,
+                        certainty,
                         redirect: false,
                     });
                     continue;
@@ -340,8 +394,7 @@ impl Policy {
                 }
             };
             let mut item = self.access(cwd, cap, target);
-            item.possible = cap.binary_label().is_some()
-                && result.op == analysis::Op::Package(analysis::PackageScope::Configured);
+            item.certainty = certainty;
             self.record(cwd, &mut review.access, item);
         }
         if !result.uncertainty.is_empty() {

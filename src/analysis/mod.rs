@@ -3,7 +3,10 @@ use crate::sandbox::Backend;
 use serde::Deserialize;
 use std::collections::BTreeMap;
 mod binaries;
+pub mod detectors;
+mod findings;
 pub use binaries::binary_cap;
+pub use findings::{Finding, FindingKind, Findings, Severity};
 mod compression;
 mod filters;
 mod operands;
@@ -198,6 +201,39 @@ pub enum Target<'a> {
     Default(&'a str),
 }
 
+/// Certainty of an individual effect, independent of whether control flow
+/// reaches the command. Both variants retain the same permission checks.
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub enum Certainty {
+    Inferred,
+    Possible,
+}
+
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub struct Effect<'a> {
+    pub cap: Cap,
+    pub target: Target<'a>,
+    pub certainty: Certainty,
+}
+
+impl<'a> Effect<'a> {
+    pub fn new(cap: Cap, target: Target<'a>) -> Self {
+        Self {
+            cap,
+            target,
+            certainty: Certainty::Inferred,
+        }
+    }
+
+    pub fn possible(cap: Cap, target: Target<'a>) -> Self {
+        Self {
+            cap,
+            target,
+            certainty: Certainty::Possible,
+        }
+    }
+}
+
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub enum Reason {
     UnknownTool,
@@ -262,14 +298,26 @@ pub enum Op<'a> {
 
 #[derive(Debug, PartialEq, Eq, Default)]
 pub struct Analysis<'a> {
+    pub findings: Findings,
     pub role: Option<&'a str>,
-    pub effects: Vec<(Cap, Target<'a>)>,
+    pub effects: Vec<Effect<'a>>,
     pub op: Op<'a>,
     pub children: Vec<Child<'a>>,
     pub uncertainty: Vec<Reason>,
 }
 
 impl<'a> Analysis<'a> {
+    fn effect(&mut self, cap: Cap, target: Target<'a>) {
+        // A runtime operand can change option parsing for the whole command.
+        // Keep the effect and its target even when the interpretation is tentative.
+        self.effects
+            .push(if self.uncertainty.contains(&Reason::Runtime) {
+                Effect::possible(cap, target)
+            } else {
+                Effect::new(cap, target)
+            });
+    }
+
     fn unsure(&mut self, reason: Reason) {
         if !self.uncertainty.contains(&reason) {
             self.uncertainty.push(reason);
@@ -279,25 +327,25 @@ impl<'a> Analysis<'a> {
     fn paths(&mut self, cap: Cap, paths: &[&'a str], rule: &'a Rule) {
         let input = cap == Cap::ReadFile && (rule.flags.is_some() || rule.syntax.is_some());
         if cap == Cap::RunScript {
-            self.effects.push((cap, Target::None));
+            self.effect(cap, Target::None);
         } else if paths.is_empty() {
             let fallback = if input { Target::Stdin } else { Target::None };
-            self.effects.push((
+            self.effect(
                 cap,
                 rule.default_path
                     .as_deref()
                     .map_or(fallback, Target::Default),
-            ));
+            );
         } else {
             for &path in paths {
-                self.effects.push((
+                self.effect(
                     cap,
                     if input && path == "-" {
                         Target::Stdin
                     } else {
                         Target::Path(path)
                     },
-                ));
+                );
             }
         }
     }
@@ -311,7 +359,9 @@ pub struct Child<'a> {
 }
 
 pub fn analyze<'a>(rules: Rules<'a>, call: Call<'a>) -> Analysis<'a> {
-    decode(rules, call, 0)
+    let mut result = decode(rules, call, 0);
+    detectors::commands(&mut result, call.tool, call.args);
+    result
 }
 
 fn decode<'a>(rules: Rules<'a>, call: Call<'a>, depth: usize) -> Analysis<'a> {
@@ -448,7 +498,7 @@ fn decode<'a>(rules: Rules<'a>, call: Call<'a>, depth: usize) -> Analysis<'a> {
     let Ok(mut paths) = parsed else {
         for &cap in caps {
             if !cap.read_only() {
-                out.effects.push((cap, Target::None));
+                out.effect(cap, Target::None);
             }
         }
         out.unsure(Reason::Unsupported);
@@ -459,8 +509,9 @@ fn decode<'a>(rules: Rules<'a>, call: Call<'a>, depth: usize) -> Analysis<'a> {
             out.unsure(Reason::Ambiguous);
             return out;
         };
-        out.effects
-            .extend(dest.iter().map(|&cap| (cap, Target::Path(last))));
+        for &cap in dest {
+            out.effect(cap, Target::Path(last));
+        }
         if sources.is_empty() {
             out.unsure(Reason::Ambiguous);
         }

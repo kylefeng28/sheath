@@ -421,3 +421,20 @@ fn analyze_builtin_only_displays_the_inner_pipeline() {
     );
     assert!(!stderr.contains("Run?") && !dir.path().join("marker").exists());
 }
+
+#[test]
+fn interactive_review_shows_shared_findings_before_approval() {
+    let (_, log) = run(
+        "echo hello >> ~/.bashrc\nn\nanalyze -- 'cp file ~/.ssh/authorized_keys'\necho ok # \u{200b}\nexit\n",
+    );
+    assert!(
+        log.find("modifies shell startup configuration").unwrap() < log.find("Run?").unwrap(),
+        "{log}"
+    );
+    assert!(
+        log.contains("modifies SSH authorization")
+            && log.contains("invisible Unicode character U+200B"),
+        "{log}"
+    );
+    assert_eq!(log.matches("Run?").count(), 1);
+}

@@ -1,23 +1,62 @@
+use crate::analysis::{Findings, detectors};
 use crate::policy::{Cap, Origin, Stage};
 use std::io::{self, IsTerminal, Write};
+
+impl crate::analysis::Severity {
+    pub fn color(self) -> &'static str {
+        match self {
+            Self::Low => "32",
+            Self::Medium => "33",
+            Self::High => "1;31",
+            Self::Critical => "1;97;41",
+        }
+    }
+}
 
 pub fn preview(stages: &[Stage], sandbox: Option<&str>) {
     let _ = render(
         &mut io::stderr().lock(),
         stages,
         sandbox,
-        false,
+        None,
         io::stderr().is_terminal(),
     );
 }
 
-pub fn analysis(stages: &[Stage], cli: bool) -> io::Result<()> {
+pub fn source(text: &str) -> Findings {
+    let mut findings = Findings::default();
+    detectors::unicode::scan(text, &mut findings);
+    findings
+}
+
+pub fn warnings(out: &mut dyn Write, findings: &Findings, color: bool) -> io::Result<()> {
+    for finding in findings.iter() {
+        let (start, end) = if color {
+            (finding.severity.color(), "\x1b[0m")
+        } else {
+            ("", "")
+        };
+        if color {
+            write!(out, "\x1b[{start}m")?;
+        }
+        writeln!(
+            out,
+            "  [{}] {} · {}{end}",
+            finding.severity.label().to_uppercase(),
+            finding.kind.label(),
+            finding.evidence
+        )?;
+    }
+    Ok(())
+}
+
+pub fn analysis(stages: &[Stage], text: &str, cli: bool) -> io::Result<()> {
     if cli {
         render(
             &mut io::stdout().lock(),
             stages,
             None,
-            true,
+            Some(text),
             io::stdout().is_terminal(),
         )
     } else {
@@ -25,7 +64,7 @@ pub fn analysis(stages: &[Stage], cli: bool) -> io::Result<()> {
             &mut io::stderr().lock(),
             stages,
             None,
-            true,
+            Some(text),
             io::stderr().is_terminal(),
         )
     }
@@ -35,7 +74,7 @@ fn render(
     out: &mut dyn Write,
     stages: &[Stage],
     sandbox: Option<&str>,
-    analysis: bool,
+    source_text: Option<&str>,
     terminal: bool,
 ) -> io::Result<()> {
     let color = terminal && std::env::var_os("NO_COLOR").is_none();
@@ -49,19 +88,18 @@ fn render(
         "{cyan}── Permissions ─────────────────────────────────{reset}"
     )?;
     match sandbox {
-        _ if analysis => writeln!(out, "  Review only · no commands executed")?,
+        _ if source_text.is_some() => writeln!(out, "  Review only · no commands executed")?,
         Some(label) => writeln!(out, "  {cyan}sandbox{reset} · {label}")?,
         None if stages[0].origin != Origin::Builtin => {
             writeln!(out, "  {cyan}nono launcher{reset} · direct (unsandboxed)")?
         }
         None => writeln!(out, "  {cyan}shell builtins{reset} · no sandbox")?,
     }
-    if analysis && stages.iter().skip(1).any(crate::unpipe::shell_sink) {
-        writeln!(
-            out,
-            "  {yellow}DANGER · Text piped into a shell can execute arbitrary commands.{reset}"
-        )?;
+    let mut findings = crate::plan::findings(stages);
+    if let Some(text) = source_text {
+        findings.merge(&source(text));
     }
+    warnings(out, &findings, color)?;
     for (index, stage) in stages.iter().enumerate() {
         let redact = !stage.sensitive.is_empty();
         let origin = match stage.origin {
@@ -136,7 +174,11 @@ fn render(
                 Cap::SetEnv => "set_env",
                 Cap::Unknown => "unable to determine permissions",
             };
-            let qualifier = if a.possible { "possible " } else { "" };
+            let qualifier = if a.certainty == crate::analysis::Certainty::Possible {
+                "possible "
+            } else {
+                ""
+            };
             write!(out, "    {style}{qualifier}{label}")?;
             if let Some(target) = &a.target
                 && !redact

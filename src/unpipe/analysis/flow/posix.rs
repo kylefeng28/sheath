@@ -1,7 +1,7 @@
 //! Apply shared effects to symbolic paths. No filesystem or process probes.
 use super::super::Risk::*;
 use super::{Context, Output, Value, Walker, arch, os};
-use crate::analysis::{Analysis, Cap, Op, Reason, Target, TempParent};
+use crate::analysis::{Analysis, Cap, Certainty, Effect, Op, Reason, Target, TempParent};
 
 fn runtime() -> Output {
     Output::data(Value::unknown("runtime"))
@@ -73,7 +73,7 @@ impl Walker<'_> {
     }
 
     pub(super) fn inventory(&mut self, result: &Analysis<'_>, matched: bool) {
-        for &(cap, target) in &result.effects {
+        for &Effect { cap, target, .. } in &result.effects {
             let generated;
             let path = match target {
                 Target::Suffixed(path, suffix) => {
@@ -114,7 +114,7 @@ impl Walker<'_> {
         ctx: Context,
     ) -> Option<Output> {
         let uncertain = result.uncertainty.iter().any(|r| *r != Reason::Runtime);
-        let has = |cap| result.effects.iter().any(|(c, _)| *c == cap);
+        let has = |cap| result.effects.iter().any(|effect| effect.cap == cap);
         let mut warn = |label| self.plan.action(High, label, text, ctx.conditional);
         match result.op {
             Op::Plain => return None,
@@ -274,7 +274,7 @@ impl Walker<'_> {
                     warn("directory change requires review");
                     self.scope.cwd = "⟦cwd⟧".into();
                 } else {
-                    self.scope.cwd = match result.effects[0].1 {
+                    self.scope.cwd = match result.effects[0].target {
                         Target::Default("~") => "$HOME".into(),
                         Target::Path(path) if path != "-" => self.scope.path(path),
                         _ => "⟦cwd⟧".into(),
@@ -297,7 +297,7 @@ impl Walker<'_> {
                     if nested
                         .effects
                         .iter()
-                        .any(|(cap, _)| *cap == Cap::DeleteFile)
+                        .any(|effect| effect.cap == Cap::DeleteFile)
                     {
                         warn("remove matching files");
                     } else if nested.op != Op::Stat
@@ -344,9 +344,9 @@ impl Walker<'_> {
     ) {
         self.inventory(result, false);
         let mut details = Vec::new();
-        for &(cap, _) in &result.effects {
-            if let Some(label) = cap.binary_label() {
-                let qualifier = if scope == crate::analysis::PackageScope::Configured {
+        for effect in &result.effects {
+            if let Some(label) = effect.cap.binary_label() {
+                let qualifier = if effect.certainty == Certainty::Possible {
                     "possible "
                 } else {
                     ""
@@ -383,8 +383,8 @@ impl Walker<'_> {
                 ctx.conditional,
             );
         }
-        for &(cap, _) in &child.result.effects {
-            let label = match cap {
+        for effect in &child.result.effects {
+            let label = match effect.cap {
                 Cap::DeleteFile | Cap::DeleteDir if !matched => "remove files",
                 Cap::WriteFile | Cap::AppendFile | Cap::CreateDir => "modify files",
                 Cap::SetClock => "possible system clock change",
