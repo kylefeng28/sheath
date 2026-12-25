@@ -19,11 +19,16 @@ use std::{
 const LIMIT: usize = 1024 * 1024;
 
 #[derive(Clone, Copy)]
-struct Style(bool);
+pub(crate) struct Style(bool);
 
 impl Style {
-    fn stderr() -> Self {
-        Self(io::stderr().is_terminal() && std::env::var_os("NO_COLOR").is_none())
+    fn output(stdout: bool) -> Self {
+        let terminal = if stdout {
+            io::stdout().is_terminal()
+        } else {
+            io::stderr().is_terminal()
+        };
+        Self(terminal && std::env::var_os("NO_COLOR").is_none())
     }
 
     fn paint(self, code: &'static str, text: &str) -> String {
@@ -49,7 +54,7 @@ impl Style {
     }
 }
 
-fn visible(s: &str) -> String {
+pub(crate) fn visible(s: &str) -> String {
     use std::fmt::Write;
     let mut out = String::new();
     for c in s.chars() {
@@ -268,11 +273,20 @@ enum Source<'a> {
 pub struct Request<'a> {
     source: Source<'a>,
     inventory: bool,
+    json: bool,
 }
 
-fn request(args: &[String], standalone: bool) -> Result<Request<'_>, String> {
-    let inventory = args.first().is_some_and(|s| s == "--inventory");
-    let source = match &args[usize::from(inventory)..] {
+fn request(mut args: &[String], standalone: bool) -> Result<Request<'_>, String> {
+    let (mut inventory, mut json) = (false, false);
+    while let Some((flag, rest)) = args.split_first() {
+        match flag.as_str() {
+            "--inventory" if !inventory => inventory = true,
+            "--json" if !json => json = true,
+            _ => break,
+        }
+        args = rest;
+    }
+    let source = match args {
         [] if standalone && !io::stdin().is_terminal() => Source::Stdin,
         [s] if s == "-" && standalone => Source::Stdin,
         [s] if s == "--clipboard" => Source::Clipboard,
@@ -282,12 +296,16 @@ fn request(args: &[String], standalone: bool) -> Result<Request<'_>, String> {
             return Err(if standalone {
                 cli::USAGE
             } else {
-                "usage: unpipe [--inventory] URL_OR_FILE | --clipboard"
+                "usage: unpipe [--json] [--inventory] URL_OR_FILE | --clipboard"
             }
             .into());
         }
     };
-    Ok(Request { source, inventory })
+    Ok(Request {
+        source,
+        inventory,
+        json,
+    })
 }
 
 pub fn intercept(stages: &[Stage]) -> Option<Result<Request<'_>, String>> {
@@ -314,6 +332,7 @@ pub fn intercept(stages: &[Stage]) -> Option<Result<Request<'_>, String>> {
         return Some(Ok(Request {
             source: Source::Named(url),
             inventory: false,
+            json: false,
         }));
     }
     Some(Err(
@@ -321,8 +340,19 @@ pub fn intercept(stages: &[Stage]) -> Option<Result<Request<'_>, String>> {
     ))
 }
 
-pub(crate) fn analyze_text(shell: &Shell, text: &str) -> String {
-    analysis::report(shell, text, Style(false), true)
+pub(crate) fn analyze_text(shell: &Shell, text: &str, cli: bool) -> String {
+    analysis::report(shell, text, Style::output(cli), true)
+}
+
+pub(crate) fn json(shell: &Shell, text: &str, stages: Option<&[Stage]>) -> Result<String, String> {
+    analysis::json(shell, text, stages)
+}
+
+pub(crate) fn stdout(report: &str) -> Result<(), String> {
+    match writeln!(io::stdout().lock(), "{report}") {
+        Err(e) if e.kind() != io::ErrorKind::BrokenPipe => Err(e.to_string()),
+        _ => Ok(()),
+    }
 }
 
 pub async fn review(
@@ -331,21 +361,24 @@ pub async fn review(
     editor: &mut DefaultEditor,
     request: Request<'_>,
 ) -> Result<(), String> {
+    let json = request.json;
     let report = render(shell, request, Some((policy, editor))).await?;
+    if json {
+        return stdout(&report);
+    }
     eprintln!("{report}");
     Ok(())
 }
 
 async fn render(
     shell: &Shell,
-    Request { source, inventory }: Request<'_>,
+    Request {
+        source,
+        inventory,
+        json,
+    }: Request<'_>,
     repl: Option<(&Policy, &mut DefaultEditor)>,
 ) -> Result<String, String> {
-    let style = if repl.is_some() {
-        Style::stderr()
-    } else {
-        Style(io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none())
-    };
     let (label, key, bytes) = match source {
         Source::Stdin => (
             "stdin".into(),
@@ -372,7 +405,13 @@ async fn render(
             let policy = match &repl {
                 Some((policy, _)) => *policy,
                 None => {
-                    loaded = Policy::load()?;
+                    loaded = Policy::load().map_err(|error| {
+                        if json {
+                            "could not load Sheath policy".to_owned()
+                        } else {
+                            error
+                        }
+                    })?;
                     &loaded
                 }
             };
@@ -398,6 +437,18 @@ async fn render(
         return Err("NUL in script · refusing binary input".into());
     }
     let text = std::str::from_utf8(&bytes).map_err(|_| "script is not UTF-8")?;
+    if json {
+        // JSON keeps the same named-source baseline without prompts, diffs,
+        // terminal colors, source labels or cache chatter on either stream.
+        if let Some(key) = key {
+            let sha1 = hash(&SHA1_FOR_LEGACY_USE_ONLY, text.as_bytes());
+            if let Err(e) = snapshot(&key, &sha1, text) {
+                eprintln!("unpipe: cache unavailable: {}", e.kind());
+            }
+        }
+        return analysis::json(shell, text, None);
+    }
+    let style = Style::output(repl.is_none());
     let header = format!(
         "{}\n  Source   {label}",
         style.heading("── unpipe · Script review ───────────────────────────────")
@@ -419,7 +470,7 @@ async fn render(
             }
             None => None,
         };
-        compare(editor, &key, text, Style::stderr());
+        compare(editor, &key, text, Style::output(false));
     }
     let report = analysis::report(shell, text, style, inventory);
     Ok(if standalone {
@@ -432,6 +483,15 @@ async fn render(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clipboard_request_accepts_json_without_reading_the_clipboard() {
+        for standalone in [false, true] {
+            let args = ["--json".to_owned(), "--clipboard".to_owned()];
+            let request = request(&args, standalone).unwrap();
+            assert!(request.json && matches!(request.source, Source::Clipboard));
+        }
+    }
 
     #[test]
     fn diff_escapes_untrusted_controls_before_adding_terminal_colors() {

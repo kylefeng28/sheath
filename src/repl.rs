@@ -5,6 +5,34 @@ use policy::Policy;
 use rustyline::error::ReadlineError;
 use std::io::IsTerminal;
 
+const ANALYZE_USAGE: &str = "analyze [--json] -- 'command'";
+
+struct Analyze<'a> {
+    text: &'a str,
+    json: bool,
+}
+
+fn analyze_args(args: &[String]) -> Option<Analyze<'_>> {
+    match args {
+        [separator, text] if separator == "--" => Some(Analyze { text, json: false }),
+        [format, separator, text] if format == "--json" && separator == "--" => {
+            Some(Analyze { text, json: true })
+        }
+        _ => None,
+    }
+}
+
+fn analyze_help() {
+    println!(
+        "usage: sheath {ANALYZE_USAGE}
+
+Review one quoted shell command without running it.
+  --json   Write a versioned JSON report to stdout without prompts
+
+Use single quotes in the calling shell to prevent command substitution."
+    );
+}
+
 pub fn run_sheath() -> Result<std::process::ExitCode, Box<dyn std::error::Error>> {
     let mut args = std::env::args_os().skip(1);
     let first = args.next();
@@ -12,16 +40,28 @@ pub fn run_sheath() -> Result<std::process::ExitCode, Box<dyn std::error::Error>
         println!("sheath {}", env!("CARGO_PKG_VERSION"));
         return Ok(std::process::ExitCode::SUCCESS);
     }
+    if matches!(
+        first.as_deref().and_then(|s| s.to_str()),
+        Some("--help" | "-h")
+    ) {
+        println!("usage: sheath\n\nStart the interactive shell.\n");
+        analyze_help();
+        return Ok(std::process::ExitCode::SUCCESS);
+    }
+    let operands;
     let analyze = if first.as_deref() == Some("analyze".as_ref()) {
-        let command = match (args.next(), args.next(), args.next()) {
-            (Some(flag), Some(text), None) if flag == "--" => text.into_string().ok(),
-            _ => None,
-        };
-        let Some(text) = command else {
-            eprintln!("usage: sheath analyze -- 'command'");
+        operands = args
+            .map(|arg| arg.into_string())
+            .collect::<Result<Vec<_>, _>>();
+        if matches!(operands.as_deref(), Ok([flag]) if matches!(flag.as_str(), "--help" | "-h")) {
+            analyze_help();
+            return Ok(std::process::ExitCode::SUCCESS);
+        }
+        let Some(request) = operands.as_deref().ok().and_then(analyze_args) else {
+            eprintln!("usage: sheath {ANALYZE_USAGE}");
             return Ok(2.into());
         };
-        Some(text)
+        Some(request)
     } else {
         None
     };
@@ -38,7 +78,7 @@ pub fn run_sheath() -> Result<std::process::ExitCode, Box<dyn std::error::Error>
 
 async fn start(
     worker: Option<Program>,
-    analyze: Option<String>,
+    analyze: Option<Analyze<'_>>,
 ) -> Result<u8, Box<dyn std::error::Error>> {
     let mut builder = Shell::builder();
     for &name in builtins::NAMES {
@@ -61,10 +101,16 @@ async fn start(
         let params = shell.default_exec_params();
         return Ok(shell.run_program(program, &params).await?.exit_code.into());
     }
-    let policy = Policy::load()?;
-    if let Some(text) = analyze {
-        if let Err(error) = describe(&policy, &mut shell, &text, true).await {
-            eprintln!("sheath: {error}");
+    let policy = Policy::load().map_err(|error| {
+        if analyze.as_ref().is_some_and(|args| args.json) {
+            "could not load Sheath policy".to_owned()
+        } else {
+            error
+        }
+    })?;
+    if let Some(request) = analyze {
+        if let Err(error) = describe(&policy, &mut shell, request, true).await {
+            eprintln!("sheath: {}", unpipe::visible(&error));
             return Ok(2);
         }
         return Ok(0);
@@ -162,23 +208,39 @@ async fn start(
 }
 
 // This path never reaches run(), intercept(), launchers or Brush execution.
-async fn describe(policy: &Policy, shell: &mut Shell, text: &str, cli: bool) -> Result<(), String> {
-    let mut program = shell.parse_string(text).map_err(|e| e.to_string())?;
+async fn describe(
+    policy: &Policy,
+    shell: &mut Shell,
+    Analyze { text, json }: Analyze<'_>,
+    cli: bool,
+) -> Result<(), String> {
+    // Parser diagnostics may include arbitrary source text.
+    let mut program = shell.parse_string(text).map_err(|e| {
+        if json {
+            "invalid shell syntax".to_owned()
+        } else {
+            e.to_string()
+        }
+    })?;
     if program.complete_commands.is_empty() {
         return Err("expected a command to analyze".into());
     }
-    if let Ok(pipeline) = plan::pipeline(&mut program)
-        && let Ok(stages) = plan::describe(policy, shell, pipeline).await
-    {
+    let stages = match plan::pipeline(&mut program) {
+        Ok(pipeline) => plan::describe(policy, shell, pipeline).await.ok(),
+        Err(_) => None,
+    };
+    if json {
+        return unpipe::stdout(&unpipe::json(shell, text, stages.as_deref())?);
+    }
+    if let Some(stages) = stages {
         return preview::analysis(&stages, text, cli, shell).map_err(|e| e.to_string());
     }
     // Compound syntax and substitutions need the symbolic script walker.
-    let report = unpipe::analyze_text(shell, text);
+    let report = unpipe::analyze_text(shell, text, cli);
     if cli {
-        println!("{report}");
-    } else {
-        eprintln!("{report}");
+        return unpipe::stdout(&report);
     }
+    eprintln!("{report}");
     Ok(())
 }
 
@@ -225,19 +287,23 @@ async fn run(
         })?;
     if stages.iter().any(|s| s.name == "analyze") {
         if let [stage] = stages.as_slice()
-            && let [flag, text] = stage.args.as_slice()
-            && flag == "--"
             && stage.sensitive.is_empty()
             && !stage.access.iter().any(|a| a.redirect)
         {
-            describe(policy, shell, text, false)
-                .await
-                .map_err(|e| (2, e))?;
-            return Ok(0);
+            if matches!(stage.args.as_slice(), [flag] if matches!(flag.as_str(), "--help" | "-h")) {
+                analyze_help();
+                return Ok(0);
+            }
+            if let Some(request) = analyze_args(&stage.args) {
+                describe(policy, shell, request, false)
+                    .await
+                    .map_err(|e| (2, unpipe::visible(&e)))?;
+                return Ok(0);
+            }
         }
         return Err((
             2,
-            "usage: analyze -- 'command' (standalone, without redirects)".into(),
+            format!("usage: {ANALYZE_USAGE} (standalone, without redirects)"),
         ));
     }
     if let Some(request) = unpipe::intercept(&stages) {

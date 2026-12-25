@@ -1,0 +1,123 @@
+{
+    "schema_version": 1,
+    "mode": "concrete",
+    "operations": [
+        {
+            "tool": "cat",
+            "severity": "medium",
+            "label": "read",
+            "line": 1,
+            "column": 1,
+            "conditional": false,
+            "effects": [
+                {
+                    "cap": "read_file",
+                    "target": "/tmp/input",
+                    "target_kind": "path",
+                    "certainty": "inferred",
+                    "redirect": false
+                },
+                {
+                    "cap": "append_file",
+                    "target": "/tmp/out",
+                    "target_kind": "path",
+                    "certainty": "inferred",
+                    "redirect": true
+                }
+            ],
+            "children": [],
+            "uncertainty": [],
+            "findings": [],
+            "provenance": [
+                0,
+                1,
+                6
+            ],
+            "executable": false,
+            "host": null
+        }
+    ],
+    "inventory": {
+        "requests": {},
+        "reads": [
+            "/tmp/input"
+        ],
+        "writes": [
+            "/tmp/out"
+        ],
+        "removes": [],
+        "dirs": [],
+        "modifies": [],
+        "executables": []
+    },
+    "findings": [],
+    "provenance": {
+        "records": [
+            {
+                "id": 0,
+                "operation": "literal",
+                "inputs": [],
+                "kind": "literal",
+                "unresolved": false,
+                "possible": false
+            },
+            {
+                "id": 1,
+                "operation": "literal",
+                "inputs": [],
+                "kind": "literal",
+                "unresolved": false,
+                "possible": false
+            },
+            {
+                "id": 2,
+                "operation": "literal",
+                "inputs": [],
+                "kind": "literal",
+                "unresolved": false,
+                "possible": false
+            },
+            {
+                "id": 3,
+                "operation": "unknown",
+                "inputs": [],
+                "kind": "unknown",
+                "unresolved": true,
+                "possible": false
+            },
+            {
+                "id": 4,
+                "operation": "read_file",
+                "inputs": [
+                    3
+                ],
+                "kind": "derived",
+                "unresolved": true,
+                "possible": false
+            },
+            {
+                "id": 5,
+                "operation": "filter",
+                "inputs": [
+                    4
+                ],
+                "kind": "derived",
+                "unresolved": true,
+                "possible": false
+            },
+            {
+                "id": 6,
+                "operation": "append_file",
+                "inputs": [
+                    5
+                ],
+                "kind": "derived",
+                "unresolved": true,
+                "possible": false
+            }
+        ],
+        "incomplete": false
+    },
+    "severity": "medium",
+    "incomplete": false
+}
