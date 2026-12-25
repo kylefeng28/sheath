@@ -13,6 +13,43 @@ impl crate::analysis::Severity {
     }
 }
 
+// Review excerpts can include literal headers and URL credentials even when
+// there are no environment expansions. Keep these out of terminal evidence.
+pub(crate) fn redact_request(text: &str) -> std::borrow::Cow<'_, str> {
+    use std::borrow::Cow;
+    let mut offset = 0;
+    for token in text.split_inclusive(char::is_whitespace) {
+        let word = token.trim_end();
+        if matches!(
+            word,
+            "-H" | "--header"
+                | "--user"
+                | "-u"
+                | "--data"
+                | "--data-binary"
+                | "-d"
+                | "--post-data"
+                | "-F"
+                | "--cookie"
+                | "-b"
+        ) && (text.contains("curl") || text.contains("wget") || text.contains("://"))
+        {
+            return Cow::Owned(format!("{}[request arguments hidden]", &text[..offset]));
+        }
+        if let Some((_, tail)) = word.split_once("://") {
+            let authority = tail.split('/').next().unwrap_or_default();
+            if authority.contains('@') || tail.contains(['?', '#']) {
+                return Cow::Owned(format!(
+                    "{}[URL credentials or parameters hidden]",
+                    &text[..offset]
+                ));
+            }
+        }
+        offset += token.len();
+    }
+    Cow::Borrowed(text)
+}
+
 pub fn preview(stages: &[Stage], sandbox: Option<&str>) {
     let _ = render(
         &mut io::stderr().lock(),
@@ -50,13 +87,18 @@ pub fn warnings(out: &mut dyn Write, findings: &Findings, color: bool) -> io::Re
     Ok(())
 }
 
-pub fn analysis(stages: &[Stage], text: &str, cli: bool) -> io::Result<()> {
+pub fn analysis(
+    stages: &[Stage],
+    text: &str,
+    cli: bool,
+    shell: &brush_core::Shell,
+) -> io::Result<()> {
     if cli {
         render(
             &mut io::stdout().lock(),
             stages,
             None,
-            Some(text),
+            Some((shell, text)),
             io::stdout().is_terminal(),
         )
     } else {
@@ -64,7 +106,7 @@ pub fn analysis(stages: &[Stage], text: &str, cli: bool) -> io::Result<()> {
             &mut io::stderr().lock(),
             stages,
             None,
-            Some(text),
+            Some((shell, text)),
             io::stderr().is_terminal(),
         )
     }
@@ -74,7 +116,7 @@ fn render(
     out: &mut dyn Write,
     stages: &[Stage],
     sandbox: Option<&str>,
-    source_text: Option<&str>,
+    source_text: Option<(&brush_core::Shell, &str)>,
     terminal: bool,
 ) -> io::Result<()> {
     let color = terminal && std::env::var_os("NO_COLOR").is_none();
@@ -95,11 +137,22 @@ fn render(
         }
         None => writeln!(out, "  {cyan}shell builtins{reset} · no sandbox")?,
     }
-    let mut findings = crate::plan::findings(stages);
-    if let Some(text) = source_text {
-        findings.merge(&source(text));
+    let (report, details) = match source_text {
+        Some((shell, text)) => crate::unpipe::analysis::concrete(shell, text, stages),
+        None => (
+            crate::analysis::report::Report::new(
+                "concrete",
+                crate::plan::operations(stages),
+                crate::plan::findings(stages),
+                Default::default(),
+            ),
+            vec![],
+        ),
+    };
+    warnings(out, &report.findings, color)?;
+    for line in details {
+        writeln!(out, "    {line}")?;
     }
-    warnings(out, &findings, color)?;
     for (index, stage) in stages.iter().enumerate() {
         let redact = !stage.sensitive.is_empty();
         let origin = match stage.origin {
@@ -123,7 +176,11 @@ fn render(
         write!(
             out,
             "  {style}{origin}{role}{reset}  {:?}",
-            stage.executable
+            if redact {
+                std::path::Path::new("[redacted]")
+            } else {
+                stage.executable.as_path()
+            }
         )?;
         if redact {
             writeln!(
@@ -140,7 +197,14 @@ fn render(
             writeln!(out, " {keys:?} (values hidden)")?;
         } else {
             if !stage.args.is_empty() {
-                write!(out, " {:?}", stage.args)?;
+                if stage.access.iter().any(|a| a.cap == Cap::Network)
+                    && let std::borrow::Cow::Owned(safe) =
+                        redact_request(&format!("{} {}", stage.name, stage.args.join(" ")))
+                {
+                    write!(out, " {safe:?}")?;
+                } else {
+                    write!(out, " {:?}", stage.args)?;
+                }
             }
             writeln!(out)?;
         }

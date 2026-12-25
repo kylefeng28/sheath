@@ -86,6 +86,7 @@ fn escaped(text: &str, bytes: &mut Vec<u8>, percent_b: bool, numeric: &mut bool)
 fn finish(bytes: Vec<u8>) -> Value {
     if bytes.len() > LIMIT {
         let mut value = Value::unknown("truncated");
+        value.truncated = true;
         value.text = String::from_utf8_lossy(&bytes[..LIMIT - 32]).into_owned() + &value.text;
         return value;
     }

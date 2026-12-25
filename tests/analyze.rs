@@ -366,7 +366,7 @@ fn paths_depend_on_access_intent() {
 
 #[test]
 fn preserve_clickfix_reconstruction_during_migration() {
-    // CF-01. Add the concrete payload assertion when Phase 4 lands.
+    // CF-01. The shell pipe warning must retain the inert payload preview.
     let pipeline = r"printf '\145\143\150\157 hello' | sh";
     let script = symbolic(pipeline);
     let concrete = review(pipeline);
@@ -375,8 +375,11 @@ fn preserve_clickfix_reconstruction_during_migration() {
             report.contains("CRITICAL") && report.contains("DANGER"),
             "{report}"
         );
+        assert!(
+            report.contains("Decoded payload") && report.contains("│ echo hello"),
+            "{report}"
+        );
     }
-    assert!(script.contains("Decoded payload") && script.contains("│ echo hello"));
 
     // CF-02, CF-03
     for (input, name) in [
@@ -397,7 +400,19 @@ fn preserve_clickfix_reconstruction_during_migration() {
 
 #[test]
 fn preserve_metadata_and_archive_intent_during_migration() {
-    // FS-01, FS-02. Add the corresponding concrete assertions in Phase 3.
+    // FS-01, FS-02
+    let mode = review("chmod +x ./demo");
+    assert!(
+        mode.contains("modify_meta") && mode.contains("chmod +x") && !mode.contains("write_file"),
+        "{mode}"
+    );
+    let archive = review("tar -xzf demo.tar.gz -C ./out");
+    assert!(
+        archive.contains("extract archive")
+            && archive.contains("read_file \"demo.tar.gz\"")
+            && archive.contains("write_file \"./out\""),
+        "{archive}"
+    );
     let mode = symbolic("chmod +x ./demo");
     assert!(
         mode.contains("writes 0 · modifies 1") && mode.contains("chmod +x  $PWD/demo"),

@@ -22,6 +22,7 @@ impl Walker<'_> {
             source: input.source.clone(),
             ..Value::unknown("runtime")
         };
+        let mut origins = vec![];
         let mut has_files = false;
         let mut active = false;
         for effect in &result.effects {
@@ -29,13 +30,13 @@ impl Walker<'_> {
                 (Cap::ReadFile, Target::Path(file)) => {
                     has_files = true;
                     let path = self.scope.path(file);
-                    self.plan.reads.insert(path.clone());
-                    value.source = Some(self.downloads.get(&path).cloned().unwrap_or(path));
+                    let source = self.read_file(&path);
+                    origins.extend(source.origin);
+                    value.inherit(&source);
                 }
                 (Cap::WriteFile, Target::Path(file)) => {
                     let path = self.scope.path(file);
                     self.downloads.remove(&path);
-                    self.plan.modifies.insert(path);
                 }
                 (Cap::RunScript, _) => active = true,
                 _ => {}
@@ -83,17 +84,16 @@ impl Walker<'_> {
             }
         }
         if !has_files {
-            value.trace = input.trace;
+            value.inherit(input);
+            origins.extend(input.origin);
         }
+        self.plan
+            .provenance
+            .transform(&mut value, "filter", origins);
         Output::data(value)
     }
 
     pub(super) fn download(&mut self, url: &str, output: Option<&str>, ctx: Context) -> Output {
-        let host = url
-            .split_once("://")
-            .and_then(|(_, tail)| tail.split('/').next())
-            .unwrap_or("unknown host");
-        *self.plan.requests.entry(host.into()).or_default() += 1;
         let file = output.map(|s| self.scope.path(s));
         let dest = file.as_deref().unwrap_or(if ctx.capture {
             "<captured>"
@@ -106,9 +106,23 @@ impl Walker<'_> {
             &format!("{url} -> {dest}"),
             ctx.conditional || ctx.capture,
         );
+        let mut value = Value {
+            source: Some(url.to_owned()),
+            possible: ctx.conditional,
+            ..Value::unknown("runtime")
+        };
+        let inputs = self
+            .plan
+            .operations
+            .last()
+            .into_iter()
+            .flat_map(|op| op.provenance.iter().copied());
+        self.plan
+            .provenance
+            .transform(&mut value, "download", inputs);
+        self.plan.link_values(value.origin.as_slice());
         if let Some(path) = file {
-            self.plan.writes.insert(path.clone());
-            self.downloads.insert(path, url.into());
+            self.downloads.restore(&path, Some(value));
             return Output::default();
         }
         if ctx.capture {
@@ -117,10 +131,7 @@ impl Walker<'_> {
                 super::excerpt(url)
             ));
         }
-        Output::data(Value {
-            source: Some(url.into()),
-            ..Value::unknown("runtime")
-        })
+        Output::data(value)
     }
 
     pub(super) fn test(&mut self, args: &[Value], ctx: Context) -> Output {
@@ -149,7 +160,12 @@ impl Walker<'_> {
                             super::excerpt(source)
                         ));
                     }
-                    if let Some(url) = self.downloads.get(file) {
+                    if let Some(url) = self
+                        .downloads
+                        .get(file)
+                        .filter(|v| v.remote())
+                        .and_then(|v| v.source.as_deref())
+                    {
                         details.push(format!("file downloaded from {}", super::excerpt(url)));
                     }
                     self.plan.detailed(

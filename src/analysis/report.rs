@@ -1,0 +1,253 @@
+//! Owned review facts. No command buffers, executable plans or approval decisions.
+use super::{
+    Analysis, Cap, Certainty, FindingKind, Findings, Op, Reason, Severity, Target,
+    value::Provenance,
+};
+use serde::Serialize;
+use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Effect {
+    pub cap: Cap,
+    pub target: Option<String>,
+    pub target_kind: &'static str,
+    pub certainty: Certainty,
+    pub redirect: bool,
+}
+
+impl Effect {
+    pub fn redirect(cap: Cap, target: String) -> Self {
+        Self {
+            cap,
+            target: Some(target),
+            target_kind: "path",
+            certainty: Certainty::Inferred,
+            redirect: true,
+        }
+    }
+}
+
+#[derive(Default, Clone, Debug, Serialize)]
+pub struct Operation {
+    pub tool: String,
+    pub severity: Severity,
+    pub label: Option<String>,
+    pub line: Option<usize>,
+    pub column: Option<usize>,
+    pub conditional: bool,
+    pub effects: Vec<Effect>,
+    pub children: Vec<Self>,
+    pub uncertainty: Vec<Reason>,
+    pub findings: Vec<FindingKind>,
+    pub provenance: Vec<usize>,
+    pub executable: bool,
+    pub host: Option<String>,
+}
+
+impl Operation {
+    pub fn read(&mut self, path: String) {
+        self.effects.push(Effect {
+            cap: Cap::ReadFile,
+            target: Some(path),
+            target_kind: "path",
+            certainty: Certainty::Inferred,
+            redirect: false,
+        });
+    }
+
+    pub fn locate(&mut self, word: Option<&brush_parser::ast::Word>) {
+        if let Some(loc) = word.and_then(|w| w.loc.as_ref()) {
+            self.line = Some(loc.start.line);
+            self.column = Some(loc.start.column);
+            for child in &mut self.children {
+                child.locate(word);
+            }
+        }
+    }
+
+    pub fn decode(&mut self, result: &Analysis, path: &impl Fn(&str) -> String) {
+        self.label = result.op.label().or(result.role).map(str::to_owned);
+        self.executable = result.op.makes_executable();
+        if let Op::Download {
+            url: Some(url),
+            upload,
+            ..
+        } = result.op
+        {
+            if upload {
+                self.severity = Severity::High;
+            }
+            self.label = Some(
+                if upload {
+                    "possible upload"
+                } else {
+                    "download"
+                }
+                .into(),
+            );
+            self.host = reqwest::Url::parse(url)
+                .ok()
+                .and_then(|u| u.host_str().map(str::to_owned));
+        }
+        self.uncertainty.clone_from(&result.uncertainty);
+        self.observe(&result.findings);
+        self.effects.extend(result.effects.iter().map(|e| {
+            let (target_kind, target) = match e.target {
+                Target::None => ("none", None),
+                Target::Stdin => ("stdin", None),
+                Target::Service(name) => ("service", Some(name.to_owned())),
+                Target::Process(p) => ("process", Some(p.to_owned())),
+                Target::Path(p) | Target::Default(p) => ("path", Some(path(p))),
+                Target::Suffixed(p, s) => ("path", Some(path(&format!("{p}{s}")))),
+            };
+            Effect {
+                cap: e.cap,
+                target,
+                target_kind,
+                certainty: e.certainty,
+                redirect: false,
+            }
+        }));
+        for child in &result.children {
+            let mut op = Self {
+                tool: child.tool.into(),
+                conditional: self.conditional,
+                line: self.line,
+                column: self.column,
+                ..Self::default()
+            };
+            op.decode(&child.result, path);
+            if matches!(result.op, Op::Find) {
+                for e in &mut op.effects {
+                    if e.target.as_deref().is_some_and(|p| p.contains("{}")) {
+                        e.target = None;
+                        e.target_kind = "match";
+                        e.certainty = Certainty::Possible;
+                    }
+                }
+            }
+            self.children.push(op);
+        }
+    }
+
+    pub fn observe(&mut self, findings: &Findings) {
+        for f in findings.iter() {
+            if !self.findings.contains(&f.kind) {
+                self.findings.push(f.kind);
+            }
+        }
+    }
+
+    pub fn redact(&mut self) {
+        self.tool = "[redacted]".into();
+        self.host = None;
+        for effect in &mut self.effects {
+            effect.target = None;
+        }
+        for child in &mut self.children {
+            child.redact();
+        }
+    }
+
+    fn collect(&mut self, inventory: &mut Inventory, findings: &Findings, incomplete: &mut bool) {
+        let mut severity = findings
+            .iter()
+            .filter(|f| self.findings.contains(&f.kind))
+            .map(|f| f.severity)
+            .max()
+            .unwrap_or(Severity::Low)
+            .max(self.severity);
+        // Keep the same wire order regardless of when a walker visits redirects.
+        self.effects.sort_by_key(|e| e.redirect);
+        if !self.uncertainty.is_empty() {
+            *incomplete = true;
+            severity = severity.max(Severity::High);
+        }
+        if let Some(host) = &self.host {
+            *inventory.requests.entry(host.clone()).or_default() += 1;
+        }
+        for effect in &self.effects {
+            use Cap::*;
+            severity = severity.max(match effect.cap {
+                Unknown | RunCommand | RunScript | WriteSystemBin | WriteUserBin
+                | ConfigureService | DeleteFile | DeleteDir => Severity::High,
+                ReadFile | ReadDir | ReadMeta | CreateDir => Severity::Low,
+                _ => Severity::Medium,
+            });
+            let Some(p) = &effect.target else { continue };
+            if effect.target_kind != "path" {
+                continue;
+            }
+            if self.tool == "cd" && !effect.redirect {
+                continue;
+            }
+            let set = match effect.cap {
+                ReadFile | ReadDir | ReadMeta => &mut inventory.reads,
+                WriteFile | AppendFile => &mut inventory.writes,
+                ModifyMeta => &mut inventory.modifies,
+                DeleteFile | DeleteDir => &mut inventory.removes,
+                CreateDir => &mut inventory.dirs,
+                _ => continue,
+            };
+            set.insert(p.clone());
+            if self.executable && matches!(effect.cap, ModifyMeta | WriteFile) && !effect.redirect {
+                inventory.executables.insert(p.clone());
+            }
+        }
+        for child in &mut self.children {
+            child.collect(inventory, findings, incomplete);
+            severity = severity.max(child.severity);
+        }
+        self.severity = severity;
+    }
+}
+
+#[derive(Default, Debug, Serialize)]
+pub struct Inventory {
+    pub requests: BTreeMap<String, usize>,
+    pub reads: BTreeSet<String>,
+    pub writes: BTreeSet<String>,
+    pub removes: BTreeSet<String>,
+    pub dirs: BTreeSet<String>,
+    pub modifies: BTreeSet<String>,
+    pub executables: BTreeSet<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Report {
+    pub schema_version: u8,
+    pub mode: &'static str,
+    pub operations: Vec<Operation>,
+    pub inventory: Inventory,
+    pub findings: Findings,
+    pub provenance: Provenance,
+    pub severity: Severity,
+    pub incomplete: bool,
+}
+
+impl Report {
+    pub fn new(
+        mode: &'static str,
+        mut operations: Vec<Operation>,
+        findings: Findings,
+        provenance: Provenance,
+    ) -> Self {
+        let mut inventory = Inventory::default();
+        let mut severity = findings.highest().unwrap_or(Severity::Low);
+        let mut incomplete = provenance.incomplete;
+        for op in &mut operations {
+            op.collect(&mut inventory, &findings, &mut incomplete);
+            severity = severity.max(op.severity);
+        }
+        Self {
+            schema_version: 1,
+            mode,
+            operations,
+            inventory,
+            findings,
+            provenance,
+            severity,
+            incomplete,
+        }
+    }
+}

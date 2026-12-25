@@ -170,7 +170,7 @@ async fn describe(policy: &Policy, shell: &mut Shell, text: &str, cli: bool) -> 
     if let Ok(pipeline) = plan::pipeline(&mut program)
         && let Ok(stages) = plan::describe(policy, shell, pipeline).await
     {
-        return preview::analysis(&stages, text, cli).map_err(|e| e.to_string());
+        return preview::analysis(&stages, text, cli, shell).map_err(|e| e.to_string());
     }
     // Compound syntax and substitutions need the symbolic script walker.
     let report = unpipe::analyze_text(shell, text);

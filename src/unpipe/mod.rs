@@ -1,5 +1,5 @@
 //! Review downloaded scripts as data. Never dispatch the original pipeline.
-mod analysis;
+pub(crate) mod analysis;
 pub(crate) mod cli;
 mod clipboard;
 

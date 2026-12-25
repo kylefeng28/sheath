@@ -193,6 +193,7 @@ async fn inspect_pipeline(
             None
         };
         let crate::policy::Review {
+            mut operation,
             mut findings,
             pipe,
             role,
@@ -210,7 +211,9 @@ async fn inspect_pipeline(
             policy.record(cwd, &mut access, a);
         }
         crate::policy::inspect_paths(cwd, &access, &mut findings);
+        operation.locate(simple.word_or_name.as_ref());
         stages.push(Stage {
+            operation,
             findings,
             pipe,
             backend: policy.backend(tool, &args),
@@ -225,6 +228,47 @@ async fn inspect_pipeline(
         });
     }
     Ok(stages)
+}
+
+pub fn operations(stages: &[Stage]) -> Vec<crate::analysis::report::Operation> {
+    use crate::analysis::{FindingKind, report::Effect};
+    stages
+        .iter()
+        .enumerate()
+        .map(|(i, stage)| {
+            let mut op = stage.operation.clone();
+            op.observe(&stage.findings);
+            if i > 0 && (stage.pipe.shell || stage.resolves_to_shell()) {
+                op.findings.push(FindingKind::ShellPipe);
+            }
+            for a in &stage.access {
+                if a.redirect
+                    || a.target.is_some()
+                        && matches!(a.cap, Cap::WriteSystemBin | Cap::WriteUserBin)
+                        && !op
+                            .effects
+                            .iter()
+                            .any(|e| e.cap == a.cap && e.target == a.target)
+                {
+                    op.effects.push(Effect {
+                        cap: a.cap,
+                        target: a.target.clone(),
+                        target_kind: "path",
+                        certainty: a.certainty,
+                        redirect: a.redirect
+                            || stage
+                                .access
+                                .iter()
+                                .any(|item| item.redirect && item.target == a.target),
+                    });
+                }
+            }
+            if !stage.sensitive.is_empty() {
+                op.redact();
+            }
+            op
+        })
+        .collect()
 }
 
 pub fn findings(stages: &[Stage]) -> crate::analysis::Findings {

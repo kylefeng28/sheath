@@ -1,8 +1,15 @@
 //! Walk syntax only. Never ask Brush to evaluate an installer word.
 mod flow;
 use super::{Style, visible};
+use crate::{
+    analysis::{
+        report::{Operation, Report},
+        value::Provenance,
+    },
+    policy::Stage,
+};
 use brush_core::Shell;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use crate::analysis::{Cap, FindingKind, Findings, Severity as Risk, detectors};
 
@@ -31,56 +38,88 @@ struct PipelineFindings {
 
 #[derive(Default)]
 struct Plan {
+    operations: Vec<Operation>,
+    provenance: Provenance,
     command_count: usize,
     escapes: Vec<(String, String, bool)>,
     messages: Vec<String>,
     actions: Vec<Action>,
-    requests: BTreeMap<String, usize>,
-    reads: BTreeSet<String>,
-    writes: BTreeSet<String>,
-    removes: BTreeSet<String>,
-    dirs: BTreeSet<String>,
-    modifies: BTreeSet<String>,
-    executables: BTreeSet<String>,
     warnings: Vec<String>,
     risk: Option<Risk>,
     findings: Findings,
 }
 
 impl Plan {
+    fn link_values(&mut self, ids: &[usize]) {
+        if let Some(op) = self.operations.last_mut() {
+            for id in ids {
+                if !op.provenance.contains(id) {
+                    if op.provenance.len() >= 32 {
+                        self.provenance.incomplete = true;
+                        break;
+                    }
+                    op.provenance.push(*id);
+                }
+            }
+        }
+    }
+
     fn inspect_paths(&mut self, shell: &Shell) {
         let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
-        for path in &self.reads {
-            self.findings
-                .path(Cap::ReadFile, path.as_str().as_ref(), home.as_deref());
-        }
-        let destinations = self
-            .writes
-            .iter()
-            .chain(&self.modifies)
-            .chain(&self.removes)
-            .chain(&self.dirs)
-            .collect::<BTreeSet<_>>();
-        let mut binary_changes = Vec::new();
-        for path in destinations {
-            let raw = std::path::Path::new(path);
-            let expanded =
-                if let Ok(rest) = raw.strip_prefix("$HOME").or_else(|_| raw.strip_prefix("~")) {
-                    home.as_ref()
-                        .map(|dir| dir.join(rest))
+        fn inspect(
+            op: &mut Operation,
+            shell: &Shell,
+            home: Option<&std::path::Path>,
+            all: &mut Findings,
+            changes: &mut BTreeMap<String, Cap>,
+        ) {
+            let mut local = Findings::default();
+            let mut extra = vec![];
+            for e in &op.effects {
+                if e.target_kind != "path" {
+                    continue;
+                }
+                let Some(path) = e.target.as_deref() else {
+                    continue;
+                };
+                let raw = std::path::Path::new(path);
+                let expanded = if let Ok(rest) =
+                    raw.strip_prefix("$HOME").or_else(|_| raw.strip_prefix("~"))
+                {
+                    home.map(|dir| dir.join(rest))
                         .unwrap_or_else(|| raw.to_owned())
                 } else if let Ok(rest) = raw.strip_prefix("$PWD") {
                     shell.working_dir().join(rest)
                 } else {
                     raw.to_owned()
                 };
-            self.findings
-                .path(Cap::WriteFile, &expanded, home.as_deref());
-            if let Some(cap) = crate::analysis::binary_cap(&expanded, home.as_deref()) {
-                binary_changes.push((cap, path.clone()));
+                local.path(e.cap, raw, home);
+                local.path(e.cap, &expanded, home);
+                if e.cap.changes_path()
+                    && let Some(cap) = crate::analysis::binary_cap(&expanded, home)
+                {
+                    changes.insert(path.to_owned(), cap);
+                    if !op
+                        .effects
+                        .iter()
+                        .any(|other| other.cap == cap && other.target == e.target)
+                    {
+                        extra.push(crate::analysis::report::Effect { cap, ..e.clone() });
+                    }
+                }
+            }
+            op.effects.extend(extra);
+            op.observe(&local);
+            all.merge(&local);
+            for child in &mut op.children {
+                inspect(child, shell, home, all, changes);
             }
         }
-        for (cap, path) in binary_changes {
+        let mut changes = BTreeMap::new();
+        for op in &mut self.operations {
+            inspect(op, shell, home.as_deref(), &mut self.findings, &mut changes);
+        }
+        for (path, cap) in changes {
             self.action(
                 Risk::High,
                 cap.binary_label().unwrap(),
@@ -194,6 +233,7 @@ fn preview(s: &str) -> String {
 }
 
 fn bounded(s: &str, limit: usize) -> String {
+    let s = crate::preview::redact_request(s);
     let mut text: String = s.chars().take(limit).collect();
     if text.len() < s.len() {
         text.push_str("...");
@@ -203,8 +243,7 @@ fn bounded(s: &str, limit: usize) -> String {
         .replace("<U+27E7>", "⟧")
 }
 
-pub fn report(shell: &Shell, text: &str, style: Style, inventory: bool) -> String {
-    use std::fmt::Write;
+fn build(shell: &Shell, text: &str, stages: Option<&[Stage]>) -> (Report, Plan) {
     let mut plan = Plan::default();
     let unicode = detectors::unicode::scan(text, &mut plan.findings);
     if unicode.count > 0 {
@@ -229,7 +268,63 @@ pub fn report(shell: &Shell, text: &str, style: Style, inventory: bool) -> Strin
     }
     flow::analyze(shell, text, &mut plan);
     plan.inspect_paths(shell);
-    let risk = plan.risk.max(plan.findings.highest()).unwrap_or(Risk::Low);
+    let mut report = if let Some(stages) = stages {
+        let mut operations = crate::plan::operations(stages);
+        plan.findings.merge(&crate::plan::findings(stages));
+        if operations.len() != plan.operations.len() {
+            plan.provenance.incomplete = true;
+        } else {
+            for (op, flow) in operations.iter_mut().zip(&mut plan.operations) {
+                op.provenance = std::mem::take(&mut flow.provenance);
+                for kind in &flow.findings {
+                    if !op.findings.contains(kind) {
+                        op.findings.push(*kind);
+                    }
+                }
+            }
+        }
+        Report::new(
+            "concrete",
+            operations,
+            std::mem::take(&mut plan.findings),
+            std::mem::take(&mut plan.provenance),
+        )
+    } else {
+        Report::new(
+            "symbolic",
+            std::mem::take(&mut plan.operations),
+            std::mem::take(&mut plan.findings),
+            std::mem::take(&mut plan.provenance),
+        )
+    };
+    report.incomplete |= !plan.warnings.is_empty() || report.provenance.incomplete;
+    report.severity = report.severity.max(plan.risk.unwrap_or(Risk::Low));
+    (report, plan)
+}
+
+pub(super) fn json(shell: &Shell, text: &str, stages: Option<&[Stage]>) -> Result<String, String> {
+    serde_json::to_string(&build(shell, text, stages).0).map_err(|e| e.to_string())
+}
+
+pub(crate) fn concrete(shell: &Shell, text: &str, stages: &[Stage]) -> (Report, Vec<String>) {
+    let (report, plan) = build(shell, text, Some(stages));
+    let mut details = vec![];
+    if stages.iter().all(|s| s.sensitive.is_empty()) {
+        for action in plan.actions {
+            if let Action::Step(step, _) = action
+                && step.label == "execute piped script"
+            {
+                details.extend(step.details);
+            }
+        }
+    }
+    (report, details)
+}
+
+pub fn report(shell: &Shell, text: &str, style: Style, inventory: bool) -> String {
+    use std::fmt::Write;
+    let (report, plan) = build(shell, text, None);
+    let risk = report.severity;
     let mut out = format!(
         "  Host     {}/{}\n  Risk     {}    {}\n",
         flow::os().to_ascii_lowercase(),
@@ -243,7 +338,7 @@ pub fn report(shell: &Shell, text: &str, style: Style, inventory: bool) -> Strin
         FindingKind::HiddenCharacter,
         FindingKind::ObfuscatedCommand,
     ] {
-        if let Some(finding) = plan.findings.iter().find(|f| f.kind == kind) {
+        if let Some(finding) = report.findings.iter().find(|f| f.kind == kind) {
             let message = if kind == FindingKind::HiddenCharacter {
                 "WARNING · Hidden or control characters may disguise the script."
             } else {
@@ -273,7 +368,7 @@ pub fn report(shell: &Shell, text: &str, style: Style, inventory: bool) -> Strin
             writeln!(out, "  deobfuscated: {decoded}").unwrap();
         }
     }
-    for finding in plan.findings.iter() {
+    for finding in report.findings.iter() {
         // The pipeline and assembly alerts already include their evidence.
         if matches!(
             finding.kind,
@@ -370,31 +465,31 @@ pub fn report(shell: &Shell, text: &str, style: Style, inventory: bool) -> Strin
             writeln!(out, "                  {line}").unwrap();
         }
     }
-    if !plan.requests.is_empty()
-        || !plan.reads.is_empty()
-        || !plan.writes.is_empty()
-        || !plan.modifies.is_empty()
-        || !plan.removes.is_empty()
-        || !plan.dirs.is_empty()
+    if !report.inventory.requests.is_empty()
+        || !report.inventory.reads.is_empty()
+        || !report.inventory.writes.is_empty()
+        || !report.inventory.modifies.is_empty()
+        || !report.inventory.removes.is_empty()
+        || !report.inventory.dirs.is_empty()
     {
         writeln!(out, "\n{}", style.heading("Inventory · files and network")).unwrap();
         writeln!(
             out,
             "  Reads {} · writes {} · modifies {} · removes {} · directories {}",
-            plan.reads.len(),
-            plan.writes.len(),
-            plan.modifies.len(),
-            plan.removes.len(),
-            plan.dirs.len()
+            report.inventory.reads.len(),
+            report.inventory.writes.len(),
+            report.inventory.modifies.len(),
+            report.inventory.removes.len(),
+            report.inventory.dirs.len()
         )
         .unwrap();
         if inventory {
             for (operation, paths) in [
-                ("read", &plan.reads),
-                ("write", &plan.writes),
-                ("modify", &plan.modifies),
-                ("remove", &plan.removes),
-                ("mkdir", &plan.dirs),
+                ("read", &report.inventory.reads),
+                ("write", &report.inventory.writes),
+                ("modify", &report.inventory.modifies),
+                ("remove", &report.inventory.removes),
+                ("mkdir", &report.inventory.dirs),
             ] {
                 for file in paths.iter().take(100) {
                     writeln!(out, "  {operation:<9} {}", excerpt(file)).unwrap();
@@ -411,10 +506,10 @@ pub fn report(shell: &Shell, text: &str, style: Style, inventory: bool) -> Strin
             )
             .unwrap();
         }
-        for (host, n) in &plan.requests {
+        for (host, n) in &report.inventory.requests {
             writeln!(out, "  Network   {n} request(s) to {}", excerpt(host)).unwrap();
         }
-        for exe in &plan.executables {
+        for exe in &report.inventory.executables {
             writeln!(out, "  chmod +x  {}", excerpt(exe)).unwrap();
         }
     }
@@ -428,7 +523,7 @@ pub fn report(shell: &Shell, text: &str, style: Style, inventory: bool) -> Strin
     )
     .unwrap();
     out.push_str(&alerts);
-    if plan.findings.has(FindingKind::ObfuscatedCommand) {
+    if report.findings.has(FindingKind::ObfuscatedCommand) {
         writeln!(
             out,
             "{}",

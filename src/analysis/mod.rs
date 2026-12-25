@@ -5,6 +5,8 @@ use std::collections::BTreeMap;
 mod binaries;
 pub mod detectors;
 mod findings;
+pub mod report;
+pub mod value;
 pub use binaries::binary_cap;
 pub use findings::{Finding, FindingKind, Findings, Severity};
 mod archive;

@@ -41,67 +41,10 @@ pub(super) fn arch() -> &'static str {
     }
 }
 
-use crate::analysis::detectors::{self, Trace};
-
-#[derive(Default, Clone, PartialEq)]
-struct Value {
-    symbolic: bool,
-    trace: Trace,
-    text: String,
-    // Origin of a runtime value, or the file whose digest it represents.
-    source: Option<String>,
-    digest: Option<String>,
-}
-
-impl Value {
-    fn literal(text: impl Into<String>) -> Self {
-        Self {
-            text: text.into(),
-            ..Self::default()
-        }
-    }
-    fn unknown(name: &str) -> Self {
-        Self {
-            symbolic: true,
-            ..Self::literal(format!("⟦{name}⟧"))
-        }
-    }
-    fn known(&self) -> bool {
-        !self.symbolic
-    }
-    fn append(&mut self, other: Self) {
-        if self.text.is_empty() {
-            *self = other;
-        } else if !other.text.is_empty() {
-            // Count splits inside a name, not a path separator or a list of flags.
-            let joins = if other.text.contains('/') || self.text.ends_with('/') {
-                other.trace.joins
-            } else if !self.text.contains(char::is_whitespace)
-                && self.text.ends_with(|c: char| c.is_ascii_alphanumeric())
-                && other.text.starts_with(|c: char| c.is_ascii_alphanumeric())
-            {
-                self.trace
-                    .joins
-                    .saturating_add(other.trace.joins)
-                    .saturating_add(1)
-            } else {
-                self.trace.joins.max(other.trace.joins)
-            };
-            self.trace.merge(other.trace);
-            self.trace.joins = joins;
-            self.symbolic |= other.symbolic;
-            self.text.push_str(&other.text);
-            self.digest = None;
-            self.source = self.source.take().or(other.source);
-        }
-        if self.text.len() > 4096 {
-            self.text.truncate(self.text.floor_char_boundary(4064));
-            self.text.push_str("⟦truncated⟧");
-            self.symbolic = true;
-            self.digest = None;
-        }
-    }
-}
+use crate::analysis::{
+    detectors,
+    value::{Files, Provenance, Value},
+};
 
 #[derive(Clone, Default)]
 struct Scope {
@@ -126,32 +69,28 @@ impl Scope {
         )
     }
 
-    fn join(&mut self, other: &Self) {
+    fn join(&mut self, other: &Self, graph: &mut Provenance) {
         self.locals.extend(other.locals.iter().cloned());
+        for i in 0..self.args.len().max(other.args.len()) {
+            if let Some(current) = self.args.get_mut(i) {
+                current.join(other.args.get(i), "argument", graph);
+            } else {
+                let mut merged = Value::unknown("argument");
+                merged.join(other.args.get(i), "argument", graph);
+                self.args.push(merged);
+            }
+        }
         if self.cwd != other.cwd {
             self.cwd = "⟦cwd⟧".into();
         }
         for (key, v) in self.vars.iter_mut() {
-            if other.vars.get(key) != Some(v) {
-                let source = other
-                    .vars
-                    .get(key)
-                    .and_then(|x| x.source.clone())
-                    .or_else(|| v.source.clone());
-                let mut trace = v.trace;
-                if let Some(alternate) = other.vars.get(key) {
-                    trace.merge(alternate.trace);
-                }
-                *v = Value::unknown(key);
-                v.trace = trace;
-                v.source = source;
-            }
+            v.join(other.vars.get(key), key, graph);
         }
         for (key, v) in &other.vars {
-            self.vars.entry(key.clone()).or_insert_with(|| Value {
-                trace: v.trace,
-                source: v.source.clone(),
-                ..Value::unknown(key)
+            self.vars.entry(key.clone()).or_insert_with(|| {
+                let mut merged = Value::unknown(key);
+                merged.join(Some(v), key, graph);
+                merged
             });
         }
     }
@@ -203,7 +142,8 @@ struct Walker<'a> {
     assignment: Option<String>,
     scope: Scope,
     functions: BTreeMap<String, Rc<Block>>,
-    downloads: BTreeMap<String, String>,
+    downloads: Files,
+    group_input: Option<(Value, String)>,
     remaining: usize,
     scratch: usize,
     exit_handlers: BTreeSet<String>,
@@ -219,7 +159,8 @@ pub(super) fn analyze(shell: &Shell, text: &str, plan: &mut Plan) {
             ..Scope::default()
         },
         functions: BTreeMap::new(),
-        downloads: BTreeMap::new(),
+        downloads: Files::default(),
+        group_input: None,
         remaining: 10000,
         scratch: 0,
         exit_handlers: BTreeSet::new(),
@@ -230,11 +171,17 @@ pub(super) fn analyze(shell: &Shell, text: &str, plan: &mut Plan) {
             walker.block(&body, Context::default().branch());
         }
     }
+    if walker.plan.provenance.incomplete {
+        walker
+            .plan
+            .warn("Analysis incomplete: value or provenance limit reached");
+    }
 }
 
 impl Walker<'_> {
     fn parse(&mut self, text: &str, ctx: Context) -> Output {
         if ctx.depth > 12 {
+            self.plan.provenance.incomplete = true;
             self.plan
                 .warn("Nested substitutions exceed the analysis limit");
             return Output::default();
@@ -264,6 +211,7 @@ impl Walker<'_> {
                     continue;
                 }
                 let uncertain = index > 0 && result.success.is_none();
+                let skipped = uncertain.then(|| (self.scope.clone(), self.downloads.clone()));
                 let ctx = if uncertain { ctx.branch() } else { ctx };
                 let mut input = Value::default();
                 let previous = std::mem::take(&mut result);
@@ -273,12 +221,16 @@ impl Walker<'_> {
                 let mut interrupted = false;
                 for (stage, cmd) in pipeline.seq.iter().enumerate() {
                     if self.remaining == 0 || ctx.depth > 12 {
+                        self.plan.provenance.incomplete = true;
                         self.plan
                             .warn("Analysis limit reached. Review remaining commands manually");
                         interrupted = true;
                         break;
                     }
                     self.remaining -= 1;
+                    if stage > 0 {
+                        self.plan.provenance.step(&mut input, "pipe");
+                    }
                     let stage_ctx = Context {
                         capture: ctx.capture || stage + 1 < pipeline.seq.len(),
                         ..ctx
@@ -301,12 +253,51 @@ impl Walker<'_> {
                             Output::default()
                         }
                         Command::Compound(b, r) => {
+                            let mut output_path = None;
+                            let mut append = false;
                             if let Some(r) = r {
+                                let mut group = analysis::report::Operation {
+                                    tool: "group".into(),
+                                    conditional: ctx.conditional,
+                                    ..Default::default()
+                                };
                                 for redirect in &r.0 {
-                                    self.redirect(redirect, ctx, false);
+                                    let path = self.redirect(redirect, ctx, false, &mut group);
+                                    if matches!(
+                                        redirect,
+                                        IoRedirect::File(
+                                            None | Some(1),
+                                            Kind::Write | Kind::Clobber | Kind::Append,
+                                            _
+                                        ) | IoRedirect::OutputAndError(..)
+                                    ) {
+                                        output_path = path;
+                                        append = matches!(
+                                            redirect,
+                                            IoRedirect::File(_, Kind::Append, _)
+                                                | IoRedirect::OutputAndError(_, true)
+                                        );
+                                    }
                                 }
+                                self.plan.operations.push(group);
                             }
-                            self.block(b, stage_ctx)
+                            let mut prior = None;
+                            if stage > 0 {
+                                prior = self
+                                    .group_input
+                                    .replace((input, pipeline.seq[stage - 1].to_string()));
+                            }
+                            let output = self.block(
+                                b,
+                                Context {
+                                    capture: stage_ctx.capture || output_path.is_some(),
+                                    ..stage_ctx
+                                },
+                            );
+                            if stage > 0 {
+                                self.group_input = prior;
+                            }
+                            self.emit(output, output_path, append)
                         }
                     };
                     if let Some(scope) = before_pipeline {
@@ -314,6 +305,10 @@ impl Walker<'_> {
                     }
                     input = next.value.clone();
                     result = next;
+                }
+                if let Some((scope, files)) = skipped {
+                    self.scope.join(&scope, &mut self.plan.provenance);
+                    self.downloads.join(&files, &mut self.plan.provenance);
                 }
                 if !group.stages.is_empty() {
                     let source;
@@ -339,7 +334,7 @@ impl Walker<'_> {
                         result.printed = previous.printed;
                     } else if previous.printed && result.printed {
                         let mut joined = previous.value;
-                        joined.append(result.value);
+                        joined.append(result.value, &mut self.plan.provenance);
                         result.value = joined;
                     }
                 }
@@ -366,10 +361,23 @@ impl Walker<'_> {
         result
     }
 
+    fn optional_list(&mut self, list: &CompoundList, ctx: Context) {
+        let before = self.scope.clone();
+        let before_files = self.downloads.clone();
+        self.list(list, ctx.branch());
+        self.scope.join(&before, &mut self.plan.provenance);
+        self.downloads
+            .join(&before_files, &mut self.plan.provenance);
+    }
+
     fn block(&mut self, block: &Block, ctx: Context) -> Output {
+        let ctx = Context {
+            depth: ctx.depth + 1,
+            ..ctx
+        };
         match block {
             Block::IfClause(b) => {
-                let mut paths = vec![];
+                let mut merged: Option<(Scope, Files)> = None;
                 let mut result = Output::default();
                 let mut fallthrough = true;
                 for (condition, body) in std::iter::once((Some(&b.condition), &b.then)).chain(
@@ -383,29 +391,47 @@ impl Walker<'_> {
                         continue;
                     }
                     let before = self.scope.clone();
-                    let branch = if known.is_none() || !paths.is_empty() {
+                    let before_files = self.downloads.clone();
+                    let branch = if known.is_none() || merged.is_some() {
                         ctx.branch()
                     } else {
                         ctx
                     };
                     let next = self.list(body, branch);
-                    if known == Some(true) && paths.is_empty() {
+                    if known == Some(true) && merged.is_none() {
                         return next;
                     }
-                    if !next.value.text.is_empty() {
+                    // Fold each elif arm into one snapshot to bound memory.
+                    let scope = std::mem::replace(&mut self.scope, before);
+                    let files = std::mem::replace(&mut self.downloads, before_files);
+                    if let Some((prior, prior_files)) = &mut merged {
+                        result
+                            .value
+                            .join(Some(&next.value), "runtime", &mut self.plan.provenance);
+                        prior.join(&scope, &mut self.plan.provenance);
+                        prior_files.join(&files, &mut self.plan.provenance);
+                    } else {
+                        merged = Some((scope, files));
                         result.value = next.value;
                     }
-                    paths.push(std::mem::replace(&mut self.scope, before));
                     if known == Some(true) {
                         fallthrough = false;
                         break;
                     }
                 }
-                if !fallthrough && let Some(path) = paths.pop() {
-                    self.scope = path;
-                }
-                for path in paths {
-                    self.scope.join(&path);
+                if let Some((scope, files)) = merged {
+                    if fallthrough {
+                        if !result.value.text.is_empty() {
+                            result
+                                .value
+                                .join(None, "runtime", &mut self.plan.provenance);
+                        }
+                        self.scope.join(&scope, &mut self.plan.provenance);
+                        self.downloads.join(&files, &mut self.plan.provenance);
+                    } else {
+                        self.scope = scope;
+                        self.downloads = files;
+                    }
                 }
                 return result;
             }
@@ -435,9 +461,7 @@ impl Walker<'_> {
                         if exact {
                             return self.list(body, ctx);
                         }
-                        let before = self.scope.clone();
-                        self.list(body, ctx.branch());
-                        self.scope.join(&before);
+                        self.optional_list(body, ctx);
                     }
                 }
             }
@@ -445,12 +469,12 @@ impl Walker<'_> {
                 for v in b.values.iter().flatten() {
                     self.word(&v.value, ctx);
                 }
-                self.list(&b.body.list, ctx.branch());
+                self.optional_list(&b.body.list, ctx);
             }
             Block::WhileClause(b) | Block::UntilClause(b) => {
                 let condition = self.list(&b.0, ctx);
                 if condition.success != Some(matches!(block, Block::UntilClause(_))) {
-                    self.list(&b.1.list, ctx.branch());
+                    self.optional_list(&b.1.list, ctx);
                 }
             }
             Block::BraceGroup(b) => return self.list(&b.list, ctx),
@@ -462,7 +486,7 @@ impl Walker<'_> {
             }
             Block::ArithmeticForClause(b) => {
                 self.plan.warn("Arithmetic loop not evaluated");
-                self.list(&b.body.list, ctx.branch());
+                self.optional_list(&b.body.list, ctx);
             }
             Block::ExtendedTest(b) => {
                 use brush_parser::ast::ExtendedTestExpr;
@@ -536,7 +560,7 @@ impl Walker<'_> {
                             .unwrap_or_else(|| match n.as_str() {
                                 "HOME" => Value::literal("$HOME"),
                                 "PWD" => Value::literal(&self.scope.cwd),
-                                _ => Value::unknown(n),
+                                _ => Value::reference(n),
                             })
                     }
                     Parameter::Special(SpecialParameter::PositionalParameterCount) => {
@@ -567,7 +591,7 @@ impl Walker<'_> {
                         }
                         None if n == "HOME" => Value::literal("$HOME"),
                         None if self.shell.env().get_str(n, self.shell).is_some() => {
-                            Value::unknown(n)
+                            Value::reference(n)
                         }
                         _ if ctx.depth < 12 => self.word(
                             default_value.as_deref().unwrap_or_default(),
@@ -576,7 +600,7 @@ impl Walker<'_> {
                                 ..ctx
                             },
                         ),
-                        _ => Value::unknown(n),
+                        _ => Value::reference(n),
                     }
                 }
                 WordPiece::CommandSubstitution(body)
@@ -596,15 +620,15 @@ impl Walker<'_> {
                         .text
                         .truncate(output.value.text.trim_end_matches('\n').len());
                     if output.value.text.is_empty() {
-                        Value::unknown("runtime")
-                    } else {
-                        output.value
+                        output.value = Value::unknown("runtime");
                     }
+                    self.plan.provenance.step(&mut output.value, "substitution");
+                    output.value
                 }
                 WordPiece::TildeExpansion(_) => Value::literal("$HOME"),
                 _ => Value::unknown("runtime"),
             };
-            result.append(value);
+            result.append(value, &mut self.plan.provenance);
         }
         result
     }
@@ -626,20 +650,27 @@ impl Walker<'_> {
                 .get(key)
                 .cloned()
                 .unwrap_or_else(|| Value::unknown(key));
-            prefix.append(value);
+            prefix.append(value, &mut self.plan.provenance);
             value = prefix;
             key
         } else {
             name
         };
-        if value.text == "⟦runtime⟧" {
+        if value.symbolic && value.text == "⟦runtime⟧" {
             value.text = format!("⟦{name}⟧");
         }
         value.trace.assigned();
+        self.plan.provenance.step(&mut value, "assignment");
         self.scope.vars.insert(name.into(), value);
     }
 
-    fn redirect(&mut self, r: &IoRedirect, ctx: Context, filtered: bool) -> Option<String> {
+    fn redirect(
+        &mut self,
+        r: &IoRedirect,
+        ctx: Context,
+        filtered: bool,
+        op: &mut analysis::report::Operation,
+    ) -> Option<String> {
         let target = match r {
             IoRedirect::File(_, _, Target::Filename(w) | Target::Duplicate(w))
             | IoRedirect::OutputAndError(w, _)
@@ -656,29 +687,33 @@ impl Walker<'_> {
             }
             _ => r.to_string(),
         };
+        let mut effect = |cap| {
+            op.effects
+                .push(analysis::report::Effect::redirect(cap, target.clone()))
+        };
         let (risk, label) = match r {
             IoRedirect::File(_, Kind::DuplicateOutput | Kind::DuplicateInput, _) => {
                 return None;
             }
             IoRedirect::File(_, Kind::Read, _) => {
-                self.plan.reads.insert(target.clone());
+                effect(Cap::ReadFile);
                 (Low, "read file")
             }
             IoRedirect::File(_, Kind::ReadAndWrite, _) => {
-                self.plan.reads.insert(target.clone());
-                self.plan.writes.insert(target.clone());
+                effect(Cap::ReadFile);
+                effect(Cap::WriteFile);
                 (Medium, "open for reading and writing")
             }
-            IoRedirect::File(_, Kind::Append, _) => {
-                self.downloads.remove(&target);
-                self.plan.writes.insert(target.clone());
+            IoRedirect::File(_, Kind::Append, _) | IoRedirect::OutputAndError(_, true) => {
+                effect(Cap::AppendFile);
                 (Medium, "append file")
             }
             IoRedirect::HereDocument(..) | IoRedirect::HereString(..) => {
+                op.uncertainty.push(Reason::Runtime);
                 (High, "embedded input not evaluated")
             }
             _ => {
-                self.plan.writes.insert(target.clone());
+                effect(Cap::WriteFile);
                 self.downloads.remove(&target);
                 if filtered {
                     return Some(target);
@@ -691,14 +726,30 @@ impl Walker<'_> {
         Some(target)
     }
 
-    fn piped_shell(&mut self, text: &str, producer: &Command, input: &Value, ctx: Context) {
-        detectors::shell_pipe(
-            &mut self.plan.findings,
-            input.source.as_deref().is_some_and(detectors::remote),
-        );
+    fn piped_shell(&mut self, text: &str, producer: &str, input: &Value, ctx: Context) {
+        if let Some(op) = self.plan.operations.last_mut() {
+            op.findings.push(analysis::FindingKind::ShellPipe);
+            if input.remote()
+                && !op
+                    .findings
+                    .contains(&analysis::FindingKind::DownloadExecution)
+            {
+                op.findings.push(analysis::FindingKind::DownloadExecution);
+            }
+            if !op.effects.iter().any(|e| e.cap == Cap::RunScript) {
+                op.effects.push(analysis::report::Effect {
+                    cap: Cap::RunScript,
+                    target_kind: "stdin",
+                    target: None,
+                    certainty: analysis::Certainty::Inferred,
+                    redirect: false,
+                });
+            }
+        }
+        detectors::shell_pipe(&mut self.plan.findings, input.remote());
         let mut details = vec![];
         if input.symbolic || input.text.is_empty() {
-            details.push(format!("Producer · {}", excerpt(&producer.to_string())));
+            details.push(format!("Producer · {}", excerpt(producer)));
             if let Some(source) = &input.source {
                 details.push(format!("Source · {}", excerpt(source)));
             }
@@ -733,6 +784,30 @@ impl Walker<'_> {
         );
     }
 
+    fn emit(&mut self, mut output: Output, path: Option<String>, append: bool) -> Output {
+        let Some(path) = path else { return output };
+        if append && let Some(mut prior) = self.downloads.get(&path).cloned() {
+            prior.append(output.value, &mut self.plan.provenance);
+            output.value = prior;
+        }
+        self.plan.provenance.step(
+            &mut output.value,
+            if append { "append_file" } else { "write_file" },
+        );
+        self.plan.link_values(output.value.origin.as_slice());
+        self.downloads.restore(&path, Some(output.value));
+        Output::default()
+    }
+
+    fn read_file(&mut self, path: &str) -> Value {
+        let mut value = self.downloads.get(path).cloned().unwrap_or_else(|| Value {
+            source: Some(path.into()),
+            ..Value::unknown("file")
+        });
+        self.plan.provenance.step(&mut value, "read_file");
+        value
+    }
+
     fn simple(
         &mut self,
         cmd: &SimpleCommand,
@@ -741,6 +816,16 @@ impl Walker<'_> {
         producer: Option<&Command>,
         group: &mut PipelineFindings,
     ) -> Output {
+        let direct = producer.map(ToString::to_string);
+        let inherited = if direct.is_none() {
+            self.group_input.clone()
+        } else {
+            None
+        };
+        let (input, producer) = match &inherited {
+            Some((source, producer)) => (source.clone(), Some(producer.as_str())),
+            None => (input, direct.as_deref()),
+        };
         let piped = producer.is_some();
         let tool = cmd
             .word_or_name
@@ -751,10 +836,24 @@ impl Walker<'_> {
         let name = command.rsplit('/').next().unwrap_or_default();
         let declaration = matches!(name, "local" | "declare" | "typeset");
         let assigns = declaration || matches!(name, "export" | "readonly");
+        // Repeated "$@" in a recursive function can multiply argv at each call.
+        const ARG_LIMIT: usize = 256;
         let mut values = vec![];
+        let mut argv_truncated = false;
+        let mut operation = analysis::report::Operation {
+            tool: if command.is_empty() {
+                "assignment".into()
+            } else {
+                command.clone()
+            },
+            conditional: ctx.conditional,
+            ..Default::default()
+        };
+        operation.locate(cmd.word_or_name.as_ref());
         let mut filtered_outputs = vec![];
         let mut stdin_path = None;
         let mut stdout_path = None;
+        let mut append = false;
         let mut redirected = false;
         let mut has_input = false;
         let prefix_len = cmd.prefix.as_ref().map_or(0, |p| p.0.len());
@@ -780,11 +879,32 @@ impl Walker<'_> {
                         // Prefix assignments can contain substitutions but are not argv.
                         self.word(&w.value, ctx);
                     } else if w.value == "\"$@\"" || w.value == "$@" {
-                        values.extend(self.scope.args.iter().cloned());
+                        let available = ARG_LIMIT - values.len();
+                        argv_truncated |= self.scope.args.len() > available;
+                        values.extend(self.scope.args.iter().take(available).cloned());
                     } else if command.is_empty() || assigns && w.value.contains('=') {
+                        if operation.line.is_none() {
+                            operation.locate(Some(w));
+                        }
                         self.assign(&w.value, ctx);
+                        if let Some((key, _)) = w.value.split_once('=')
+                            && let Some(id) = self
+                                .scope
+                                .vars
+                                .get(key.trim_end_matches('+'))
+                                .and_then(|v| v.origin)
+                            && operation.provenance.len() < 32
+                        {
+                            operation.provenance.push(id);
+                        }
                     } else {
-                        values.push(self.word(&w.value, ctx));
+                        // Inspect any nested substitutions even beyond the argv limit.
+                        let value = self.word(&w.value, ctx);
+                        if values.len() < ARG_LIMIT {
+                            values.push(value);
+                        } else {
+                            argv_truncated = true;
+                        }
                     }
                 }
                 Item::ProcessSubstitution(_, sub) => {
@@ -812,16 +932,28 @@ impl Walker<'_> {
                             IoRedirect::File(_, Kind::Write | Kind::Clobber, _)
                                 | IoRedirect::OutputAndError(..)
                         );
-                    let path = self.redirect(r, ctx, filtered);
+                    let path = self.redirect(r, ctx, filtered, &mut operation);
                     match r {
                         _ if filtered => filtered_outputs.extend(path),
                         IoRedirect::File(None | Some(0), Kind::Read, _) => stdin_path = path,
                         IoRedirect::File(None | Some(1), Kind::Write | Kind::Clobber, _)
-                        | IoRedirect::OutputAndError(_, false) => stdout_path = path,
+                        | IoRedirect::OutputAndError(_, false) => {
+                            stdout_path = path;
+                            append = false;
+                        }
+                        IoRedirect::File(None | Some(1), Kind::Append, _)
+                        | IoRedirect::OutputAndError(_, true) => {
+                            stdout_path = path;
+                            append = true;
+                        }
                         _ => {}
                     }
                 }
             }
+        }
+        if argv_truncated {
+            self.plan.provenance.incomplete = true;
+            values.push(Value::unknown("truncated"));
         }
         let args: Vec<_> = values.iter().map(|v| v.text.clone()).collect();
         let text = std::iter::once(command.as_str())
@@ -838,12 +970,33 @@ impl Walker<'_> {
                 ctx.conditional,
             );
         }
+        let index = self.plan.operations.len();
+        self.plan.operations.push(operation);
         let raw = cmd.to_string();
         let code_arg = detectors::code_index(name, &args).and_then(|i| values.get(i));
+        let input = match &stdin_path {
+            Some(path) => self.read_file(path),
+            None => input,
+        };
+        let file_origin = |word: &str| {
+            self.downloads
+                .get(&self.scope.path(word))
+                .and_then(|v| v.origin)
+        };
+        let ids: Vec<_> = tool
+            .origin
+            .into_iter()
+            .chain(input.origin)
+            .chain(file_origin(&command))
+            .chain(code_arg.and_then(|v| file_origin(&v.text)))
+            .chain(values.iter().filter_map(|v| v.origin))
+            .collect();
+        self.plan.link_values(&ids);
         if let Some(finding) = detectors::execution(
             (&command, tool.trace),
             code_arg.map(|v| (v.text.as_str(), v.trace)),
         ) {
+            self.plan.operations[index].findings.push(finding.kind);
             self.plan.findings.add(finding);
             self.plan.obfuscated(
                 group,
@@ -853,28 +1006,57 @@ impl Walker<'_> {
         }
         // A remote version string interpolated into a path is not proof
         // that the file at that path was downloaded. Consult file provenance.
+        for word in std::iter::once(command.as_str()).chain(code_arg.map(|v| v.text.as_str())) {
+            if self
+                .downloads
+                .get(&self.scope.path(word))
+                .is_some_and(|v| v.possible && v.remote())
+            {
+                self.plan.warn(
+                    "Possible downloaded-file execution: file origin depends on runtime conditions",
+                );
+            }
+        }
         let from_download = |word: &str, source: Option<&str>| {
-            self.downloads.contains_key(&self.scope.path(word))
+            self.downloads
+                .get(&self.scope.path(word))
+                .is_some_and(Value::remote)
                 || (!word.contains('/') && source.is_some_and(detectors::remote))
         };
         if from_download(&command, tool.source.as_deref()) {
+            self.plan.operations[index]
+                .findings
+                .push(analysis::FindingKind::DownloadExecution);
             self.plan
                 .findings
                 .add(detectors::download_execution(!command.contains('/')));
         }
         if code_arg.is_some_and(|v| from_download(&v.text, v.source.as_deref())) {
+            self.plan.operations[index]
+                .findings
+                .push(analysis::FindingKind::DownloadExecution);
             self.plan
                 .findings
                 .add(detectors::download_execution(name != "exec"));
         }
+        let rules = Policy::installer_rules();
         if let Some(producer) = producer
             && detectors::is_shell(&command)
+            && (tool.symbolic
+                || rules.tool_name(&command).is_none()
+                || self.functions.contains_key(&command))
         {
             self.piped_shell(&text, producer, &input, ctx);
             return Output::default();
         }
-        let rules = Policy::installer_rules();
         if tool.symbolic || rules.tool_name(&command).is_none() {
+            self.plan.operations[index]
+                .uncertainty
+                .push(if tool.symbolic {
+                    Reason::Runtime
+                } else {
+                    Reason::UnknownTool
+                });
             self.plan
                 .action(High, "execute", &text, ctx.conditional || tool.symbolic);
             return Output::default();
@@ -903,7 +1085,7 @@ impl Walker<'_> {
             }
             self.scope.args = saved.args;
             result.returned = false;
-            return result;
+            return self.emit(result, stdout_path, append);
         }
         let a: Vec<_> = args.iter().map(String::as_str).collect();
         let a = a.as_slice();
@@ -916,8 +1098,25 @@ impl Walker<'_> {
                 symbolic: &symbolic,
             },
         );
+        if !command.is_empty() {
+            self.plan.operations[index].decode(&result, &|p| self.scope.path(p));
+        }
         self.plan.findings.merge(&result.findings);
-        if result.pipe.shell && stdin_path.is_some_and(|path| self.downloads.contains_key(&path)) {
+        for effect in &result.effects {
+            if matches!(
+                effect.cap,
+                Cap::ReadFile | Cap::ModifyMeta | Cap::DeleteFile
+            ) && let analysis::Target::Path(file) = effect.target
+                && let Some(value) = self.downloads.get(&self.scope.path(file))
+            {
+                self.plan.link_values(value.origin.as_slice());
+            }
+        }
+        let interpreter_stdin = matches!(result.op, analysis::Op::Script(analysis::Script::Stdin));
+        if ((result.pipe.shell && stdin_path.is_some()) || interpreter_stdin) && input.remote() {
+            self.plan.operations[index]
+                .findings
+                .push(analysis::FindingKind::DownloadExecution);
             self.plan.findings.add(detectors::download_execution(true));
         }
         if let Some(producer) = producer {
@@ -929,23 +1128,12 @@ impl Walker<'_> {
                 return Output::data(input);
             }
         }
-        if let Some(output) = self.apply(&result, &input, &text, ctx) {
-            if result.pipe.download
-                && let Some(path) = stdout_path
-                && let Some(source) = output.value.source
-            {
-                self.downloads.insert(path, source);
-                return Output::default();
-            }
-            return output;
+        if let Some(output) = self.apply(&result, &input, &text, name, ctx) {
+            return self.emit(output, stdout_path, append);
         }
         // Plain TOML groups need no second option parser. Only the rendering
         // and data-flow consequences of their capabilities are specific to Unpipe.
-        // These commands have dedicated metadata and link handling below.
-        let special = matches!(name, "chmod" | "chown" | "chgrp" | "ln" | "install");
-        if !special {
-            self.inventory(&result, false);
-        }
+        self.invalidate_files(&result, false);
         let has = |cap| result.effects.iter().any(|effect| effect.cap == cap);
         let unsupported = result
             .uncertainty
@@ -955,25 +1143,32 @@ impl Walker<'_> {
             self.plan
                 .action(High, "options require review", &text, ctx.conditional);
         }
-        if !filtered_outputs.is_empty() {
-            return Output::default();
+        if let Some(path) = filtered_outputs.pop() {
+            stdout_path = Some(path);
         }
         if !result.effects.is_empty()
             && result.effects.iter().all(|effect| effect.cap.read_only())
             && name != "cut"
         {
-            let mut value = Value {
-                trace: input.trace,
-                source: input.source,
-                ..Value::unknown("runtime")
-            };
+            let mut value = Value::unknown("runtime");
+            let mut origins = Vec::new();
             for effect in &result.effects {
-                if let analysis::Target::Path(file) = effect.target {
-                    let path = self.scope.path(file);
-                    value.source = Some(self.downloads.get(&path).cloned().unwrap_or(path));
+                if effect.cap == Cap::ReadFile
+                    && let analysis::Target::Path(file) = effect.target
+                {
+                    let source = self.read_file(&self.scope.path(file));
+                    value.inherit(&source);
+                    origins.extend(source.origin);
                 }
             }
-            return Output::data(value);
+            if origins.is_empty() {
+                value.inherit(&input);
+                origins.extend(input.origin);
+            }
+            self.plan
+                .provenance
+                .transform(&mut value, "filter", origins);
+            return self.emit(Output::data(value), stdout_path, append);
         }
         if unsupported && result.effects.is_empty() {
             return Output::data(Value::unknown("runtime"));
@@ -1005,7 +1200,7 @@ impl Walker<'_> {
             "alias" | "unalias" => (High, "shell alias requires review"),
             "ldd" => {
                 for file in a.iter().filter(|word| !word.starts_with('-')) {
-                    self.plan.reads.insert(self.scope.path(file));
+                    self.plan.operations[index].read(self.scope.path(file));
                 }
                 (High, "inspect shared libraries (may execute target)")
             }
@@ -1061,7 +1256,7 @@ impl Walker<'_> {
             "pwd" => return Output::data(Value::literal(&self.scope.cwd)),
             "id" if a == ["-u"] => return Output::data(Value::unknown("runtime")),
             "stty" if a == ["sane"] => return Output::default(),
-            "echo" | "printf" if !redirected => {
+            "echo" | "printf" if !redirected || stdout_path.is_some() => {
                 let (destination, mut value) = match (name, a) {
                     ("printf", ["-v", var, rest @ ..]) => (Some(*var), printf::render(rest)),
                     ("printf", _) => (None, printf::render(a)),
@@ -1076,14 +1271,22 @@ impl Walker<'_> {
                     );
                 }
                 for arg in &values {
-                    value.trace.merge(arg.trace);
+                    value.inherit(arg);
                 }
                 value.symbolic |= symbolic.contains(&true);
-                value.source = values.iter().find_map(|v| v.source.clone());
+                self.plan.provenance.transform(
+                    &mut value,
+                    if name == "printf" { "printf" } else { "echo" },
+                    values.iter().filter_map(|v| v.origin),
+                );
                 if let Some(var) = destination {
                     value.trace.assigned();
+                    self.plan.provenance.step(&mut value, "assignment");
                     self.scope.vars.insert(var.to_owned(), value);
                     return Output::default();
+                }
+                if stdout_path.is_some() {
+                    return self.emit(Output::data(value), stdout_path, append);
                 }
                 if !ctx.capture && !value.text.is_empty() && self.plan.messages.len() < 30 {
                     let msg = excerpt(value.text.trim_end_matches('\n'));
@@ -1104,27 +1307,16 @@ impl Walker<'_> {
                 if name == "cut" && input.digest.is_some() && a.contains(&"-f1") {
                     return Output::data(input);
                 }
-                let mut value = Value {
-                    trace: input.trace,
-                    source: input.source,
-                    ..Value::unknown("runtime")
-                };
+                let mut value = Value::unknown("runtime");
+                value.inherit(&input);
+                self.plan
+                    .provenance
+                    .transform(&mut value, "filter", input.origin);
                 if name == "tr" && a == ["[:upper:]", "[:lower:]"] {
                     value.symbolic = input.symbolic;
                     value.text = input.text.to_ascii_lowercase();
                 }
-                return Output::data(value);
-            }
-            "zstd" if a.contains(&"-d") => {
-                rendered = format!(
-                    "{last} -> {}",
-                    if ctx.capture { "<stream>" } else { "<output>" }
-                );
-                (Medium, "decompress (zstd)")
-            }
-            "exec" => {
-                rendered = a.join(" ");
-                (High, "execute")
+                return self.emit(Output::data(value), stdout_path, append);
             }
             _ if has(Cap::DeleteFile) || has(Cap::DeleteDir) => {
                 if self.scope.cwd != "$PWD" {
@@ -1134,62 +1326,17 @@ impl Walker<'_> {
             }
             _ if has(Cap::CreateDir) => (Low, "create directory"),
             _ if has(Cap::AppendFile) => (Medium, "append file"),
-            _ if has(Cap::WriteFile) && !special => {
+            _ if has(Cap::WriteFile) => {
                 if self.scope.cwd != "$PWD" {
                     rendered = format!("{text} (in {})", self.scope.cwd);
                 }
                 (Medium, "modify files")
             }
             _ if has(Cap::Network) => (High, "network request"),
-            "ln" if self.link(a, ctx) => return Output::default(),
-            "tar" => {
-                if let ["-xzf" | "-xf" | "xzf" | "xf", file, "-C", dir] = a {
-                    let archive = self.scope.path(file);
-                    let dest = self.scope.path(dir);
-                    self.plan.reads.insert(archive.clone());
-                    self.plan.writes.insert(dest.clone());
-                    rendered = format!("{archive} into {dest}");
-                    (Medium, "extract archive")
-                } else {
-                    (High, "archive options require review")
-                }
-            }
-            "chmod" | "chown" | "chgrp" => {
-                let mut operands = a
-                    .iter()
-                    .copied()
-                    .skip_while(|s| s.starts_with('-') && !s.contains('x'));
-                let mode = operands.next().unwrap_or_default();
-                let executable = mode.contains("+x")
-                    || u32::from_str_radix(mode, 8).is_ok_and(|bits| bits & 0o111 != 0);
-                for file in operands {
-                    let path = self.scope.path(file);
-                    self.plan.modifies.insert(path.clone());
-                    if name == "chmod" && executable {
-                        self.plan.executables.insert(path);
-                    }
-                }
-                (Medium, "change permissions")
-            }
             _ if has(Cap::RunScript) => (High, "execute code"),
             _ if has(Cap::RunCommand) => (High, "launch another command"),
             "doas" | "su" => (High, "privilege escalation"),
-            "eval" | "source" | "." | "trap" | "sh" | "bash" | "python" | "python3" | "node" => {
-                (High, "execute code")
-            }
-            "install" | "ln" => {
-                if !last.is_empty() && !last.starts_with('-') {
-                    let path = self.scope.path(last);
-                    self.plan.writes.insert(path.clone());
-                    self.downloads.remove(&path);
-                    if self.scope.cwd != "$PWD" {
-                        rendered = format!("{text} (in {})", self.scope.cwd);
-                    }
-                }
-                (Medium, "modify files")
-            }
-            "zstd" => (Medium, "archive operation"),
-            "openssl" | "gpg" => (Medium, "checksum or cryptographic operation"),
+            "trap" => (High, "execute code"),
             "cut" | "tr" | "dirname" => (Low, "read or inspect"),
             _ if result.uncertainty.is_empty() => return Output::data(Value::unknown("runtime")),
             _ => (High, "execute or unknown command"),

@@ -30,6 +30,7 @@ pub struct Access {
 
 #[derive(Default)]
 pub struct Review {
+    pub operation: analysis::report::Operation,
     pub findings: Findings,
     pub pipe: analysis::detectors::PipeFacts,
     pub role: Option<String>,
@@ -39,6 +40,7 @@ pub struct Review {
 
 #[derive(Debug)]
 pub struct Stage {
+    pub operation: analysis::report::Operation,
     pub findings: Findings,
     pub pipe: analysis::detectors::PipeFacts,
     pub name: String,
@@ -341,6 +343,8 @@ impl Policy {
             role: result.role.map(str::to_owned),
             ..Review::default()
         };
+        review.operation.tool = name.to_owned();
+        review.operation.decode(&result, &str::to_owned);
         review.findings.merge(&result.findings);
         self.collect_access(cwd, result, &mut review);
         // User policy owns the concrete permissions. Keep the built-in

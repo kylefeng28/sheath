@@ -1,7 +1,10 @@
 //! Apply shared effects to symbolic paths. No filesystem or process probes.
 use super::super::Risk::*;
 use super::{Context, Output, Value, Walker, arch, os};
-use crate::analysis::{Analysis, Cap, Certainty, Effect, Op, Reason, Target, TempParent};
+use crate::analysis::{
+    Analysis, Archive, Cap, Certainty, Effect, Metadata, Op, Reason, Service, Target, TempParent,
+    Verification,
+};
 
 fn runtime() -> Output {
     Output::data(Value::unknown("runtime"))
@@ -57,11 +60,18 @@ impl Walker<'_> {
             }
         };
         if !dry_run {
+            if let Some(op) = self.plan.operations.last_mut()
+                && let Some(effect) = op
+                    .effects
+                    .iter_mut()
+                    .find(|e| !e.redirect && matches!(e.cap, Cap::CreateDir | Cap::WriteFile))
+            {
+                effect.target_kind = "path";
+                effect.target = Some(path.clone());
+            }
             let label = if directory {
-                self.plan.dirs.insert(path.clone());
                 "create scratch directory"
             } else {
-                self.plan.writes.insert(path.clone());
                 "create scratch file"
             };
             self.plan.action(Low, label, &path, ctx.conditional);
@@ -72,7 +82,7 @@ impl Walker<'_> {
         })
     }
 
-    pub(super) fn inventory(&mut self, result: &Analysis<'_>, matched: bool) {
+    pub(super) fn invalidate_files(&mut self, result: &Analysis<'_>, matched: bool) {
         for &Effect { cap, target, .. } in &result.effects {
             let generated;
             let path = match target {
@@ -87,23 +97,126 @@ impl Walker<'_> {
                 continue;
             }
             let path = self.scope.path(path);
-            match cap {
-                Cap::ReadFile | Cap::ReadDir | Cap::ReadMeta => {
-                    self.plan.reads.insert(path);
+            if cap == Cap::WriteFile
+                || matches!(cap, Cap::DeleteFile | Cap::DeleteDir) && result.op != Op::Find
+            {
+                self.downloads.remove(&path);
+            }
+        }
+    }
+
+    // Track binary data symbolically. Never open a source file, start a
+    // decoder or inflate an archive supplied by the script under review.
+    fn transform_bytes(
+        &mut self,
+        result: &Analysis<'_>,
+        input: &Value,
+        operation: &'static str,
+        ctx: Context,
+    ) -> Output {
+        let mut origins = Vec::new();
+        let mut value = Value::unknown("runtime");
+        let mut files = false;
+        let mut stdin = false;
+        for effect in &result.effects {
+            if effect.cap != Cap::ReadFile {
+                continue;
+            }
+            match effect.target {
+                Target::Path(path) => {
+                    files = true;
+                    let file = self.read_file(&self.scope.path(path));
+                    value.inherit(&file);
+                    origins.extend(file.origin);
                 }
-                Cap::WriteFile | Cap::AppendFile => {
-                    self.downloads.remove(&path);
-                    self.plan.writes.insert(path);
-                }
-                Cap::CreateDir => {
-                    self.plan.dirs.insert(path);
-                }
-                Cap::DeleteFile | Cap::DeleteDir if result.op != Op::Find => {
-                    self.plan.removes.insert(path);
-                }
+                Target::Stdin => stdin = true,
                 _ => {}
             }
         }
+        if !files || stdin {
+            value.inherit(input);
+            origins.extend(input.origin);
+        }
+        value.possible |= ctx.conditional || origins.len() > 1;
+        value.trace.decoded |= matches!(
+            result.op,
+            Op::DecodeBytes | Op::Verification(Verification::Decode)
+        ) || matches!(result.op,Op::Compression(label) if label.starts_with("decompress"));
+        self.plan
+            .provenance
+            .transform(&mut value, operation, origins);
+        self.plan.link_values(value.origin.as_slice());
+        self.invalidate_files(result, false);
+        let mut redirected = false;
+        for effect in &result.effects {
+            if effect.cap != Cap::WriteFile {
+                continue;
+            }
+            let dest = match effect.target {
+                Target::Path(path) => self.scope.path(path),
+                Target::Suffixed(path, suffix) => self.scope.path(&format!("{path}{suffix}")),
+                _ => continue,
+            };
+            self.downloads.restore(&dest, Some(value.clone()));
+            redirected = true;
+        }
+        if redirected {
+            Output::default()
+        } else {
+            Output::data(value)
+        }
+    }
+
+    // Use the same rendering for direct and wrapped invocations. All option
+    // parsing has already happened in the shared command decoders.
+    fn describe(&mut self, result: &Analysis<'_>, text: &str, ctx: Context) -> bool {
+        let mut detail = String::new();
+        let risk = match result.op {
+            Op::Archive(Archive::Extract { file, dir }) => {
+                detail = format!("{} into {}", self.scope.path(file), self.scope.path(dir));
+                Medium
+            }
+            Op::Archive(Archive::Inspect)
+            | Op::Service(Service::Query)
+            | Op::Metadata(Metadata::Inspect) => Low,
+            Op::Link { from, to, symbolic } => {
+                let source = if symbolic {
+                    from.to_owned()
+                } else {
+                    self.scope.path(from)
+                };
+                detail = format!("{source} -> {}", self.scope.path(to));
+                Medium
+            }
+            Op::Execute => {
+                detail = text.strip_prefix("exec ").unwrap_or(text).to_owned();
+                High
+            }
+            Op::Service(_)
+            | Op::Script(_)
+            | Op::Metadata(Metadata::Clear | Metadata::Delete(_) | Metadata::Set(_)) => High,
+            Op::Archive(_) | Op::Metadata(_) | Op::Install { .. } | Op::Verification(_) => Medium,
+            _ => return false,
+        };
+        if result
+            .uncertainty
+            .iter()
+            .any(|reason| *reason != Reason::Runtime)
+        {
+            let warning = if matches!(result.op, Op::Archive(_)) {
+                "archive options require review"
+            } else {
+                "options require review"
+            };
+            self.plan.action(High, warning, text, ctx.conditional);
+        }
+        self.plan.action(
+            risk,
+            result.op.label().unwrap(),
+            if detail.is_empty() { text } else { &detail },
+            ctx.conditional,
+        );
+        true
     }
 
     pub(super) fn apply(
@@ -111,10 +224,71 @@ impl Walker<'_> {
         result: &Analysis<'_>,
         input: &Value,
         text: &str,
+        name: &str,
         ctx: Context,
     ) -> Option<Output> {
         let uncertain = result.uncertainty.iter().any(|r| *r != Reason::Runtime);
         let has = |cap| result.effects.iter().any(|effect| effect.cap == cap);
+        if self.describe(result, text, ctx) {
+            if matches!(result.op, Op::Verification(Verification::Decode)) {
+                return Some(self.transform_bytes(result, input, "openssl_decode", ctx));
+            }
+            if matches!(result.op, Op::Archive(Archive::Stream)) {
+                return Some(self.transform_bytes(result, input, "tar_extract", ctx));
+            }
+            let transfer = match result.op {
+                Op::Link {
+                    from,
+                    to,
+                    symbolic: false,
+                } => Some((from, to)),
+                Op::Install { .. } => {
+                    let mut sources = result.effects.iter().filter_map(|effect| {
+                        match (effect.cap, effect.target) {
+                            (Cap::ReadFile, Target::Path(source)) => Some(source),
+                            _ => None,
+                        }
+                    });
+                    let dest = result.effects.iter().find_map(|effect| {
+                        match (effect.cap, effect.target) {
+                            (Cap::WriteFile, Target::Path(dest)) => Some(dest),
+                            _ => None,
+                        }
+                    });
+                    sources
+                        .next()
+                        .zip(dest)
+                        .filter(|_| sources.next().is_none())
+                }
+                _ => None,
+            }
+            .map(|(from, to)| {
+                (
+                    self.downloads.get(&self.scope.path(from)).cloned(),
+                    self.scope.path(to),
+                )
+            });
+            self.invalidate_files(result, false);
+            if let Some((mut original, dest)) = transfer {
+                if let Some(value) = &mut original {
+                    value.possible |= ctx.conditional;
+                    self.plan.provenance.step(
+                        value,
+                        if matches!(result.op, Op::Install { .. }) {
+                            "install"
+                        } else {
+                            "link"
+                        },
+                    );
+                    self.plan.link_values(value.origin.as_slice());
+                }
+                self.downloads.restore(&dest, original);
+            }
+            for child in &result.children {
+                self.nested(child, false, ctx.branch());
+            }
+            return Some(runtime());
+        }
         let mut warn = |label| self.plan.action(High, label, text, ctx.conditional);
         match result.op {
             Op::Plain => return None,
@@ -122,7 +296,6 @@ impl Walker<'_> {
                 if uncertain {
                     warn("archive options require review");
                 }
-                self.inventory(result, false);
                 let destructive = has(Cap::DeleteFile);
                 let mut details = Vec::new();
                 if destructive {
@@ -135,20 +308,39 @@ impl Walker<'_> {
                     ctx.conditional,
                     details,
                 );
-                return Some(Output::data(Value {
-                    trace: input.trace,
-                    source: input.source.clone(),
-                    ..Value::unknown("runtime")
-                }));
+                let operation = match label {
+                    "inspect archive" | "extract archive" => {
+                        self.invalidate_files(result, false);
+                        return Some(runtime());
+                    }
+                    label if label.starts_with("decompress") => match name {
+                        "gzip" | "gunzip" | "zcat" => "gzip_decompress",
+                        "zstd" | "unzstd" | "zstdcat" => "zstd_decompress",
+                        "xz" | "unxz" | "xzcat" => "xz_decompress",
+                        "bzip2" | "bunzip2" | "bzcat" => "bzip2_decompress",
+                        _ => "decompress",
+                    },
+                    _ => "compress",
+                };
+                return Some(self.transform_bytes(result, input, operation, ctx));
             }
             Op::Package(scope) => {
                 self.package(result, scope, text, ctx);
                 return Some(runtime());
             }
             Op::Transfer { from, to, moving } => {
-                self.inventory(result, false);
                 let source = self.scope.path(from);
                 let dest = self.scope.path(to);
+                let mut original = self.downloads.get(&source).cloned();
+                self.invalidate_files(result, false);
+                if let Some(value) = &mut original {
+                    value.possible |= ctx.conditional;
+                    self.plan
+                        .provenance
+                        .step(value, if moving { "move" } else { "copy" });
+                    self.plan.link_values(value.origin.as_slice());
+                }
+                self.downloads.restore(&dest, original);
                 self.plan.action(
                     Medium,
                     if moving { "move" } else { "copy" },
@@ -171,15 +363,15 @@ impl Walker<'_> {
                     self.plan
                         .action(Medium, "decode data", text, ctx.conditional);
                 }
-                self.inventory(result, false);
-                let mut value = Value::unknown("runtime");
-                value.trace = input.trace;
-                value.trace.decoded = true;
-                value.source = input.source.clone();
-                return Some(Output::data(value));
+                let operation = match name {
+                    "base64" => "base64_decode",
+                    "xxd" => "hex_decode",
+                    _ => "decode",
+                };
+                return Some(self.transform_bytes(result, input, operation, ctx));
             }
             Op::Digest(file) => {
-                self.inventory(result, false);
+                self.invalidate_files(result, false);
                 return Some(Output::data(Value {
                     digest: Some(self.scope.path(file)),
                     ..Value::unknown("runtime")
@@ -207,7 +399,7 @@ impl Walker<'_> {
                         details,
                     );
                 }
-                self.inventory(result, false);
+                self.invalidate_files(result, false);
                 if let Some(url) = url
                     && !upload
                     && !uncertain
@@ -328,7 +520,7 @@ impl Walker<'_> {
             }
             _ => {}
         }
-        self.inventory(result, false);
+        self.invalidate_files(result, false);
         for child in &result.children {
             self.nested(child, result.op == Op::Find, ctx.branch());
         }
@@ -342,7 +534,7 @@ impl Walker<'_> {
         text: &str,
         ctx: Context,
     ) {
-        self.inventory(result, false);
+        self.invalidate_files(result, false);
         let mut details = Vec::new();
         for effect in &result.effects {
             if let Some(label) = effect.cap.binary_label() {
@@ -369,7 +561,13 @@ impl Walker<'_> {
             self.package(&child.result, scope, &text, ctx);
             return;
         }
-        self.inventory(&child.result, matched);
+        self.invalidate_files(&child.result, matched);
+        if self.describe(&child.result, &text, ctx) {
+            for nested in &child.result.children {
+                self.nested(nested, matched, ctx);
+            }
+            return;
+        }
         if child
             .result
             .uncertainty
