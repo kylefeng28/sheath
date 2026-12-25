@@ -58,10 +58,10 @@ impl Analysis<'_> {
         } else if system {
             System
         } else if args.iter().any(|arg| {
-            ["--prefix", "--target", "--root", "--install-dir"].contains(arg)
+            ["--prefix", "--root", "--install-dir"].contains(arg)
                 || arg.starts_with("--prefix=")
                 || arg.starts_with("--root=")
-                || arg.starts_with("--target=")
+                || (call.tool != "cargo" && (*arg == "--target" || arg.starts_with("--target=")))
         }) {
             Unknown
         } else {

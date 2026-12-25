@@ -22,6 +22,33 @@ find . -exec echo {} \;
 if false; then echo skipped; else echo selected; fi
 ```
 
+## Preview a command without running it
+
+From another shell, pass one quoted command string after `--`. Use single
+quotes so the calling shell leaves substitutions and redirects untouched.
+
+```sh
+sheath analyze -- 'ls ~/Downloads | grep report > /tmp/files'
+sheath analyze -- 'sudo pacman -S example'
+sheath analyze -- 'npm install -g example'
+```
+
+Inside Sheath, use `analyze -- 'gzip -k report.txt'`. The standalone CLI
+writes to stdout. The REPL uses its usual preview on stderr. Neither runs
+the command, opens its redirects, downloads a URL or asks for approval.
+Programs should pass `analyze`, `--` and the command as three separate
+arguments without constructing a shell command string.
+
+Simple pipelines use the active policy, PATH lookup and normal expansion
+including filesystem globbing. A missing tool gets a name-based estimate.
+Compound commands and unsupported expansions fall back to Unpipe's symbolic
+analysis with embedded rules. A successful exit indicates a completed
+review. It provides no guarantee of safety.
+
+Run `scripts/package.sh sheath` to build a native archive with a SHA-256
+checksum in `target/dist/`. The **Package Sheath** GitHub Actions workflow
+builds macOS and Linux archives manually or on `sheath-v*` tags.
+
 ## Review an installer with unpipe
 
 ### Standalone executable
@@ -353,6 +380,32 @@ contents. `write_file` includes creation or truncation, `append_file` describes
 append intent, and `delete_file` describes removal. Directories use `create_dir`
 and `delete_dir`. Other capabilities are `network`, `run_command`, `run_script`,
 `signal`, `set_clock` and `set_env`.
+
+Both analyzers flag changes under `/bin`, `/sbin`, `/usr/bin`, `/usr/sbin`,
+`/lib`, `/usr/lib`, `/usr/local/bin` and `/opt/homebrew` as
+`write_system_bin`. Changes under `~/.local/bin` get `write_user_bin`.
+These destination checks are independent of executable trust. Sheath checks
+resolved paths as well. Unpipe uses symbolic paths without opening files.
+
+### Package managers and archives
+
+| Default scope | Examples | Binary capabilities |
+|---|---|---|
+| System | Installs using apt, apt-get, dnf, yum, pacman, dpkg, zypper, brew, pkg, apk or rpm | `write_system_bin` |
+| Configuration-dependent | `npm install -g`, `pip install` | Possible `write_system_bin` or `write_user_bin` |
+| User | `pip install --user`, `uv tool install`, `cargo install` | `write_user_bin` |
+| Workspace | `npm install`, `uv pip install`, `uv sync`, `cargo add/check/run/build` | No binary-directory capability inferred from scope |
+| Query | `dpkg -s`, `pacman -Qi`, `apt search` | No binary-directory capability |
+
+These defaults do not inspect manager configuration or run package tools.
+Hooks and build scripts can have additional effects. Explicit destination
+overrides can leave scope unknown.
+
+The compression decoder covers `zip`, `unzip`, `gzip`, `gunzip`, `bzip2`,
+`bunzip2` and `zcat`. It tracks archive destinations, stream output and
+input removal. For example, `gzip file` normally removes the input,
+`gzip -k file` keeps it and `gzip -c file` writes to stdout. Unpipe
+infers extraction directories without reading archive contents.
 
 These rules describe likely operations. They cannot verify executable identity,
 prevent files changing after review, discover every implicit or recursive access,

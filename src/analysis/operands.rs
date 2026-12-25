@@ -22,6 +22,7 @@ pub enum Syntax {
     Download,
     Digest,
     Codec,
+    Compression,
     Package,
     Uname,
     Grep,

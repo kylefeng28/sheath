@@ -4,6 +4,7 @@ use serde::Deserialize;
 use std::collections::BTreeMap;
 mod binaries;
 pub use binaries::binary_cap;
+mod compression;
 mod filters;
 mod operands;
 mod packages;
@@ -192,6 +193,7 @@ pub enum Target<'a> {
     None,
     Stdin,
     Path(&'a str),
+    Suffixed(&'a str, &'static str),
     Process(&'a str),
     Default(&'a str),
 }
@@ -244,6 +246,7 @@ pub enum Op<'a> {
     Runtime,
     Digest(&'a str),
     DecodeBytes,
+    Compression(&'static str),
     Package(PackageScope),
     Download {
         url: Option<&'a str>,
@@ -407,6 +410,10 @@ fn decode<'a>(rules: Rules<'a>, call: Call<'a>, depth: usize) -> Analysis<'a> {
         }
         Some(Syntax::Package) => {
             out.package(call, caps.contains(&Cap::WriteSystemBin));
+            return out;
+        }
+        Some(Syntax::Compression) => {
+            out.compression(call);
             return out;
         }
         Some(Syntax::Codec) => {

@@ -56,6 +56,12 @@ fn render(
         }
         None => writeln!(out, "  {cyan}shell builtins{reset} · no sandbox")?,
     }
+    if analysis && stages.iter().skip(1).any(crate::unpipe::shell_sink) {
+        writeln!(
+            out,
+            "  {yellow}DANGER · Text piped into a shell can execute arbitrary commands.{reset}"
+        )?;
+    }
     for (index, stage) in stages.iter().enumerate() {
         let redact = !stage.sensitive.is_empty();
         let origin = match stage.origin {

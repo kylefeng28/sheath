@@ -74,7 +74,12 @@ impl Walker<'_> {
 
     pub(super) fn inventory(&mut self, result: &Analysis<'_>, matched: bool) {
         for &(cap, target) in &result.effects {
+            let generated;
             let path = match target {
+                Target::Suffixed(path, suffix) => {
+                    generated = format!("{path}{suffix}");
+                    generated.as_str()
+                }
                 Target::Path(path) | Target::Default(path) => path,
                 _ => continue,
             };
@@ -113,6 +118,29 @@ impl Walker<'_> {
         let mut warn = |label| self.plan.action(High, label, text, ctx.conditional);
         match result.op {
             Op::Plain => return None,
+            Op::Compression(label) => {
+                if uncertain {
+                    warn("archive options require review");
+                }
+                self.inventory(result, false);
+                let destructive = has(Cap::DeleteFile);
+                let mut details = Vec::new();
+                if destructive {
+                    details.push("removes original input files".into());
+                }
+                self.plan.detailed(
+                    if destructive { High } else { Medium },
+                    label,
+                    text,
+                    ctx.conditional,
+                    details,
+                );
+                return Some(Output::data(Value {
+                    trace: input.trace,
+                    source: input.source.clone(),
+                    ..Value::unknown("runtime")
+                }));
+            }
             Op::Package(scope) => {
                 self.package(result, scope, text, ctx);
                 return Some(runtime());

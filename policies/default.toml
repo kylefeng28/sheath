@@ -338,6 +338,12 @@ syntax = "package"
 caps = []
 prompt = "always"
 
+[[when]]
+tool = ["zip", "unzip", "gzip", "gunzip", "bzip2", "bunzip2", "zcat"]
+syntax = "compression"
+caps = []
+prompt = "always"
+
 [sandbox]
 deny_read_write = [
     "~/.cache/sheath/unpipe",

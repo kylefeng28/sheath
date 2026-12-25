@@ -307,13 +307,21 @@ impl Policy {
     }
 
     fn collect_access(&self, cwd: &Path, result: analysis::Analysis<'_>, review: &mut Review) {
+        if let analysis::Op::Compression(label) = result.op {
+            review.role = Some(label.into());
+        }
         if let analysis::Op::Package(scope) = result.op {
             review.role = Some(scope.label().into());
         }
         for (cap, target) in result.effects {
             let expanded;
+            let generated;
             let target = match target {
                 Target::Stdin => continue,
+                Target::Suffixed(path, suffix) => {
+                    generated = format!("{path}{suffix}");
+                    Some(generated.as_str())
+                }
                 Target::Process(pid) => {
                     review.access.push(Access {
                         cap,

@@ -1216,7 +1216,7 @@ impl Walker<'_> {
                 }
                 (Medium, "modify files")
             }
-            "unzip" | "zstd" | "gzip" => (Medium, "archive operation"),
+            "zstd" => (Medium, "archive operation"),
             "openssl" | "gpg" => (Medium, "checksum or cryptographic operation"),
             "cut" | "tr" | "dirname" => (Low, "read or inspect"),
             _ if result.uncertainty.is_empty() => return Output::data(Value::unknown("runtime")),

@@ -251,7 +251,7 @@ fn shell_wrapper(s: &str) -> bool {
     )
 }
 
-fn shell_sink(stage: &Stage) -> bool {
+pub(crate) fn shell_sink(stage: &Stage) -> bool {
     is_shell(&stage.name)
         || stage.origin != crate::policy::Origin::Builtin
             && stage
