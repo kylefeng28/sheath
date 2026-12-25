@@ -65,6 +65,9 @@ unpipe ./installer.sh
 unpipe https://claude.ai/install.sh
 ```
 
+See [ClickFix protection](CLICKFIX.md) for the warning signs, current limits
+and regression cases for obfuscated commands.
+
 For a suspicious clipboard prompt, type `unpipe --clipboard` yourself.
 **Never paste the untrusted text into a shell.** Unpipe reads the clipboard
 once using macOS `pbpaste`, Wayland `wl-paste` or X11 `xclip`/`xsel` in

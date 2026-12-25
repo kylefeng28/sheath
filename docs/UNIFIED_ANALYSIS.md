@@ -80,6 +80,8 @@ A detector may see fewer facts in one mode. Full tracking across arbitrary assig
 
 **Exit criteria** — Run the parity cases below through both entry points. Verify negative cases for literal messages, lookalike path prefixes, terminal colors and short aliases. Hidden characters in comments remain visible. Severity cannot fall when a critical finding follows an earlier warning. No detector can initiate a download, sandbox launch or approval.
 
+Keep the [ClickFix detection and reconstruction cases](CLICKFIX.md) in the migration suite. Phase 2 shares the decision to warn. Phases 3–5 must preserve the underlying operations, reconstructed text and presentation safeguards.
+
 ## Phase 3 — Finish sharing command decoders
 
 Use [the embedded policy](../policies/default.toml) to select `Syntax` decoders. Migrate one family at a time, retaining each existing adapter until typed facts cover its behavior.
@@ -88,7 +90,7 @@ Use [the embedded policy](../policies/default.toml) to select `Syntax` decoders.
 |---|---|
 | Archives | Complete `tar`, `zstd` and `xz` support. Preserve stream output, input removal and extraction destinations without opening archives. |
 | Verification tools | Model `openssl` and `gpg` subcommands, inputs and outputs. Distinguish an attempt to verify a file from a verified result. |
-| Files and metadata | Complete `install`, `ln`, `chmod`, `chown` and `chgrp` operand handling. Represent mode changes and link targets explicitly. |
+| Files and metadata | Complete `install`, `ln`, `chmod`, `chown`, `chgrp` and `xattr` operand handling. Represent executable bits, link targets and changes to extended attributes explicitly. |
 | Shell execution | Identify code positions and child commands in `eval`, `source`, `exec` and interpreter options. Keep unknown code symbolic. |
 | System configuration | Decode `systemctl`, `launchctl` and `crontab` operations. Supply the persistence detector with typed intent and targets. |
 
@@ -124,6 +126,50 @@ Build one owned report containing ordered operations, their effects and children
 3. Keep classification, routing and mandatory prompts independent. A local sandbox or approval override must not suppress a security finding. Unpipe uses embedded rules even when a user profile overrides REPL classification.
 4. Inspect untrusted source before adding terminal colors. Escape control characters, redact sensitive values and bound evidence. Never assume a displayed checksum proves authenticity.
 5. Keep static analysis conservative. Completion means a review was produced. A low rating cannot establish safety.
+
+## Regression cases to preserve
+
+The cases below were checked against both review commands after Phases 1–2. Use them as acceptance criteria when replacing an evaluator, decoder or renderer. **Preserve** means both modes already meet the stated expectation. **Gap** identifies behavior that must survive in the stronger mode and reach the other mode before the named phase closes. **Intentional** records a difference that should remain.
+
+Pass each input as one argument after `sheath analyze --` and as script text on stdin to `unpipe --inventory -`. Use a process API with an argument vector and a temporary HOME and working directory. Never pass the fixture through an evaluating shell. For the REPL, exercise `analyze --` with correctly quoted input. Check that no script command runs, contacts a server or changes the test directory.
+
+### P0 · Distinguish paths used as data from filesystem effects
+
+| ID | Input text | Preserve in both modes |
+|---|---|---|
+| PATH-01 | `cp demo.service ~/.config/systemd/user/demo.service` | Read the source, write the destination and report high-severity systemd persistence. A generic write alone misses the risk. |
+| PATH-02 | `cat ~/.gitconfig` | One read, a high-severity sensitive-path finding and no write. Keep the concrete protected marker and the symbolic read inventory even if the action list omits passive reads. |
+| PATH-03 | `echo 'Remember to back up ~/.ssh'` | Display text only. No file effect, sensitive-path finding or persistence warning. |
+| PATH-04 | `echo ~/.ssh/id_ed25519_example` | Expanding a path for display does not read the key. |
+| PATH-05 | `cat ~/.ssh/id_ed25519_example` | Sensitive read of that key. No deletion or persistence. |
+| PATH-06 | `rm ~/.ssh/id_ed25519_example` | Sensitive, destructive deletion. Do not conflate it with a read or truncation. |
+
+Keep PATH-04 through PATH-06 together. The identical target makes a detector that just scans strings fail the test.
+
+### P0 · Preserve ClickFix evidence
+
+These are inert parser fixtures. The octal sequences represent harmless text. See [ClickFix regression cases](CLICKFIX.md#regression-cases) for layered inputs, uncertain values and negative controls.
+
+| ID | Input text | Current guarantee and remaining work |
+|---|---|---|
+| CF-01 | `printf '\145\143\150\157 hello' \| sh` | **Gap, Phase 4.** Both report critical shell input. Keep Unpipe's escaped `echo hello` preview and add it to the concrete preview. A warning alone is insufficient for parity. |
+| CF-02 | `$(printf '\145\143\150\157 hello')` | **Preserve** critical obfuscated execution and the reconstruction `echo hello` without a pipe. **Gap, Phase 5.** Sheath's symbolic fallback currently forces plain output. Honor terminal color settings and retain headings and evidence in plain text. |
+| CF-03 | `gceof=$(printf '\155\144\065') _a=$(echo \| ${gceof}) \| echo $_a` | **Preserve** the recovered command name `md5` inside the second substitution. Keep the unknown input symbolic. Never calculate a digest or invent a value for `_a`. |
+
+### P1–P2 · Files, executable intent and evaluation boundaries
+
+| ID | Input text | Current guarantee and remaining work |
+|---|---|---|
+| FS-01 · P1 | `chmod +x ./demo` | **Gap, Phase 3.** Sheath currently reports `write_file`. Preserve Unpipe's single metadata modification and executable inventory entry for `$PWD/demo`. Both must identify the execute-bit change without claiming a content write or execution. |
+| FLOW-01 · P1 | `curl -o tool https://example.invalid/tool && ./tool` | **Preserve** high-severity downloaded-file execution. **Phase 4** must retain the origin through modeled transfers and invalidate it after replacement. See CF-07 through CF-10. |
+| FS-02 · P2 | `tar -xzf demo.tar.gz -C ./out` | **Gap, Phase 3.** Sheath currently reports unknown permissions. Preserve Unpipe's extraction intent, one archive read and one destination write. Never open the archive or guess its members. |
+| GLOB-01 | `cat *.toml` | **Intentional.** With only `Cargo.toml` matching in the test directory, Sheath reports that concrete file. Unpipe retains `$PWD/*.toml` and never enumerates the reviewer's files. |
+
+### Migration gate
+
+1. Keep the IDs with their tests in [the paired suite](../tests/analyze.rs). Before retiring a handler, check the existing behavior in the stronger mode and add the missing assertion for the other mode. Never assert that a known gap must remain.
+2. Run both positive and negative controls. Compare typed effects and findings where available. Keep output checks for evidence users must see, including decoded previews and critical alerts.
+3. Require the affected cases to pass before removing the old path. A missing operation, weaker finding, raw terminal control or newly executed fixture blocks the migration. Record deliberate differences alongside GLOB-01.
 
 ## Verification matrix
 

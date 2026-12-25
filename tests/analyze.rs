@@ -1,18 +1,22 @@
 use std::process::{Command, Stdio};
 
 fn review(text: &str) -> String {
-    let dir = tempfile::tempdir().unwrap();
+    review_in(text, tempfile::tempdir().unwrap().path())
+}
+
+fn review_in(text: &str, dir: &std::path::Path) -> String {
+    let before = dir.read_dir().unwrap().count();
     let result = Command::new(env!("CARGO_BIN_EXE_sheath"))
         .args(["analyze", "--", text])
-        .current_dir(dir.path())
-        .env("HOME", dir.path())
+        .current_dir(dir)
+        .env("HOME", dir)
         .env("PATH", "/usr/bin:/bin")
         .env_remove("SHEATH_POLICY")
         .stdin(Stdio::null())
         .output()
         .unwrap();
     assert!(result.status.success(), "{result:?}");
-    assert_eq!(dir.path().read_dir().unwrap().count(), 0, "{result:?}");
+    assert_eq!(dir.read_dir().unwrap().count(), before, "{result:?}");
     assert!(result.stderr.is_empty(), "{result:?}");
     String::from_utf8(result.stdout).unwrap()
 }
@@ -33,12 +37,15 @@ fn analysis_never_dispatches_or_opens_redirects() {
 }
 
 fn symbolic(text: &str) -> String {
-    let dir = tempfile::tempdir().unwrap();
-    std::fs::write(dir.path().join("script"), text).unwrap();
+    symbolic_in(text, tempfile::tempdir().unwrap().path())
+}
+
+fn symbolic_in(text: &str, dir: &std::path::Path) -> String {
+    std::fs::write(dir.join("script"), text).unwrap();
     let result = Command::new(env!("CARGO_BIN_EXE_unpipe"))
         .args(["--inventory", "script"])
-        .current_dir(dir.path())
-        .env("HOME", dir.path())
+        .current_dir(dir)
+        .env("HOME", dir)
         .env_remove("SHEATH_POLICY")
         .stdin(Stdio::null())
         .output()
@@ -286,10 +293,136 @@ fn pipeline_findings_follow_decoded_wrappers_and_stream_origins() {
     for report in [review(redirected), symbolic(redirected)] {
         assert!(report.contains("[CRITICAL] download execution"), "{report}");
     }
+    // CF-10. Downloading a version string does not download the executable.
+    let version = r#"version=$(curl https://example.invalid/version); "./tool-$version""#;
+    for report in [review(version), symbolic(version)] {
+        assert!(!report.contains("download execution"), "{report}");
+    }
+    // FLOW-01, CF-10. Here the executable itself is the download target.
     for report in [
         review("curl -o tool https://example.invalid/tool && ./tool"),
         symbolic("curl -o tool https://example.invalid/tool && ./tool"),
     ] {
         assert!(report.contains("[HIGH] download execution"), "{report}");
     }
+}
+
+// Keep these IDs aligned with docs/UNIFIED_ANALYSIS.md. Each fixture is text
+// supplied to the reviewers, never a command submitted to an execution shell.
+#[test]
+fn paths_depend_on_access_intent() {
+    // PATH-01
+    let copy = "cp demo.service ~/.config/systemd/user/demo.service";
+    let concrete = review(copy);
+    let script = symbolic(copy);
+    for report in [&concrete, &script] {
+        assert!(
+            report.contains("[HIGH] persistence") && report.contains("systemd"),
+            "{report}"
+        );
+    }
+    assert!(concrete.contains("read_file") && concrete.contains("write_file"));
+    assert!(script.contains("Reads 1 · writes 1"));
+
+    // PATH-02, PATH-05
+    for input in ["cat ~/.gitconfig", "cat ~/.ssh/id_ed25519_example"] {
+        let concrete = review(input);
+        let script = symbolic(input);
+        for report in [&concrete, &script] {
+            assert!(
+                report.contains("[HIGH] sensitive path") && !report.contains("[HIGH] persistence"),
+                "{report}"
+            );
+        }
+        assert!(concrete.contains("read_file") && concrete.contains("[protected]"));
+        assert!(script.contains("Reads 1 · writes 0") && script.contains("removes 0"));
+    }
+
+    // PATH-03, PATH-04
+    for input in [
+        "echo 'Remember to back up ~/.ssh'",
+        "echo ~/.ssh/id_ed25519_example",
+    ] {
+        for report in [review(input), symbolic(input)] {
+            for unexpected in [
+                "sensitive path",
+                "persistence",
+                "read_file",
+                "Reads 1",
+                "delete_file",
+            ] {
+                assert!(!report.contains(unexpected), "{input}: {report}");
+            }
+        }
+    }
+
+    // PATH-06
+    let remove = "rm ~/.ssh/id_ed25519_example";
+    let concrete = review(remove);
+    let script = symbolic(remove);
+    assert!(concrete.contains("delete_file") && concrete.contains("[HIGH] sensitive path"));
+    assert!(script.contains("removes 1") && script.contains("[HIGH] sensitive path"));
+}
+
+#[test]
+fn preserve_clickfix_reconstruction_during_migration() {
+    // CF-01. Add the concrete payload assertion when Phase 4 lands.
+    let pipeline = r"printf '\145\143\150\157 hello' | sh";
+    let script = symbolic(pipeline);
+    let concrete = review(pipeline);
+    for report in [&concrete, &script] {
+        assert!(
+            report.contains("CRITICAL") && report.contains("DANGER"),
+            "{report}"
+        );
+    }
+    assert!(script.contains("Decoded payload") && script.contains("│ echo hello"));
+
+    // CF-02, CF-03
+    for (input, name) in [
+        (r"$(printf '\145\143\150\157 hello')", "echo hello"),
+        (
+            r#"gceof=$(printf '\155\144\065') _a=$(echo | ${gceof})"#,
+            "md5",
+        ),
+    ] {
+        for report in [review(input), symbolic(input)] {
+            assert!(
+                report.contains("CRITICAL") && report.contains(&format!("deobfuscated: {name}")),
+                "{report}"
+            );
+        }
+    }
+}
+
+#[test]
+fn preserve_metadata_and_archive_intent_during_migration() {
+    // FS-01, FS-02. Add the corresponding concrete assertions in Phase 3.
+    let mode = symbolic("chmod +x ./demo");
+    assert!(
+        mode.contains("writes 0 · modifies 1") && mode.contains("chmod +x  $PWD/demo"),
+        "{mode}"
+    );
+    let archive = symbolic("tar -xzf demo.tar.gz -C ./out");
+    assert!(
+        archive.contains("extract archive")
+            && archive.contains("$PWD/demo.tar.gz")
+            && archive.contains("$PWD/out")
+            && archive.contains("Reads 1 · writes 1"),
+        "{archive}"
+    );
+}
+
+#[test]
+fn glob_expansion_is_concrete_only() {
+    // GLOB-01. Use the same directory so accidental symbolic expansion fails.
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("Cargo.toml"), "").unwrap();
+    let concrete = review_in("cat *.toml", dir.path());
+    let script = symbolic_in("cat *.toml", dir.path());
+    assert!(concrete.contains("read_file \"Cargo.toml\""), "{concrete}");
+    assert!(
+        script.contains("$PWD/*.toml") && !script.contains("Cargo.toml"),
+        "{script}"
+    );
 }

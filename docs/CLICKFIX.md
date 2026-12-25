@@ -1,0 +1,214 @@
+# ClickFix protection and obfuscated command review
+
+## Summary
+
+**Type `unpipe --clipboard` yourself. Never paste a suspicious command into a shell.** For a saved text file, use `unpipe < payload.txt`. Both modes review text without executing it, caching the input or fetching URLs found inside it.
+
+ClickFix tricks someone into running a command disguised as a verification or repair step. To review it, follow the data from its original form to its final use.
+
+| Question | What to look for |
+|---|---|
+| What did the text become? | Escapes, encoded bytes and separate fragments can all spell the same word. [Compare the examples](#one-word-in-several-forms). |
+| Where did it go? | Printing `echo` displays four letters. Using the recovered word as a command or feeding text to a shell changes the risk. [Trace a layered example](#layered-examples). |
+| What could happen? | Look for a private file leaving the machine, a second download, or a downloaded file being prepared for execution. [Read the three example reviews](#three-example-reviews). |
+
+A review can miss behavior. An unknown payload is still dangerous when a shell will interpret it. Reports may contain private text. Reviewing a command after running it cannot undo its effects.
+
+## One word in several forms
+
+Each column shows six ways of representing the same four ASCII bytes. No network request is involved.
+
+| Representation | Text `echo` | Text `curl` |
+|---|---|---|
+| Two fragments | `ec` + `ho` | `cu` + `rl` |
+| Base64 input to `base64decode` or `base64 -d` | `ZWNobw==` | `Y3VybA==` |
+| Hex input to `xxd -r -p` | `6563686f` | `6375726c` |
+| Octal escapes in a `printf` format | `\145\143\150\157` | `\143\165\162\154` |
+| Hex escapes in a `printf` format | `\x65\x63\x68\x6f` | `\x63\x75\x72\x6c` |
+| Unicode escapes in a `printf` format | `\u0065\u0063\u0068\u006f` | `\u0063\u0075\u0072\u006c` |
+
+Here are three **display-only** examples. The last line uses Bash's `printf` escape syntax. Each line prints only text. None invokes the word it prints.
+
+```bash
+printf '%s\n' 'ec' 'ho'    # two lines, ec followed by ho
+printf '%s%s\n' 'cu' 'rl'  # one line, curl
+printf '\145\x63\u0068\U0000006f\n'  # one line, echo
+```
+
+The difference between the first two formats matters. With `%s\n`, `printf` repeats the format for each argument. With `%s%s\n`, both pieces are joined before the newline. A reviewer needs to preserve whitespace and fragment order.
+
+**What Unpipe can show today.** It reconstructs supported `printf` escapes. It recognizes Base64 decoding and reverse hex conversion but keeps their outputs symbolic. The table gives known answers for testing future decoders. It does not imply that today's analyzer recovers all those bytes.
+
+## Layered examples
+
+### A. Decode twice and join two fragments
+
+This display-only fixture combines Base64, reverse hex, command substitution and Unicode escapes. The final `printf` has a fixed format and prints `echo`. The recovered word is always an argument.
+
+```bash
+left=$(printf '%s' 'NjU2Mw==' | base64 -d | xxd -r -p)
+right=$(printf '\u0068\x6f')
+printf '%s%s\n' "$left" "$right"
+```
+
+| Step | Input | Expected value |
+|---|---|---|
+| Base64 decode | `NjU2Mw==` | The four characters `6563` |
+| Reverse hex | `6563` | `ec` |
+| Interpret escapes | `\u0068\x6f` | `ho` |
+| Join for display | `ec` and `ho` | `echo` followed by a newline |
+
+**Observed in Unpipe today** — The report rates this fixture **MEDIUM**, reconstructs `ho` and lists two decoding operations. It leaves the other half symbolic. The table above gives the expected result of fully reconstructing both halves.
+
+This is a negative control for CF-05. The decoder chain is worth explaining, but display alone should not trigger a critical execution warning. If a layer cannot be resolved, keep the known suffix and mark the prefix unknown. Do not guess the word from the suffix.
+
+### B. The same letters in command position
+
+Read this greeting as source text only. The command substitution supplies the **first word** of the outer command.
+
+```text
+"$(printf '\145\x63\u0068\U0000006f')" "hello from unpipe"
+```
+
+The inner format produces `e`, `c`, `h` and `o` using four different escape forms. The reconstructed invocation is `echo "hello from unpipe"`. Unpipe currently shows the following finding.
+
+```text
+[CRITICAL] found obfuscated/assembled command:
+    obfuscated: "$(printf '\145\x63\u0068\U0000006f')" "hello from unpipe"
+    deobfuscated: echo hello from unpipe
+```
+
+The greeting is harmless. The **CRITICAL** finding describes the concealed command name reaching execution. Example A uses the same recovered letters only for display.
+
+### C. Four assembled stages in one pipeline
+
+This pipeline starts with three lines containing `pear`, `apple` and `pear`. The table shows a manual reconstruction of the stages inside one assignment.
+
+| Source expression | Recovered stage | Expected intermediate data |
+|---|---|---|
+| `order=so` and `"${order}rt"` | `sort` | apple, pear, pear |
+| `distinct=un` and `"${distinct}iq"` | `uniq` | apple, pear |
+| `first=he` and `"${first}ad" -n 1` | `head -n 1` | apple |
+| `translate=t` and `"${translate}r" a-z A-Z` | `tr a-z A-Z` | APPLE |
+
+The expected final text is `APPLE`. If the pipeline is flagged, show the original assignment once and list the recovered stages in order. Each name here uses only two simple pieces, so the current fragment threshold alone need not flag it. For a variation with a runtime value, use `echo "$year"` with an unknown year. The reviewer should preserve the known command and show the argument as `⟦year⟧`.
+
+## Three example reviews
+
+These are **illustrative findings for synthetic inputs**, not transcripts or runnable scripts. The endpoints use the reserved example domain `evil.example`. No private key, network access or downloaded file is needed to test the relationships.
+
+### 1. A private key may leave the machine · CF-07
+
+| Evidence | Interpretation |
+|---|---|
+| Recovered tool | `curl` |
+| Local source | Mock SSH key path `~/.ssh/id_ed25519_example` · no key material required |
+| Outbound destination | `https://evil.example/upload` |
+| Link to establish | The request body depends on bytes read from the private key. |
+
+**Warn about possible credential disclosure.** Show the sensitive read and outbound transfer together. A request that merely contains the filename as ordinary text does not establish that key material is being sent. Never include the request body or key bytes in the report.
+
+### 2. A hidden URL leads to another script · CF-05 and CF-09
+
+| Evidence | Interpretation |
+|---|---|
+| Tool name | Separate fragments resolve to `curl`. |
+| URL origin | A Base64-derived value represents `https://evil.example/sh` in the fixture. |
+| Response | Unknown remote bytes. The reviewer must not fetch them. |
+| Consumer | A shell would interpret the response as commands. |
+
+**CRITICAL · Remote text reaches a shell.** Preserve the evidence for both the assembled tool name and the encoded endpoint. If the URL cannot be decoded, show `⟦url⟧` and retain the shell warning. If the response is only saved, report the download and file write without claiming execution.
+
+### 3. A downloaded file is prepared for execution · CF-08 and CF-09
+
+Track one synthetic file, `⟦artifact-A⟧`, through the entire review. The shared identity is the evidence connecting these observations.
+
+| Observation | What the report should say |
+|---|---|
+| A download from `https://evil.example/evil-payload` writes artifact A | Record the origin and destination. Contents remain unknown. |
+| `xattr -c` targets A | Attempts to clear extended attributes. This may remove quarantine or download-origin metadata if present. |
+| `chmod +x` targets A | Adds executable permission. Record a metadata change separately from a content write. |
+| A later invocation names A | **HIGH · Executes a downloaded file.** Preserve any independent critical obfuscation finding. |
+
+Stop the fixture before the last observation and the report should describe preparation only. Change the invocation to a different file and the download link must disappear. Attribute removal alone does not establish that a platform safeguard was bypassed.
+
+## What reviewers should see
+
+1. **What could execute?** Show the interpreter, recovered command name, original expression and the evidence connecting them. Distinguish printing text from interpreting it.
+2. **Where did the bytes come from?** Follow literal input, variables, pipelines, local paths and remote responses. Mark runtime values and conditional branches.
+3. **What could change?** List destination files, executable-mode changes, extended attributes and startup locations. Explain why a change matters.
+4. **What could leave the machine?** Identify potential uploads separately from downloads. Describe the source and destination without exposing credentials or request bodies.
+5. **What remains unknown?** Keep opaque stages visible. Say when reconstruction stopped, what was recovered and which later effects are still possible.
+
+## Current behavior and open gaps
+
+| Area | Available now | Remaining work |
+|---|---|---|
+| Shell execution | Shared critical finding for pipes into recognized shells and supported wrappers. Unpipe shows bounded decoded, partial or unknown payloads. | Carry the same evidence into simple concrete pipeline previews. Preserve it when a wrapper, nested substitution or subshell intervenes. |
+| Escapes and assembly | The symbolic walker reconstructs supported `printf` formats, octal, hex and Unicode escapes. Shared detectors consider how the value was built and where it is used. | Share value provenance across evaluators. Retain evidence across partial transformations and branch merges. |
+| Binary transformations | Base64 decoding and reverse hex conversion via `xxd` mark outputs as derived. The bytes stay symbolic. The compression decoder models gzip file and stream effects. Unpipe has limited zstd handling. | Preserve the ordered transformation chain across Base64, hex, gzip and zstd layers. Distinguish known bytes from unresolved output. |
+| Network | The shared curl and wget decoder recognizes common network, upload and output-file options. Unpipe tracks some downloaded files and stream origins. | Link recovered tool names, upload sources, destinations and subsequent execution across files and branches. Avoid inferring exfiltration from network access alone. |
+| File metadata | Unpipe records common `chmod` operations and executable paths. Sheath still approximates some mode changes as writes. | Model mode changes and `xattr` operations in Phase 3. Identify changes to macOS quarantine and download-origin metadata separately. |
+
+## Detection contract
+
+### Follow values into execution
+
+The important question is whether reconstructed bytes reach a position that interprets them. A variable assignment, a displayed value, a command name, an interpreter's code argument and a script provided on stdin have different effects. Follow command substitutions, grouped subshells, pipelines and wrapper children without evaluating the reviewed program.
+
+- A shell receiving piped text is **CRITICAL**, including when the payload is unknown. If the source is remote, retain the download-execution finding as well.
+- An obfuscated command name or code argument reaching execution is **CRITICAL**. Current signals include numeric escapes, decoder-derived values, three or more joined name fragments, or three or more assignment layers for a non-path name. These thresholds are heuristics.
+- Numeric escape data alone can warrant **MEDIUM** review. Ordinary ANSI style sequences and shallow package-manager aliases should not trigger a critical assembly warning. Underlying actions retain their own risk.
+- Direct execution of a downloaded file is **HIGH**. Supplying downloaded code to a shell is **CRITICAL**. A remote version string appearing in a local filename does not prove the file was downloaded.
+- Inspect raw source for bidirectional, invisible and control characters even in comments. Escape untrusted controls in every preview, including controls produced by decoding. Preserve line, column and code point when known.
+
+### Preserve the transformation chain
+
+For Phase 4, each derived value should reference the operation, input origins, source location, certainty and available output. Maintain a bounded chain when data is split, reordered, concatenated, decoded or decompressed. Preserve a distinction between a known literal, a partially known value and opaque bytes.
+
+An inert test can describe the expected intermediate report without shipping an executable payload.
+
+```text
+origin       fixture bytes
+transforms   Base64 decode → reverse hex → decompress (gzip)
+result       unknown bytes · decompression limit reached
+consumer     shell stdin
+finding      CRITICAL · shell input
+```
+
+Reconstruct only deterministic, bounded operations in process. Never launch a shell, external decoder, decompressor or reviewed program. Never fetch another layer during analysis. Limit nesting, total operations, decoded bytes, cumulative decompressed bytes and expansion ratio across the entire review. Stop on invalid data, unsupported formats or exhausted limits. Keep the known chain, mark the review incomplete and retain any downstream execution warning. Never present binary data as trusted terminal text.
+
+### Connect network and filesystem effects
+
+| Observation | Required interpretation |
+|---|---|
+| Recovered `curl` or `wget` | Preserve how the executable was recovered. Apply the normal shared decoder to its arguments, even when part of the endpoint is symbolic. |
+| Request containing a local file or derived private data | Record a possible outbound transfer with the source category and sanitized host when known. A POST alone does not establish that user data was sent. Never display secrets, authentication headers, URL credentials or raw request bodies as evidence. |
+| Download saved to a path | Track the file identity through known redirects, copies and moves. Clear a stale origin on replacement. If only one branch overwrites the file, retain the other possible origin. |
+| `xattr` on a downloaded file | Distinguish listing or reading attributes from deleting a named attribute or clearing attributes. Flag removal of `com.apple.quarantine` and changes to download-origin metadata such as `com.apple.metadata:kMDItemWhereFroms`. A broad clear may affect these attributes. Never assert that an attribute existed or a platform protection was bypassed. |
+| `chmod` on the same file | Distinguish adding execute bits, removing them and unrelated changes. Record executable intent separately from writing content. Require evidence of a later invocation before claiming execution intent. |
+
+## Regression cases
+
+The [paired analysis tests](../tests/analyze.rs) cover CF-01 through CF-03 in `preserve_clickfix_reconstruction_during_migration`. Reuse those inert inputs and IDs when extending the [Unpipe tests](../tests/unpipe.rs).
+
+The following cases are acceptance criteria. **Extend** indicates remaining coverage or implementation work. Use synthetic values, inert names, placeholder hosts under `.invalid` or `.example` and temporary directories. Represent dangerous sequences as data-flow facts in unit tests. No live clipboard, remote service, actual sensitive file or malware sample is needed.
+
+| ID | Fixture | Required assertion |
+|---|---|---|
+| CF-04 · Preserve | Octal, hexadecimal and Unicode `printf` fragments reconstruct harmless text. Compare display with consumption by a shell. | Only the execution case receives the critical execution finding. Controls remain escaped. |
+| CF-05 · Extend | Base64 and reverse-hex stages separated by variable assignments and a filter. Feed their symbolic result into a command position inside a substitution. | Retain both transforms and the execution finding even if the bytes cannot be recovered. Group stages under one original pipeline. |
+| CF-06 · Extend | Synthetic gzip and zstd streams after multiple decoding layers. Include truncated data, an invalid stream and an expansion exceeding the configured budget. | Keep the ordered chain and downstream warning. Mark incomplete recovery explicitly. No external processes or unbounded allocation. |
+| CF-07 · Extend | Recovered curl and wget names, each with a synthetic download and a separate upload from a mock private source. | Distinguish inbound and outbound data, retain the host and redact sensitive evidence. Include a request with no private input as a negative control. |
+| CF-08 · Extend | A downloaded file, a quarantine-attribute change and a mode change targeting the same file. Compare attribute listing, named removal and clearing all attributes. | Link the changes to one target. Preserve the distinction between observed intent and unknown attribute state. No execution claim from metadata alone. |
+| CF-09 · Extend | A download reaches an interpreter through a pipe, redirected file or substituted value. Compare direct invocation, a renamed file, a replaced file and two branches with different origins. | Critical interpreted content, high direct execution, no stale association after definite replacement and possible origin for ambiguous branches. |
+| CF-10 · Preserve | A remote version string contributes to a filename. A different fixture actually downloads the file before invoking it. | Only the second fixture supports a downloaded-file execution finding. |
+| CF-11 · Preserve | Ordinary colors, a two-layer package alias, a printed encoded value, a shell name passed to `echo` and a path in a log message. | No critical assembly finding from those facts alone. Keep genuine package or filesystem effects. |
+| CF-12 · Preserve | An invisible character in a comment, an escaped terminal control in a decoded value and a long preamble before a critical pipeline. | No raw control reaches the terminal. Keep the critical alert above and below the findings even when ordinary actions are truncated. |
+
+## Presentation and release checks
+
+- Group one original pipeline with its reconstructed stages in order. Mark conditional stages individually. Render unknowns explicitly instead of silently dropping them.
+- Keep Unpipe's repeated danger and warning banners and final review instruction for obfuscated commands. Repeated presentation must not duplicate an underlying finding.
+- Exercise terminal color, redirected output and `NO_COLOR`. Compare evidence and severity independently of ANSI styling.
+- Run `cargo test --locked --offline --test analyze --test unpipe`. Preserve the passing cases before migrating each decoder. Add the missing assertions for every **Extend** row before declaring its associated phase complete.
