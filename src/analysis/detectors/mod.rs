@@ -32,9 +32,26 @@ pub fn shell_wrapper(s: &str) -> bool {
     )
 }
 
+// Decoded wrapper children take precedence over argument spelling. A shell
+// name used as data (for example, env echo sh) is not a shell invocation.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PipeFacts {
+    pub shell: bool,
+    pub download: bool,
+    pub passthrough: bool,
+}
+
 // The child results already contain normalized effects and option handling.
 // Keep wrapper traversal bounded by the classifier's existing recursion limit.
 pub(super) fn commands(result: &mut Analysis<'_>, tool: &str, args: &[&str]) {
+    result.pipe = PipeFacts {
+        shell: is_shell(tool)
+            || result.children.is_empty()
+                && shell_wrapper(tool)
+                && args.iter().any(|arg| is_shell(arg)),
+        download: matches!(result.op, Op::Download { output: None, url: Some(url), .. } if remote(url)),
+        passthrough: basename(tool) == "cat" && matches!(args, [] | ["-"]),
+    };
     if let Some(finding) = paths::command(tool, args) {
         result.findings.add(finding);
     }
@@ -63,6 +80,9 @@ pub(super) fn commands(result: &mut Analysis<'_>, tool: &str, args: &[&str]) {
     for child in &mut result.children {
         commands(&mut child.result, child.tool, child.args);
         result.findings.merge(&child.result.findings);
+        if matches!(result.op, Op::Wrapper { .. }) {
+            result.pipe = child.result.pipe;
+        }
     }
 }
 
@@ -86,16 +106,24 @@ pub fn shell_pipe(findings: &mut Findings, downloaded: bool) {
         "DANGER · Text piped into a shell can execute arbitrary commands.",
     ));
     if downloaded {
-        findings.add(download_execution());
+        findings.add(download_execution(true));
     }
 }
 
-pub fn download_execution() -> Finding {
-    Finding::new(
-        FindingKind::DownloadExecution,
-        Severity::Critical,
-        "downloaded content reaches an execution step",
-    )
+pub fn download_execution(interpreted: bool) -> Finding {
+    if interpreted {
+        Finding::new(
+            FindingKind::DownloadExecution,
+            Severity::Critical,
+            "downloaded content reaches a command interpreter",
+        )
+    } else {
+        Finding::new(
+            FindingKind::DownloadExecution,
+            Severity::High,
+            "executes a downloaded file",
+        )
+    }
 }
 
 // Return the argument interpreted as shell code or an executable, if any.

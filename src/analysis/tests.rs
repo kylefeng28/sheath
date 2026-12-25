@@ -311,3 +311,31 @@ fn runtime_targets_retain_paths_and_do_not_erase_child_effects() {
             .contains(&Effect::possible(WriteFile, Path("⟦destination⟧")))
     );
 }
+
+#[test]
+fn findings_are_typed_bounded_and_independent_of_capabilities() {
+    let result = analyze_words("sudo", &["cp", "source", "/etc/cron.d/task"]);
+    assert!(result.findings.has(FindingKind::Persistence));
+    assert_eq!(result.findings.highest(), Some(Severity::High));
+    assert_eq!(result.children[0].result.findings, result.findings);
+    assert!(
+        result.children[0]
+            .result
+            .effects
+            .contains(&Effect::new(WriteFile, Path("/etc/cron.d/task")))
+    );
+
+    let mut findings = result.findings;
+    detectors::unicode::scan(&"\u{202e}".repeat(500), &mut findings);
+    detectors::shell_pipe(&mut findings, true);
+    detectors::shell_pipe(&mut findings, true);
+    assert_eq!(findings.highest(), Some(Severity::Critical));
+    for (kind, count) in [
+        (FindingKind::HiddenCharacter, 30),
+        (FindingKind::ShellPipe, 1),
+        (FindingKind::DownloadExecution, 1),
+        (FindingKind::Persistence, 1),
+    ] {
+        assert_eq!(findings.iter().filter(|f| f.kind == kind).count(), count);
+    }
+}

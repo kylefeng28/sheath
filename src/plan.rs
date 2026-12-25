@@ -194,7 +194,7 @@ async fn inspect_pipeline(
         };
         let crate::policy::Review {
             mut findings,
-            streams_download,
+            pipe,
             role,
             mut access,
             child_prompt,
@@ -212,7 +212,7 @@ async fn inspect_pipeline(
         crate::policy::inspect_paths(cwd, &access, &mut findings);
         stages.push(Stage {
             findings,
-            streams_download,
+            pipe,
             backend: policy.backend(tool, &args),
             always_prompt: child_prompt || policy.always_prompt(tool, &args),
             name,
@@ -229,14 +229,13 @@ async fn inspect_pipeline(
 
 pub fn findings(stages: &[Stage]) -> crate::analysis::Findings {
     let mut findings = crate::analysis::Findings::default();
+    let mut downloaded = false;
     for (index, stage) in stages.iter().enumerate() {
         findings.merge(&stage.findings);
-        if index > 0 && crate::unpipe::shell_sink(stage) {
-            crate::analysis::detectors::shell_pipe(
-                &mut findings,
-                stages[index - 1].streams_download,
-            );
+        if index > 0 && (stage.pipe.shell || stage.resolves_to_shell()) {
+            crate::analysis::detectors::shell_pipe(&mut findings, downloaded);
         }
+        downloaded = stage.pipe.download || (stage.pipe.passthrough && downloaded);
     }
     findings
 }

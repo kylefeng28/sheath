@@ -688,7 +688,7 @@ impl Walker<'_> {
         };
 
         self.plan.action(risk, label, &target, ctx.conditional);
-        None
+        Some(target)
     }
 
     fn piped_shell(&mut self, text: &str, producer: &Command, input: &Value, ctx: Context) {
@@ -753,6 +753,8 @@ impl Walker<'_> {
         let assigns = declaration || matches!(name, "export" | "readonly");
         let mut values = vec![];
         let mut filtered_outputs = vec![];
+        let mut stdin_path = None;
+        let mut stdout_path = None;
         let mut redirected = false;
         let mut has_input = false;
         let prefix_len = cmd.prefix.as_ref().map_or(0, |p| p.0.len());
@@ -804,8 +806,19 @@ impl Walker<'_> {
                     ) {
                         redirected = true;
                     }
-                    if let Some(path) = self.redirect(r, ctx, name == "head") {
-                        filtered_outputs.push(path);
+                    let filtered = name == "head"
+                        && matches!(
+                            r,
+                            IoRedirect::File(_, Kind::Write | Kind::Clobber, _)
+                                | IoRedirect::OutputAndError(..)
+                        );
+                    let path = self.redirect(r, ctx, filtered);
+                    match r {
+                        _ if filtered => filtered_outputs.extend(path),
+                        IoRedirect::File(None | Some(0), Kind::Read, _) => stdin_path = path,
+                        IoRedirect::File(None | Some(1), Kind::Write | Kind::Clobber, _)
+                        | IoRedirect::OutputAndError(_, false) => stdout_path = path,
+                        _ => {}
                     }
                 }
             }
@@ -838,14 +851,21 @@ impl Walker<'_> {
                 ctx.conditional || tool.symbolic || values.iter().any(|v| v.symbolic),
             );
         }
-        let downloaded = |word: &str, source: Option<&str>| {
-            source.is_some_and(detectors::remote)
-                || self.downloads.contains_key(&self.scope.path(word))
+        // A remote version string interpolated into a path is not proof
+        // that the file at that path was downloaded. Consult file provenance.
+        let from_download = |word: &str, source: Option<&str>| {
+            self.downloads.contains_key(&self.scope.path(word))
+                || (!word.contains('/') && source.is_some_and(detectors::remote))
         };
-        if downloaded(&command, tool.source.as_deref())
-            || code_arg.is_some_and(|v| downloaded(&v.text, v.source.as_deref()))
-        {
-            self.plan.findings.add(detectors::download_execution());
+        if from_download(&command, tool.source.as_deref()) {
+            self.plan
+                .findings
+                .add(detectors::download_execution(!command.contains('/')));
+        }
+        if code_arg.is_some_and(|v| from_download(&v.text, v.source.as_deref())) {
+            self.plan
+                .findings
+                .add(detectors::download_execution(name != "exec"));
         }
         if let Some(producer) = producer
             && detectors::is_shell(&command)
@@ -897,28 +917,26 @@ impl Walker<'_> {
             },
         );
         self.plan.findings.merge(&result.findings);
+        if result.pipe.shell && stdin_path.is_some_and(|path| self.downloads.contains_key(&path)) {
+            self.plan.findings.add(detectors::download_execution(true));
+        }
         if let Some(producer) = producer {
-            // Prefer the decoded child over guessing from unrelated arguments.
-            let mut child = &result;
-            while let [next] = child.children.as_slice() {
-                if detectors::is_shell(next.tool) {
-                    self.piped_shell(&text, producer, &input, ctx);
-                    return Output::default();
-                }
-                child = &next.result;
-            }
-            if result.children.is_empty()
-                && detectors::shell_wrapper(name)
-                && args.iter().any(|arg| detectors::is_shell(arg))
-            {
+            if result.pipe.shell {
                 self.piped_shell(&text, producer, &input, ctx);
                 return Output::default();
             }
-            if name == "cat" && matches!(a, [] | ["-"]) && !has_input && !redirected {
+            if result.pipe.passthrough && !has_input && !redirected {
                 return Output::data(input);
             }
         }
         if let Some(output) = self.apply(&result, &input, &text, ctx) {
+            if result.pipe.download
+                && let Some(path) = stdout_path
+                && let Some(source) = output.value.source
+            {
+                self.downloads.insert(path, source);
+                return Output::default();
+            }
             return output;
         }
         // Plain TOML groups need no second option parser. Only the rendering

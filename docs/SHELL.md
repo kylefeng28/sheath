@@ -331,8 +331,8 @@ in nono profiles. Sheath does not translate capability guesses into grants.
 
 ## Editing the policy
 
-Sheath embeds [the default policy](policies/default.toml) and reads optional
-[personal settings](policies/config.example.toml) from
+Sheath embeds [the default policy](../policies/default.toml) and reads optional
+[personal settings](../policies/config.example.toml) from
 `~/.config/sheath/config.toml` at startup. Use this example to extend the defaults.
 
 ```toml
@@ -414,7 +414,22 @@ and executable names can still reveal sensitive information.
 
 ## Shared command analysis
 
-[`analysis::analyze`](src/analysis/mod.rs) interprets one command at a time.
+See the [five-phase design](UNIFIED_ANALYSIS.md) for the target architecture.
+Phases 1 and 2 introduce typed effects and shared security findings. Each
+effect records a capability, a target and whether the effect is inferred or
+possible. A finding explains the risk separately. For example, copying a file
+to `~/.ssh/authorized_keys` requests a write and raises a high-severity
+persistence finding. Printing the same path alone requests no file access.
+
+The detectors check credentials, startup files, service registration, hidden
+characters, command assembly, shell pipes, downloaded code, binary-directory
+changes and package operations. They use the facts available to each evaluator.
+Executing a downloaded file raises a high-severity finding. Feeding downloaded
+code to a shell raises a critical finding. These observations do not grant
+permissions or replace Sheath's separate checks before execution. Local policy
+can change the permission list while built-in security findings stay visible.
+
+[`analysis::analyze`](../src/analysis/mod.rs) interprets one command at a time.
 It takes immutable rules and a borrowed `Call`. The REPL passes concrete
 arguments. Unpipe passes the display text of each argument alongside a
 symbolic flag. No decoder consults the environment, resolves paths or runs
@@ -423,10 +438,10 @@ value operation, nested commands and reasons for uncertainty. A known
 string operation can have zero effects. An unknown tool carries an explicit
 reason. Stdin, an absent target and a default directory are distinct.
 
-- [The REPL](src/plan.rs) freezes expanded argv. [Policy](src/policy.rs)
+- [The REPL](../src/plan.rs) freezes expanded argv. [Policy](../src/policy.rs)
   applies user rules first, resolves protected paths and collects child
   permissions. Routing and mandatory approval match independently.
-- [Unpipe](src/unpipe/analysis/flow.rs) uses only the embedded command
+- [Unpipe](../src/unpipe/analysis/flow.rs) uses only the embedded command
   definitions. Local approval preferences cannot hide script effects.
   Its walker manages functions, branches, symbolic paths, host observations
   and the origins of data. Checksum comparisons describe the script's intent.
@@ -438,14 +453,14 @@ reason. Stdin, an absent target and a default directory are distinct.
 
 ### Adding a command
 
-1. Add a capability or role rule in [the default policy](policies/default.toml).
+1. Add a capability or role rule in [the default policy](../policies/default.toml).
    Use `flags`, `value_flags`, `skip`, `default_path` and `destination` for
    ordinary file operands. Both callers consume those effects.
-2. For complex arguments, add a [`Syntax`](src/analysis/operands.rs) variant
+2. For complex arguments, add a [`Syntax`](../src/analysis/operands.rs) variant
    and a pure decoder in `src/analysis/`. Keep known effects when recording
    uncertainty. Use an `Op` when the result changes symbolic state or data.
-3. Interpret new value operations in [Unpipe's adapter](src/unpipe/analysis/flow/posix.rs).
-   Keep option parsing in the shared decoder. Add [effect tests](src/analysis/tests.rs)
+3. Interpret new value operations in [Unpipe's adapter](../src/unpipe/analysis/flow/posix.rs).
+   Keep option parsing in the shared decoder. Add [effect tests](../src/analysis/tests.rs)
    and exercise both permission prompts and installer reports in `tests/`.
 
 ## Shell subset

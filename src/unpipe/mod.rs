@@ -230,13 +230,10 @@ fn basename(s: &str) -> &str {
 
 use crate::analysis::detectors::{is_shell, shell_wrapper};
 
-pub(crate) fn shell_sink(stage: &Stage) -> bool {
+// The execution guard intentionally also blocks ambiguous wrappers.
+fn shell_sink(stage: &Stage) -> bool {
     is_shell(&stage.name)
-        || stage.origin != crate::policy::Origin::Builtin
-            && stage
-                .executable
-                .canonicalize()
-                .is_ok_and(|path| is_shell(&path.to_string_lossy()))
+        || stage.resolves_to_shell()
         || shell_wrapper(&stage.name) && stage.args.iter().any(|arg| is_shell(arg))
 }
 

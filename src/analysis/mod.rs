@@ -299,6 +299,7 @@ pub enum Op<'a> {
 #[derive(Debug, PartialEq, Eq, Default)]
 pub struct Analysis<'a> {
     pub findings: Findings,
+    pub pipe: detectors::PipeFacts,
     pub role: Option<&'a str>,
     pub effects: Vec<Effect<'a>>,
     pub op: Op<'a>,

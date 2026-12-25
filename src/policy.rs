@@ -31,7 +31,7 @@ pub struct Access {
 #[derive(Default)]
 pub struct Review {
     pub findings: Findings,
-    pub streams_download: bool,
+    pub pipe: analysis::detectors::PipeFacts,
     pub role: Option<String>,
     pub access: Vec<Access>,
     pub child_prompt: bool,
@@ -40,7 +40,7 @@ pub struct Review {
 #[derive(Debug)]
 pub struct Stage {
     pub findings: Findings,
-    pub streams_download: bool,
+    pub pipe: analysis::detectors::PipeFacts,
     pub name: String,
     pub backend: Option<Backend>,
     pub always_prompt: bool,
@@ -53,6 +53,14 @@ pub struct Stage {
 }
 
 impl Stage {
+    pub fn resolves_to_shell(&self) -> bool {
+        self.origin != Origin::Builtin
+            && self
+                .executable
+                .canonicalize()
+                .is_ok_and(|path| analysis::detectors::is_shell(&path.to_string_lossy()))
+    }
+
     pub fn needs_confirmation(&self, sandboxed: bool) -> bool {
         if self.always_prompt || (sandboxed && self.backend.is_some()) {
             return self.always_prompt;
@@ -329,6 +337,7 @@ impl Policy {
         let words = args.iter().map(String::as_str).collect::<Vec<_>>();
         let result = analysis::analyze(self.rules(), Call::concrete(name, &words));
         let mut review = Review {
+            pipe: result.pipe,
             role: result.role.map(str::to_owned),
             ..Review::default()
         };
@@ -339,23 +348,16 @@ impl Policy {
         if self.custom_classification {
             let baseline = analysis::analyze(Self::installer_rules(), Call::concrete(name, &words));
             review.findings.merge(&baseline.findings);
+            review.pipe = baseline.pipe;
             let mut embedded = Review::default();
             self.collect_access(cwd, baseline, &mut embedded);
-            review.streams_download |= embedded.streams_download;
+
             inspect_paths(cwd, &embedded.access, &mut review.findings);
         }
         review
     }
 
     fn collect_access(&self, cwd: &Path, result: analysis::Analysis<'_>, review: &mut Review) {
-        if let analysis::Op::Download {
-            output: None,
-            url: Some(url),
-            ..
-        } = result.op
-        {
-            review.streams_download |= analysis::detectors::remote(url);
-        }
         if let analysis::Op::Compression(label) = result.op {
             review.role = Some(label.into());
         }
