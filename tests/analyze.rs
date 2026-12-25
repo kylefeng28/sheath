@@ -27,3 +27,98 @@ fn analysis_never_dispatches_or_opens_redirects() {
     assert!(review("missing-tool argument").contains("not found in PATH"));
     assert!(review("curl https://example.invalid/script | sh").contains("network: requested"));
 }
+
+fn symbolic(text: &str) -> String {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("script"), text).unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_unpipe"))
+        .args(["--inventory", "script"])
+        .current_dir(dir.path())
+        .env("HOME", dir.path())
+        .env_remove("SHEATH_POLICY")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    String::from_utf8(result.stdout).unwrap()
+}
+
+#[test]
+fn binary_writes_cover_direct_commands_redirects_and_children() {
+    for text in [
+        "cp local /usr/bin/tool",
+        "sudo install -m 755 local /usr/local/bin/tool",
+        "echo hello >> /opt/homebrew/bin/tool",
+        "mv file /sbin/tool",
+        "touch /lib/module",
+        "chmod +x /usr/lib/tool",
+        "ln -s local /bin/tool",
+    ] {
+        for report in [review(text), symbolic(text)] {
+            assert!(report.contains("write_system_bin"), "{text}: {report}");
+        }
+    }
+    for text in [
+        "echo hello > ~/.local/bin/tool",
+        "cp local $HOME/.local/bin/tool",
+    ] {
+        for report in [review(text), symbolic(text)] {
+            assert!(report.contains("write_user_bin"), "{text}: {report}");
+        }
+    }
+    for text in [
+        "cat /usr/bin/tool",
+        "touch /usr/binary/file",
+        "touch ~/.local/binary/file",
+    ] {
+        for report in [review(text), symbolic(text)] {
+            assert!(
+                !report.contains("write_system_bin") && !report.contains("write_user_bin"),
+                "{text}: {report}"
+            );
+        }
+    }
+}
+
+#[test]
+fn package_scope_agrees_in_both_analyzers() {
+    for (text, scope) in [
+        ("sudo apt-get install example", "system"),
+        ("pacman -S example", "system"),
+        ("dpkg -i example.deb", "system"),
+        ("zypper install example", "system"),
+        ("brew install example", "system"),
+        ("pkg install example", "system"),
+        ("npm install -g example", "global"),
+        ("pip install example", "global"),
+        ("pip install --user example", "user"),
+        ("uv tool install example", "user"),
+        ("cargo install example", "user"),
+        ("npm install example", "workspace"),
+        ("uv pip install example", "workspace"),
+        ("uv sync", "workspace"),
+        ("cargo add example", "workspace"),
+        ("cargo check", "workspace"),
+        ("cargo run", "workspace"),
+        ("cargo build", "workspace"),
+        ("dpkg -s example", "query"),
+        ("pacman -Qi example", "query"),
+    ] {
+        for report in [review(text), symbolic(text)] {
+            assert!(
+                report.contains(&format!("package manager · {scope}")),
+                "{text}: {report}"
+            );
+            assert_eq!(
+                report.contains("write_system_bin"),
+                matches!(scope, "system" | "global"),
+                "{text}: {report}"
+            );
+            assert_eq!(
+                report.contains("write_user_bin"),
+                matches!(scope, "user" | "global"),
+                "{text}: {report}"
+            );
+        }
+    }
+}

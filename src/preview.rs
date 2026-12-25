@@ -117,6 +117,7 @@ fn render(
                 Cap::ReadDir => "read_dir",
                 Cap::ReadMeta => "read_meta",
                 Cap::WriteFile => "write_file",
+                Cap::WriteSystemBin | Cap::WriteUserBin => a.cap.binary_label().unwrap(),
                 Cap::AppendFile => "append_file",
                 Cap::DeleteFile => "delete_file (destructive)",
                 Cap::CreateDir => "create_dir",
@@ -129,7 +130,8 @@ fn render(
                 Cap::SetEnv => "set_env",
                 Cap::Unknown => "unable to determine permissions",
             };
-            write!(out, "    {style}{label}")?;
+            let qualifier = if a.possible { "possible " } else { "" };
+            write!(out, "    {style}{qualifier}{label}")?;
             if let Some(target) = &a.target
                 && !redact
             {

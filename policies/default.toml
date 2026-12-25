@@ -304,6 +304,40 @@ caps = ["read_meta", "delete_file"]
 destination = ["write_file"]
 flags = "firvTh"
 
+[[when]]
+tool = "install"
+flags = "bcCDgmopsSv"
+value_flags = "gmoS"
+caps = ["read_file"]
+destination = ["write_file"]
+prompt = "always"
+
+[[when]]
+tool = "ln"
+flags = "fhinrsTv"
+caps = ["read_meta"]
+destination = ["write_file"]
+prompt = "always"
+
+[[when]]
+tool = ["chmod", "chown", "chgrp"]
+flags = "Rfv"
+skip = 1
+caps = ["write_file"]
+prompt = "always"
+
+[[when]]
+tool = ["apt", "apt-get", "dnf", "yum", "pacman", "dpkg", "zypper", "brew", "pkg", "apk", "rpm"]
+syntax = "package"
+caps = ["write_system_bin"]
+prompt = "always"
+
+[[when]]
+tool = ["npm", "pip", "pip3", "uv", "cargo"]
+syntax = "package"
+caps = []
+prompt = "always"
+
 [sandbox]
 deny_read_write = [
     "~/.cache/sheath/unpipe",

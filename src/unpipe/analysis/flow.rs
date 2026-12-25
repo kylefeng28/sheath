@@ -969,7 +969,11 @@ impl Walker<'_> {
         }
         // Plain TOML groups need no second option parser. Only the rendering
         // and data-flow consequences of their capabilities are specific to Unpipe.
-        self.inventory(&result, false);
+        // These commands have dedicated metadata and link handling below.
+        let special = matches!(name, "chmod" | "chown" | "chgrp" | "ln" | "install");
+        if !special {
+            self.inventory(&result, false);
+        }
         let has = |cap| result.effects.iter().any(|(c, _)| *c == cap);
         let unsupported = result
             .uncertainty
@@ -1158,7 +1162,7 @@ impl Walker<'_> {
             }
             _ if has(Cap::CreateDir) => (Low, "create directory"),
             _ if has(Cap::AppendFile) => (Medium, "append file"),
-            _ if has(Cap::WriteFile) => {
+            _ if has(Cap::WriteFile) && !special => {
                 if self.scope.cwd != "$PWD" {
                     rendered = format!("{text} (in {})", self.scope.cwd);
                 }
@@ -1213,9 +1217,6 @@ impl Walker<'_> {
                 (Medium, "modify files")
             }
             "unzip" | "zstd" | "gzip" => (Medium, "archive operation"),
-            "apt" | "apt-get" | "dnf" | "yum" | "brew" | "npm" | "pip" | "cargo" => {
-                (High, "package manager")
-            }
             "openssl" | "gpg" => (Medium, "checksum or cryptographic operation"),
             "cut" | "tr" | "dirname" => (Low, "read or inspect"),
             _ if result.uncertainty.is_empty() => return Output::data(Value::unknown("runtime")),

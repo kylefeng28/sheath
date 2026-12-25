@@ -74,6 +74,42 @@ struct Plan {
 }
 
 impl Plan {
+    fn binary_changes(&mut self, shell: &Shell) {
+        let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+        let destinations = self
+            .writes
+            .iter()
+            .chain(&self.modifies)
+            .chain(&self.removes)
+            .chain(&self.dirs)
+            .collect::<BTreeSet<_>>();
+        let mut binary_changes = Vec::new();
+        for path in destinations {
+            let raw = std::path::Path::new(path);
+            let expanded =
+                if let Ok(rest) = raw.strip_prefix("$HOME").or_else(|_| raw.strip_prefix("~")) {
+                    home.as_ref()
+                        .map(|dir| dir.join(rest))
+                        .unwrap_or_else(|| raw.to_owned())
+                } else if let Ok(rest) = raw.strip_prefix("$PWD") {
+                    shell.working_dir().join(rest)
+                } else {
+                    raw.to_owned()
+                };
+            if let Some(cap) = crate::analysis::binary_cap(&expanded, home.as_deref()) {
+                binary_changes.push((cap, path.clone()));
+            }
+        }
+        for (cap, path) in binary_changes {
+            self.action(
+                Risk::High,
+                cap.binary_label().unwrap(),
+                &path,
+                path.contains('⟦'),
+            );
+        }
+    }
+
     fn obfuscated(&mut self, group: &mut PipelineFindings, decoded: &str, conditional: bool) {
         self.risk = Some(Risk::Critical);
         if self.command_count >= 32 {
@@ -238,6 +274,7 @@ pub fn report(shell: &Shell, text: &str, style: Style, inventory: bool) -> Strin
     }
     let hidden_characters = plan.risk == Some(Risk::Critical);
     flow::analyze(shell, text, &mut plan);
+    plan.binary_changes(shell);
     let risk = plan.risk.unwrap_or(Risk::Low);
     let mut out = format!(
         "  Host     {}/{}\n  Risk     {}    {}\n",

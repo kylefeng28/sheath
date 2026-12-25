@@ -113,6 +113,10 @@ impl Walker<'_> {
         let mut warn = |label| self.plan.action(High, label, text, ctx.conditional);
         match result.op {
             Op::Plain => return None,
+            Op::Package(scope) => {
+                self.package(result, scope, text, ctx);
+                return Some(runtime());
+            }
             Op::Transfer { from, to, moving } => {
                 self.inventory(result, false);
                 let source = self.scope.path(from);
@@ -303,9 +307,41 @@ impl Walker<'_> {
         Some(runtime())
     }
 
+    fn package(
+        &mut self,
+        result: &Analysis<'_>,
+        scope: crate::analysis::PackageScope,
+        text: &str,
+        ctx: Context,
+    ) {
+        self.inventory(result, false);
+        let mut details = Vec::new();
+        for &(cap, _) in &result.effects {
+            if let Some(label) = cap.binary_label() {
+                let qualifier = if scope == crate::analysis::PackageScope::Configured {
+                    "possible "
+                } else {
+                    ""
+                };
+                details.push(format!("{qualifier}{label}"));
+            }
+        }
+        let risk = if scope == crate::analysis::PackageScope::Query {
+            Low
+        } else {
+            High
+        };
+        self.plan
+            .detailed(risk, scope.label(), text, ctx.conditional, details);
+    }
+
     fn nested(&mut self, child: &crate::analysis::Child<'_>, matched: bool, ctx: Context) {
-        self.inventory(&child.result, matched);
         let text = format!("{} {}", child.tool, child.args.join(" "));
+        if let Op::Package(scope) = child.result.op {
+            self.package(&child.result, scope, &text, ctx);
+            return;
+        }
+        self.inventory(&child.result, matched);
         if child
             .result
             .uncertainty

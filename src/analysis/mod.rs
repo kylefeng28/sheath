@@ -2,8 +2,12 @@
 use crate::sandbox::Backend;
 use serde::Deserialize;
 use std::collections::BTreeMap;
+mod binaries;
+pub use binaries::binary_cap;
 mod filters;
 mod operands;
+mod packages;
+pub use packages::PackageScope;
 mod posix;
 pub use operands::Syntax;
 
@@ -14,6 +18,8 @@ pub enum Cap {
     ReadDir,
     ReadMeta,
     WriteFile,
+    WriteSystemBin,
+    WriteUserBin,
     AppendFile,
     DeleteFile,
     CreateDir,
@@ -238,6 +244,7 @@ pub enum Op<'a> {
     Runtime,
     Digest(&'a str),
     DecodeBytes,
+    Package(PackageScope),
     Download {
         url: Option<&'a str>,
         output: Option<&'a str>,
@@ -398,6 +405,10 @@ fn decode<'a>(rules: Rules<'a>, call: Call<'a>, depth: usize) -> Analysis<'a> {
             };
             return out;
         }
+        Some(Syntax::Package) => {
+            out.package(call, caps.contains(&Cap::WriteSystemBin));
+            return out;
+        }
         Some(Syntax::Codec) => {
             out.codec(call, rule);
             return out;
@@ -446,7 +457,9 @@ fn decode<'a>(rules: Rules<'a>, call: Call<'a>, depth: usize) -> Analysis<'a> {
         if sources.is_empty() {
             out.unsure(Reason::Ambiguous);
         }
-        if let [from] = sources {
+        if let [from] = sources
+            && matches!(call.tool, "cp" | "mv")
+        {
             out.op = Op::Transfer {
                 from,
                 to: last,

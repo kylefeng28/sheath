@@ -205,7 +205,7 @@ async fn inspect_pipeline(
         if let Some((cap, path)) = output {
             let mut a = policy.access(cwd, cap, Some(&path));
             a.redirect = true;
-            access.push(a);
+            policy.record(cwd, &mut access, a);
         }
         stages.push(Stage {
             backend: policy.backend(tool, &args),

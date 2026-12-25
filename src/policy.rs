@@ -24,6 +24,7 @@ pub struct Access {
     pub cap: Cap,
     pub target: Option<String>,
     pub protected: bool,
+    pub possible: bool,
     pub redirect: bool,
 }
 
@@ -251,10 +252,30 @@ impl Policy {
         });
         Access {
             cap,
+            possible: false,
             redirect: false,
             target: target.map(str::to_owned),
             protected,
         }
+    }
+
+    pub fn record(&self, cwd: &Path, access: &mut Vec<Access>, item: Access) {
+        if item.cap.changes_path()
+            && let Some(target) = item.target.as_deref()
+        {
+            let path = cwd.join(target);
+            let home = env::var_os("HOME").map(PathBuf::from);
+            for candidate in [&path, &resolved(&path)] {
+                if let Some(cap) = analysis::binary_cap(candidate, home.as_deref())
+                    && !access
+                        .iter()
+                        .any(|a| a.cap == cap && a.target == item.target)
+                {
+                    access.push(self.access(cwd, cap, Some(target)));
+                }
+            }
+        }
+        access.push(item);
     }
 
     // A sandbox override must not hide an existing mandatory review.
@@ -286,6 +307,9 @@ impl Policy {
     }
 
     fn collect_access(&self, cwd: &Path, result: analysis::Analysis<'_>, review: &mut Review) {
+        if let analysis::Op::Package(scope) = result.op {
+            review.role = Some(scope.label().into());
+        }
         for (cap, target) in result.effects {
             let expanded;
             let target = match target {
@@ -295,6 +319,7 @@ impl Policy {
                         cap,
                         target: Some(pid.into()),
                         protected: false,
+                        possible: false,
                         redirect: false,
                     });
                     continue;
@@ -306,7 +331,10 @@ impl Policy {
                     Some(expanded.to_str().unwrap_or(path))
                 }
             };
-            review.access.push(self.access(cwd, cap, target));
+            let mut item = self.access(cwd, cap, target);
+            item.possible = cap.binary_label().is_some()
+                && result.op == analysis::Op::Package(analysis::PackageScope::Configured);
+            self.record(cwd, &mut review.access, item);
         }
         if !result.uncertainty.is_empty() {
             review.access.push(self.access(cwd, Cap::Unknown, None));
