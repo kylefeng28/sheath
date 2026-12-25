@@ -1,5 +1,7 @@
 //! Review downloaded scripts as data. Never dispatch the original pipeline.
 mod analysis;
+pub(crate) mod cli;
+mod clipboard;
 
 use crate::policy::{Cap, Policy, Stage};
 use aws_lc_rs::digest::{self, SHA1_FOR_LEGACY_USE_ONLY, SHA256};
@@ -72,10 +74,12 @@ fn read_file(path: &Path, limit: usize) -> io::Result<Vec<u8>> {
     if !fs::metadata(path)?.is_file() {
         return Err(io::Error::other("expected a regular file"));
     }
+    read_bounded(fs::File::open(path)?, limit)
+}
+
+fn read_bounded(reader: impl Read, limit: usize) -> io::Result<Vec<u8>> {
     let mut data = vec![];
-    fs::File::open(path)?
-        .take(limit as u64 + 1)
-        .read_to_end(&mut data)?;
+    reader.take(limit as u64 + 1).read_to_end(&mut data)?;
     if data.len() > limit {
         return Err(io::Error::other("script exceeds size limit"));
     }
@@ -126,7 +130,7 @@ fn snapshot(key: &str, sha1: &str, text: &str) -> io::Result<Option<String>> {
     Ok(previous)
 }
 
-fn compare(editor: &mut DefaultEditor, key: &str, text: &str, style: Style) {
+fn compare(editor: Option<&mut DefaultEditor>, key: &str, text: &str, style: Style) {
     let sha1 = hash(&SHA1_FOR_LEGACY_USE_ONLY, text.as_bytes());
     eprintln!("  Script   SHA-1 {sha1}");
     match snapshot(key, &sha1, text) {
@@ -136,7 +140,10 @@ fn compare(editor: &mut DefaultEditor, key: &str, text: &str, style: Style) {
                 "  History  {}",
                 style.paint("36", "First review · no previous snapshot")
             );
-            if io::stdin().is_terminal() && io::stderr().is_terminal() {
+            if let Some(editor) = editor
+                && io::stdin().is_terminal()
+                && io::stderr().is_terminal()
+            {
                 let prompt = format!(
                     "Show the script ({} lines) before going on? [y/N] ",
                     text.lines().count()
@@ -160,6 +167,7 @@ fn compare(editor: &mut DefaultEditor, key: &str, text: &str, style: Style) {
                 style.paint("1;33", "Changed"),
                 hash(&SHA1_FOR_LEGACY_USE_ONLY, old.as_bytes())
             );
+            let Some(editor) = editor else { return };
             let prompt = "Show script diff? [y/N] ";
             if !io::stdin().is_terminal() {
                 eprint!("{prompt}");
@@ -275,9 +283,35 @@ fn curl_url(stage: &Stage) -> Option<&str> {
     url
 }
 
+enum Source<'a> {
+    Named(&'a str),
+    Clipboard,
+    Stdin,
+}
+
 pub struct Request<'a> {
-    source: &'a str,
+    source: Source<'a>,
     inventory: bool,
+}
+
+fn request(args: &[String], standalone: bool) -> Result<Request<'_>, String> {
+    let inventory = args.first().is_some_and(|s| s == "--inventory");
+    let source = match &args[usize::from(inventory)..] {
+        [] if standalone && !io::stdin().is_terminal() => Source::Stdin,
+        [s] if s == "-" && standalone => Source::Stdin,
+        [s] if s == "--clipboard" => Source::Clipboard,
+        [s] if !s.starts_with('-') => Source::Named(s),
+        [flag, s] if flag == "--" => Source::Named(s),
+        _ => {
+            return Err(if standalone {
+                cli::USAGE
+            } else {
+                "usage: unpipe [--inventory] URL_OR_FILE | --clipboard"
+            }
+            .into());
+        }
+    };
+    Ok(Request { source, inventory })
 }
 
 pub fn intercept(stages: &[Stage]) -> Option<Result<Request<'_>, String>> {
@@ -287,17 +321,7 @@ pub fn intercept(stages: &[Stage]) -> Option<Result<Request<'_>, String>> {
             [stage] if !stage.sensitive.is_empty() => {
                 Err("unpipe refuses sensitive variable expansion".into())
             }
-            [stage] if !redirected => match stage.args.as_slice() {
-                [source] if source != "--inventory" => Ok(Request {
-                    source,
-                    inventory: false,
-                }),
-                [flag, source] if flag == "--inventory" => Ok(Request {
-                    source,
-                    inventory: true,
-                }),
-                _ => Err("usage: unpipe [--inventory] URL_OR_FILE".into()),
-            },
+            [stage] if !redirected => request(&stage.args, false),
             _ => Err("unpipe requires a standalone command".into()),
         });
     }
@@ -312,7 +336,7 @@ pub fn intercept(stages: &[Stage]) -> Option<Result<Request<'_>, String>> {
         && let Some(url) = curl_url(source)
     {
         return Some(Ok(Request {
-            source: url,
+            source: Source::Named(url),
             inventory: false,
         }));
     }
@@ -325,45 +349,104 @@ pub async fn review(
     policy: &Policy,
     shell: &Shell,
     editor: &mut DefaultEditor,
-    Request { source, inventory }: Request<'_>,
+    request: Request<'_>,
 ) -> Result<(), String> {
-    let style = Style::stderr();
-    eprintln!(
-        "{}",
-        style.heading("── unpipe · Script review ───────────────────────────────")
-    );
-    let (key, bytes) = if source.contains("://") {
-        let mut url = Url::parse(source).map_err(|_| "invalid URL")?;
-        if url.scheme() != "https" || !url.username().is_empty() || url.password().is_some() {
-            return Err("unpipe requires HTTPS without embedded credentials".into());
-        }
-        url.set_fragment(None);
-        let mut display = url.clone();
-        display.set_query(None);
-        eprintln!("  Source   {}", visible(display.as_str()));
-        (url.to_string(), download(url).await?)
+    let report = render(shell, request, Some((policy, editor))).await?;
+    eprintln!("{report}");
+    Ok(())
+}
+
+async fn render(
+    shell: &Shell,
+    Request { source, inventory }: Request<'_>,
+    repl: Option<(&Policy, &mut DefaultEditor)>,
+) -> Result<String, String> {
+    let style = if repl.is_some() {
+        Style::stderr()
     } else {
-        if policy
-            .access(shell.working_dir(), Cap::ReadFile, Some(source))
-            .protected
-        {
-            return Err("refusing to cache a protected file".into());
-        }
-        let path = shell.working_dir().join(source);
-        let path = path.canonicalize().map_err(|e| e.to_string())?;
-        eprintln!("  Source   {}", visible(&path.to_string_lossy()));
-        (
-            path.to_string_lossy().into_owned(),
-            read_file(&path, LIMIT).map_err(|e| e.to_string())?,
-        )
+        Style(io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none())
     };
+    let (label, key, bytes) = match source {
+        Source::Stdin => (
+            "stdin".into(),
+            None,
+            read_bounded(io::stdin().lock(), LIMIT).map_err(|e| e.to_string())?,
+        ),
+        Source::Clipboard => ("clipboard".into(), None, clipboard::read()?),
+        Source::Named(source) if source.contains("://") => {
+            let mut url = Url::parse(source).map_err(|_| "invalid URL")?;
+            if url.scheme() != "https" || !url.username().is_empty() || url.password().is_some() {
+                return Err("unpipe requires HTTPS without embedded credentials".into());
+            }
+            url.set_fragment(None);
+            let mut display = url.clone();
+            display.set_query(None);
+            (
+                visible(display.as_str()),
+                Some(url.to_string()),
+                download(url).await?,
+            )
+        }
+        Source::Named(source) => {
+            let loaded;
+            let policy = match &repl {
+                Some((policy, _)) => *policy,
+                None => {
+                    loaded = Policy::load()?;
+                    &loaded
+                }
+            };
+            if policy
+                .access(shell.working_dir(), Cap::ReadFile, Some(source))
+                .protected
+            {
+                return Err("refusing to cache a protected file".into());
+            }
+            let path = shell.working_dir().join(source);
+            let path = path.canonicalize().map_err(|e| e.to_string())?;
+            (
+                visible(&path.to_string_lossy()),
+                Some(path.to_string_lossy().into_owned()),
+                read_file(&path, LIMIT).map_err(|e| e.to_string())?,
+            )
+        }
+    };
+    if bytes.is_empty() && key.is_none() {
+        return Err(format!("empty {label} input"));
+    }
     if bytes.contains(&0) {
         return Err("NUL in script · refusing binary input".into());
     }
     let text = std::str::from_utf8(&bytes).map_err(|_| "script is not UTF-8")?;
-    compare(editor, &key, text, style);
-    eprintln!("{}", analysis::report(shell, text, style, inventory));
-    Ok(())
+    let header = format!(
+        "{}\n  Source   {label}",
+        style.heading("── unpipe · Script review ───────────────────────────────")
+    );
+    let standalone = repl.is_none();
+    if !standalone {
+        eprintln!("{header}");
+    }
+    if let Some(key) = key {
+        let mut interactive;
+        let editor = match repl {
+            Some((_, editor)) => Some(editor),
+            None if io::stdin().is_terminal()
+                && io::stdout().is_terminal()
+                && io::stderr().is_terminal() =>
+            {
+                interactive = DefaultEditor::new().map_err(|e| e.to_string())?;
+                Some(&mut interactive)
+            }
+            None => None,
+        };
+        compare(editor, &key, text, Style::stderr());
+    }
+    let report = analysis::report(shell, text, style, inventory);
+    Ok(if standalone {
+        format!("{header}\n{report}")
+    } else {
+        report
+    })
 }
 
 #[cfg(test)]
