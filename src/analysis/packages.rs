@@ -44,7 +44,7 @@ fn query(tool: &str, args: &[&str]) -> bool {
 }
 
 impl Analysis<'_> {
-    pub(super) fn package(&mut self, call: Call<'_>, system: bool) {
+    pub(super) fn package(&mut self, call: Call<'_, '_>, system: bool) {
         use PackageScope::*;
         let args = call
             .args

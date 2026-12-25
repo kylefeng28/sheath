@@ -7,6 +7,7 @@ impl Cap {
         matches!(
             self,
             Self::WriteFile
+                | Self::ModifyMeta
                 | Self::AppendFile
                 | Self::DeleteFile
                 | Self::CreateDir

@@ -3,12 +3,18 @@
 use super::{Analysis, Call, Cap, Op, Reason, Target};
 
 impl<'a> Analysis<'a> {
-    pub(super) fn compression(&mut self, call: Call<'a>) {
+    pub(super) fn compression(&mut self, call: Call<'a, '_>) {
         let zip = call.tool == "zip";
         let unzip = call.tool == "unzip";
-        let mut decompress = matches!(call.tool, "gunzip" | "bunzip2" | "zcat" | "unzip");
-        let mut stdout = call.tool == "zcat";
-        let mut keep = zip || unzip;
+        let zstd = matches!(call.tool, "zstd" | "unzstd" | "zstdcat");
+        let xz = matches!(call.tool, "xz" | "unxz" | "xzcat");
+        let mut output = None;
+        let mut decompress = matches!(
+            call.tool,
+            "gunzip" | "bunzip2" | "zcat" | "unzip" | "unxz" | "xzcat" | "unzstd" | "zstdcat"
+        );
+        let mut stdout = matches!(call.tool, "zcat" | "xzcat" | "zstdcat");
+        let mut keep = zip || unzip || zstd;
         let mut inspect = false;
         let mut recursive = false;
         let mut destination = ".";
@@ -21,6 +27,22 @@ impl<'a> Analysis<'a> {
             }
             if arg == "-" || !arg.starts_with('-') {
                 files.push(arg);
+                continue;
+            }
+            if (xz || zstd) && (arg.starts_with("-T") || arg.starts_with("--threads=")) {
+                if arg == "-T" && args.next().is_none() {
+                    self.unsure(Reason::Ambiguous);
+                }
+                continue;
+            }
+            if zstd && arg.starts_with("-o") {
+                output = arg
+                    .strip_prefix("-o")
+                    .filter(|s| !s.is_empty())
+                    .or_else(|| args.next());
+                if output.is_none() {
+                    self.unsure(Reason::Ambiguous);
+                }
                 continue;
             }
             if unzip && arg.starts_with("-d") {
@@ -40,6 +62,8 @@ impl<'a> Analysis<'a> {
                     "decompress" | "uncompress" if !zip && !unzip => decompress = true,
                     "stdout" | "to-stdout" if !zip && !unzip => stdout = true,
                     "keep" if !zip && !unzip => keep = true,
+                    "rm" if zstd => keep = false,
+                    "compress" if xz || zstd => decompress = false,
                     "list" | "test" if !zip && !unzip => inspect = true,
                     "verbose" | "quiet" | "force" => {}
                     _ => self.unsure(Reason::Unsupported),
@@ -57,6 +81,7 @@ impl<'a> Analysis<'a> {
                     'p' | 'c' if unzip => stdout = true,
                     _ if zip || unzip => self.unsure(Reason::Unsupported),
                     'd' => decompress = true,
+                    'z' if xz || zstd => decompress = false,
                     'c' => stdout = true,
                     'k' => keep = true,
                     'l' | 't' => inspect = true,
@@ -69,6 +94,10 @@ impl<'a> Analysis<'a> {
             "inspect archive"
         } else if unzip && !stdout {
             "extract archive"
+        } else if decompress && zstd {
+            "decompress (zstd)"
+        } else if decompress && xz {
+            "decompress (xz)"
         } else if decompress {
             "decompress"
         } else {
@@ -109,6 +138,14 @@ impl<'a> Analysis<'a> {
             }
             return;
         }
+        if let Some(path) = output {
+            if stdout || inspect {
+                self.unsure(Reason::Ambiguous);
+            }
+            if path != "-" {
+                self.effect(Cap::WriteFile, Target::Path(path));
+            }
+        }
         if files.is_empty() {
             self.effect(Cap::ReadFile, Target::Stdin);
         }
@@ -122,12 +159,26 @@ impl<'a> Analysis<'a> {
             if inspect || stdout {
                 continue;
             }
-            let suffix = if bzip { ".bz2" } else { ".gz" };
+            if output.is_some() {
+                if !keep {
+                    self.effect(Cap::DeleteFile, Target::Path(file));
+                }
+                continue;
+            }
+            let (suffix, short) = if bzip {
+                (".bz2", ".tbz2")
+            } else if xz {
+                (".xz", ".txz")
+            } else if zstd {
+                (".zst", ".tzst")
+            } else {
+                (".gz", ".tgz")
+            };
             let output = if !decompress {
                 Target::Suffixed(file, suffix)
             } else if let Some(base) = file.strip_suffix(suffix) {
                 Target::Path(base)
-            } else if let Some(base) = file.strip_suffix(if bzip { ".tbz2" } else { ".tgz" }) {
+            } else if let Some(base) = file.strip_suffix(short) {
                 Target::Suffixed(base, ".tar")
             } else {
                 self.unsure(Reason::Unsupported);

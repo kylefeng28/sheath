@@ -23,13 +23,18 @@ pub enum Syntax {
     Digest,
     Codec,
     Compression,
+    Metadata,
+    Archive,
+    Verification,
+    Script,
+    Service,
     Package,
     Uname,
     Grep,
 }
 
 impl<'a> Analysis<'a> {
-    pub(super) fn date(&mut self, call: Call<'a>) {
+    pub(super) fn date(&mut self, call: Call<'a, '_>) {
         let mut words = call.args.iter().copied().enumerate();
         while let Some((i, arg)) = words.next() {
             if !call.known(i) {
@@ -74,7 +79,7 @@ impl<'a> Analysis<'a> {
         }
     }
 
-    pub(super) fn stat(&mut self, call: Call<'a>) {
+    pub(super) fn stat(&mut self, call: Call<'a, '_>) {
         let mut flags = true;
         let mut words = call.args.iter().copied().enumerate().peekable();
         while let Some((i, arg)) = words.next() {

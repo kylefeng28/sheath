@@ -160,6 +160,8 @@ fn render(
                 Cap::ReadFile => "read_file",
                 Cap::ReadDir => "read_dir",
                 Cap::ReadMeta => "read_meta",
+                Cap::ModifyMeta => "modify_meta",
+                Cap::ConfigureService => "configure_service",
                 Cap::WriteFile => "write_file",
                 Cap::WriteSystemBin | Cap::WriteUserBin => a.cap.binary_label().unwrap(),
                 Cap::AppendFile => "append_file",

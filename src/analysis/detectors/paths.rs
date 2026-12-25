@@ -187,41 +187,24 @@ pub fn inspect(cap: Cap, path: &Path, home: Option<&Path>) -> Option<Finding> {
     ))
 }
 
-pub fn command(tool: &str, args: &[&str]) -> Option<Finding> {
-    let tool = tool.rsplit('/').next()?;
-    let verb = args.iter().copied().find(|arg| !arg.starts_with('-'));
-    let reason = match (tool, verb) {
-        (
-            "systemctl",
-            Some(
-                "enable" | "disable" | "reenable" | "mask" | "unmask" | "link" | "preset"
-                | "preset-all" | "edit" | "set-default",
-            ),
-        ) => "changes systemd service configuration",
-        (
-            "launchctl",
-            Some("load" | "unload" | "bootstrap" | "bootout" | "enable" | "disable" | "submit"),
-        ) => "changes launchd service registration",
-        ("crontab", _)
-            if !args
-                .iter()
-                .any(|arg| matches!(*arg, "-l" | "-T" | "-V" | "--help" | "--version")) =>
-        {
-            "changes scheduled cron jobs"
-        }
-        _ => return None,
-    };
-    Some(Finding::new(
-        FindingKind::Persistence,
-        Severity::High,
-        reason,
-    ))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use FindingKind::{Persistence, SensitivePath};
+
+    fn command(tool: &str, args: &[&str]) -> Option<Finding> {
+        use crate::{
+            analysis::{Call, analyze},
+            policy::Policy,
+        };
+        let rules = Policy::installer_rules();
+        let result = analyze(rules, Call::concrete(rules.tool_name(tool)?, args));
+        result
+            .findings
+            .iter()
+            .find(|f| f.kind == Persistence)
+            .cloned()
+    }
 
     #[test]
     fn startup_reads_are_sensitive_and_changes_are_persistence() {

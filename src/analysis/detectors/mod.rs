@@ -52,8 +52,22 @@ pub(super) fn commands(result: &mut Analysis<'_>, tool: &str, args: &[&str]) {
         download: matches!(result.op, Op::Download { output: None, url: Some(url), .. } if remote(url)),
         passthrough: basename(tool) == "cat" && matches!(args, [] | ["-"]),
     };
-    if let Some(finding) = paths::command(tool, args) {
-        result.findings.add(finding);
+    if let Op::Service(super::Service::Registration(reason)) = result.op {
+        result.findings.add(Finding::new(
+            FindingKind::Persistence,
+            Severity::High,
+            reason,
+        ));
+    }
+    if let Op::Metadata(
+        action @ (super::Metadata::Clear | super::Metadata::Delete(_) | super::Metadata::Set(_)),
+    ) = result.op
+    {
+        result.findings.add(Finding::new(
+            FindingKind::AttributeChange,
+            Severity::High,
+            action.label(),
+        ));
     }
     if let Op::Package(scope) = result.op
         && scope != PackageScope::Query
@@ -78,9 +92,9 @@ pub(super) fn commands(result: &mut Analysis<'_>, tool: &str, args: &[&str]) {
         }
     }
     for child in &mut result.children {
-        commands(&mut child.result, child.tool, child.args);
+        commands(&mut child.result, child.tool, &child.args);
         result.findings.merge(&child.result.findings);
-        if matches!(result.op, Op::Wrapper { .. }) {
+        if matches!(result.op, Op::Wrapper { .. } | Op::Execute) {
             result.pipe = child.result.pipe;
         }
     }
@@ -128,25 +142,7 @@ pub fn download_execution(interpreted: bool) -> Finding {
 
 // Return the argument interpreted as shell code or an executable, if any.
 pub fn code_index(name: &str, args: &[impl AsRef<str>]) -> Option<usize> {
-    match basename(name) {
-        "eval" | "exec" | "source" | "." | "trap" => Some(0),
-        shell if is_shell(shell) => {
-            for (i, arg) in args.iter().enumerate() {
-                let flag = arg.as_ref();
-                if flag == "--" {
-                    return Some(i + 1);
-                }
-                if !flag.starts_with('-') {
-                    return Some(i);
-                }
-                if flag.contains('c') {
-                    return Some(i + 1);
-                }
-            }
-            None
-        }
-        _ => None,
-    }
+    super::program::input(basename(name), args).1
 }
 
 impl Findings {

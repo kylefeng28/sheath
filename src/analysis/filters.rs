@@ -2,7 +2,7 @@ use super::{Analysis, Call, Cap, Op, Reason, Rule, Syntax, Target};
 
 impl<'a> Analysis<'a> {
     // Identify decoding without ever reading or transforming the payload.
-    pub(super) fn codec(&mut self, call: Call<'a>, rule: &'a Rule) {
+    pub(super) fn codec(&mut self, call: Call<'a, '_>, rule: &'a Rule) {
         let mut decode = call.tool == "base64decode";
         let mut files = call.args;
         while let Some((&flag, rest)) = files.split_first() {
@@ -34,7 +34,7 @@ impl<'a> Analysis<'a> {
         self.paths(Cap::ReadFile, files, rule);
     }
 
-    pub(super) fn grep(&mut self, rule: &'a Rule, call: Call<'a>) {
+    pub(super) fn grep(&mut self, rule: &'a Rule, call: Call<'a, '_>) {
         let mut args = call.args;
         let mut pattern = false;
         while let Some((&arg, rest)) = args.split_first() {
@@ -71,7 +71,7 @@ impl<'a> Analysis<'a> {
         self.paths(Cap::ReadFile, args, rule);
     }
 
-    pub(super) fn filter(&mut self, syntax: Syntax, call: Call<'a>, rule: &'a Rule) {
+    pub(super) fn filter(&mut self, syntax: Syntax, call: Call<'a, '_>, rule: &'a Rule) {
         let args = call.args;
         let mut programs = vec![];
         let mut inplace = false;
@@ -190,7 +190,7 @@ impl<'a> Analysis<'a> {
         };
     }
 
-    pub(super) fn download(&mut self, call: Call<'a>) {
+    pub(super) fn download(&mut self, call: Call<'a, '_>) {
         self.effect(Cap::Network, Target::None);
         let (mut url, mut output, mut upload) = (None, None, false);
         let mut words = call.args.iter().copied().enumerate();

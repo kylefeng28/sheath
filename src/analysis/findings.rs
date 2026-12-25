@@ -1,7 +1,9 @@
 //! Security observations never grant permissions. Evidence is a fixed reason
 //! or a generated location, never an expanded argv or an environment value.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Default, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Severity {
+    #[default]
     Low,
     Medium,
     High,
@@ -19,7 +21,8 @@ impl Severity {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum FindingKind {
     SensitivePath,
     Persistence,
@@ -29,6 +32,7 @@ pub enum FindingKind {
     DownloadExecution,
     BinaryChange,
     PackageChange,
+    AttributeChange,
 }
 
 impl FindingKind {
@@ -42,11 +46,12 @@ impl FindingKind {
             Self::DownloadExecution => "download execution",
             Self::BinaryChange => "binary change",
             Self::PackageChange => "package change",
+            Self::AttributeChange => "extended attribute change",
         }
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct Finding {
     pub kind: FindingKind,
     pub severity: Severity,
@@ -63,7 +68,7 @@ impl Finding {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize)]
 pub struct Findings(Vec<Finding>);
 
 impl Findings {

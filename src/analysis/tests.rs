@@ -339,3 +339,136 @@ fn findings_are_typed_bounded_and_independent_of_capabilities() {
         assert_eq!(findings.iter().filter(|f| f.kind == kind).count(), count);
     }
 }
+
+#[test]
+fn typed_operation_decoders_keep_streams_and_destructive_changes_distinct() {
+    for (tool, args, expected) in [
+        (
+            "tar",
+            &["xzf", "input", "-C", "out"][..],
+            vec![(ReadFile, Path("input")), (WriteFile, Path("out"))],
+        ),
+        ("tar", &["-xOf", "-"], vec![(ReadFile, Stdin)]),
+        (
+            "tar",
+            &["-cf", "bundle.tar", "source"],
+            vec![(WriteFile, Path("bundle.tar")), (ReadFile, Path("source"))],
+        ),
+        (
+            "zstd",
+            &["-d", "file.zst"],
+            vec![(ReadFile, Path("file.zst")), (WriteFile, Path("file"))],
+        ),
+        (
+            "zstd",
+            &["-d", "-c", "input.zst"],
+            vec![(ReadFile, Path("input.zst"))],
+        ),
+        (
+            "xz",
+            &["-d", "file.xz"],
+            vec![
+                (ReadFile, Path("file.xz")),
+                (WriteFile, Path("file")),
+                (DeleteFile, Path("file.xz")),
+            ],
+        ),
+        (
+            "openssl",
+            &["dgst", "-sha256", "file"],
+            vec![(ReadFile, Path("file"))],
+        ),
+        (
+            "gpg",
+            &["--verify", "sig", "data"],
+            vec![(ReadFile, Path("sig")), (ReadFile, Path("data"))],
+        ),
+        (
+            "gpg",
+            &["--decrypt", "--output", "out", "input"],
+            vec![(WriteFile, Path("out")), (ReadFile, Path("input"))],
+        ),
+        ("xattr", &["-cr", "dir"], vec![(ModifyMeta, Path("dir"))]),
+        (
+            "ln",
+            &["-sf", "src", "dst"],
+            vec![(DeleteFile, Path("dst")), (WriteFile, Path("dst"))],
+        ),
+        (
+            "install",
+            &["-d", "a", "b"],
+            vec![(CreateDir, Path("a")), (CreateDir, Path("b"))],
+        ),
+        (
+            "chmod",
+            &["-R", "u+x", "folder"],
+            vec![(ModifyMeta, Path("folder"))],
+        ),
+        (
+            "source",
+            &["script", "arg"],
+            vec![(RunScript, Target::None), (ReadFile, Path("script"))],
+        ),
+        (
+            "sh",
+            &["-s", "args"],
+            vec![(RunScript, Target::None), (ReadFile, Stdin)],
+        ),
+        (
+            "systemctl",
+            &["--user", "enable", "job"],
+            vec![(ConfigureService, Target::Service("job"))],
+        ),
+        (
+            "crontab",
+            &["-u", "user", "-l"],
+            vec![(ReadMeta, Target::Service("user"))],
+        ),
+    ] {
+        let result = analyze_words(tool, args);
+        assert!(result.uncertainty.is_empty(), "{tool} {args:?} {result:?}");
+        assert_eq!(
+            result.effects,
+            expected
+                .into_iter()
+                .map(|(cap, target)| Effect::new(cap, target))
+                .collect::<Vec<_>>(),
+            "{tool} {args:?}"
+        );
+    }
+}
+
+#[test]
+fn uncertain_decoding_never_becomes_a_safe_literal() {
+    for (tool, args) in [
+        ("tar", &["-xf", "file", "--to-command=sh"][..]),
+        ("openssl", &["unsupported"]),
+        ("install", &["-m", "?", "file", "dest"]),
+        ("eval", &["echo a; echo b"]),
+        ("launchctl", &["unknown"]),
+    ] {
+        assert!(!analyze_words(tool, args).uncertainty.is_empty(), "{tool}");
+    }
+    for (mode, adds_execute) in [
+        ("0755", true),
+        ("0644", false),
+        ("u+x", true),
+        ("-x", false),
+    ] {
+        assert_eq!(
+            analyze_words("chmod", &[mode, "file"])
+                .op
+                .makes_executable(),
+            adds_execute
+        );
+    }
+    let symbolic = analyze(
+        Policy::installer_rules(),
+        Call {
+            tool: "sh",
+            args: &["-c", "touch marker"],
+            symbolic: &[false, true],
+        },
+    );
+    assert!(symbolic.children.is_empty() && symbolic.uncertainty.contains(&Reason::Runtime));
+}

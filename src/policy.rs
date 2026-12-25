@@ -358,11 +358,8 @@ impl Policy {
     }
 
     fn collect_access(&self, cwd: &Path, result: analysis::Analysis<'_>, review: &mut Review) {
-        if let analysis::Op::Compression(label) = result.op {
+        if let Some(label) = result.op.label() {
             review.role = Some(label.into());
-        }
-        if let analysis::Op::Package(scope) = result.op {
-            review.role = Some(scope.label().into());
         }
         for Effect {
             cap,
@@ -378,10 +375,10 @@ impl Policy {
                     generated = format!("{path}{suffix}");
                     Some(generated.as_str())
                 }
-                Target::Process(pid) => {
+                Target::Process(name) | Target::Service(name) => {
                     review.access.push(Access {
                         cap,
-                        target: Some(pid.into()),
+                        target: Some(name.into()),
                         protected: false,
                         certainty,
                         redirect: false,
@@ -405,7 +402,7 @@ impl Policy {
         for child in result.children {
             // An outer route cannot silence mandatory review of a decoded child.
             let name = child.tool.rsplit('/').next().unwrap_or(child.tool);
-            review.child_prompt |= self.always_prompt(name, child.args);
+            review.child_prompt |= self.always_prompt(name, &child.args);
             self.collect_access(cwd, child.result, review);
         }
     }

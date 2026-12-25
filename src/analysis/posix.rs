@@ -3,7 +3,7 @@ use super::{
 };
 
 impl<'a> Analysis<'a> {
-    pub(super) fn posix(&mut self, syntax: Syntax, call: Call<'a>) {
+    pub(super) fn posix(&mut self, syntax: Syntax, call: Call<'a, '_>) {
         let args = call.args;
         match syntax {
             Syntax::Ps => {
@@ -125,7 +125,14 @@ impl<'a> Analysis<'a> {
         }
     }
 
-    fn child(&mut self, rules: Rules<'a>, call: Call<'a>, start: usize, end: usize, depth: usize) {
+    pub(super) fn child(
+        &mut self,
+        rules: Rules<'a>,
+        call: Call<'a, '_>,
+        start: usize,
+        end: usize,
+        depth: usize,
+    ) {
         self.effect(Cap::RunCommand, Target::None);
         if start >= end || !call.known(start) {
             self.unsure(Reason::Ambiguous);
@@ -143,10 +150,14 @@ impl<'a> Analysis<'a> {
             },
             depth + 1,
         );
-        self.children.push(Child { tool, args, result });
+        self.children.push(Child {
+            tool,
+            args: args.to_vec(),
+            result,
+        });
     }
 
-    pub(super) fn wrapper(&mut self, rules: Rules<'a>, call: Call<'a>, depth: usize) {
+    pub(super) fn wrapper(&mut self, rules: Rules<'a>, call: Call<'a, '_>, depth: usize) {
         self.op = Op::Wrapper {
             elevated: call.tool == "sudo",
         };
@@ -185,7 +196,7 @@ impl<'a> Analysis<'a> {
         rules: Rules<'a>,
         rule: &'a Rule,
         caps: &[Cap],
-        call: Call<'a>,
+        call: Call<'a, '_>,
         depth: usize,
     ) {
         self.op = Op::Find;

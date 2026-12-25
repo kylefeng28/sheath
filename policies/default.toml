@@ -76,8 +76,10 @@ value_flags = "dB"
 default_path = "."
 
 [[when]]
-tool = ["ruby", "python", "python3", "node", "perl", "sh", "bash", "zsh", "osascript"]
+tool = ["ruby", "python", "python3", "node", "perl", "sh", "bash", "zsh", "osascript", "dash", "ash", "ksh", "fish", "eval", "source", ".", "exec"]
+syntax = "script"
 role = "script"
+prompt = "always"
 
 [[when]]
 tool = ["vim", "nvim", "nano", "emacs", "vi"]
@@ -305,25 +307,27 @@ destination = ["write_file"]
 flags = "firvTh"
 
 [[when]]
-tool = "install"
-flags = "bcCDgmopsSv"
-value_flags = "gmoS"
-caps = ["read_file"]
-destination = ["write_file"]
+tool = ["install", "ln", "chmod", "chown", "chgrp", "xattr"]
+syntax = "metadata"
+caps = []
 prompt = "always"
 
 [[when]]
-tool = "ln"
-flags = "fhinrsTv"
-caps = ["read_meta"]
-destination = ["write_file"]
+tool = ["tar", "bsdtar", "gtar"]
+syntax = "archive"
+caps = []
 prompt = "always"
 
 [[when]]
-tool = ["chmod", "chown", "chgrp"]
-flags = "Rfv"
-skip = 1
-caps = ["write_file"]
+tool = ["openssl", "gpg", "gpg2", "gpgv"]
+syntax = "verification"
+caps = []
+prompt = "always"
+
+[[when]]
+tool = ["systemctl", "launchctl", "crontab"]
+syntax = "service"
+caps = []
 prompt = "always"
 
 [[when]]
@@ -339,7 +343,7 @@ caps = []
 prompt = "always"
 
 [[when]]
-tool = ["zip", "unzip", "gzip", "gunzip", "bzip2", "bunzip2", "zcat"]
+tool = ["zip", "unzip", "gzip", "gunzip", "bzip2", "bunzip2", "zcat", "xz", "unxz", "xzcat", "zstd", "unzstd", "zstdcat"]
 syntax = "compression"
 caps = []
 prompt = "always"

@@ -7,6 +7,16 @@ pub mod detectors;
 mod findings;
 pub use binaries::binary_cap;
 pub use findings::{Finding, FindingKind, Findings, Severity};
+mod archive;
+mod metadata;
+mod program;
+mod service;
+mod verification;
+pub use archive::Archive;
+pub use metadata::Metadata;
+pub use program::Script;
+pub use service::Service;
+pub use verification::Verification;
 mod compression;
 mod filters;
 mod operands;
@@ -15,12 +25,14 @@ pub use packages::PackageScope;
 mod posix;
 pub use operands::Syntax;
 
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Deserialize, serde::Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum Cap {
     ReadFile,
     ReadDir,
     ReadMeta,
+    ModifyMeta,
+    ConfigureService,
     WriteFile,
     WriteSystemBin,
     WriteUserBin,
@@ -106,7 +118,7 @@ impl Rule {
             && self.operands(args).is_err()
     }
 
-    fn operands<'a>(&self, mut args: &'a [&'a str]) -> Result<&'a [&'a str], ()> {
+    fn operands<'a, 'words>(&self, mut args: &'words [&'a str]) -> Result<&'words [&'a str], ()> {
         let Some(flags) = &self.flags else {
             return Ok(&[]);
         };
@@ -171,14 +183,14 @@ impl Rules<'_> {
 /// Text is for rendering and literal operands. A symbolic option, program or
 /// command is never evidence for a safe operation.
 #[derive(Clone, Copy)]
-pub struct Call<'a> {
+pub struct Call<'a, 'words> {
     pub tool: &'a str,
-    pub args: &'a [&'a str],
-    pub symbolic: &'a [bool],
+    pub args: &'words [&'a str],
+    pub symbolic: &'words [bool],
 }
 
-impl<'a> Call<'a> {
-    pub fn concrete(tool: &'a str, args: &'a [&'a str]) -> Self {
+impl<'a, 'words> Call<'a, 'words> {
+    pub fn concrete(tool: &'a str, args: &'words [&'a str]) -> Self {
         Self {
             tool,
             args,
@@ -198,12 +210,14 @@ pub enum Target<'a> {
     Path(&'a str),
     Suffixed(&'a str, &'static str),
     Process(&'a str),
+    Service(&'a str),
     Default(&'a str),
 }
 
 /// Certainty of an individual effect, independent of whether control flow
 /// reaches the command. Both variants retain the same permission checks.
-#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+#[derive(Debug, PartialEq, Eq, Clone, Copy, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Certainty {
     Inferred,
     Possible,
@@ -234,7 +248,8 @@ impl<'a> Effect<'a> {
     }
 }
 
-#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+#[derive(Debug, PartialEq, Eq, Clone, Copy, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Reason {
     UnknownTool,
     Unsupported,
@@ -282,6 +297,20 @@ pub enum Op<'a> {
     Runtime,
     Digest(&'a str),
     DecodeBytes,
+    Metadata(Metadata<'a>),
+    Link {
+        from: &'a str,
+        to: &'a str,
+        symbolic: bool,
+    },
+    Install {
+        executable: bool,
+    },
+    Archive(Archive<'a>),
+    Verification(Verification),
+    Script(Script),
+    Execute,
+    Service(Service),
     Compression(&'static str),
     Package(PackageScope),
     Download {
@@ -294,6 +323,36 @@ pub enum Op<'a> {
         programs: Vec<&'a str>,
         inplace: bool,
     },
+}
+
+impl Op<'_> {
+    pub fn label(&self) -> Option<&'static str> {
+        Some(match self {
+            Op::Install { executable: true } => "install executable",
+            Op::Install { executable: false } => "install",
+            Op::Link { symbolic: true, .. } => "symlink",
+            Op::Link {
+                symbolic: false, ..
+            } => "hard link",
+            Op::Metadata(metadata) => metadata.label(),
+            Op::Archive(archive) => archive.label(),
+            Op::Verification(action) => action.label(),
+            Op::Service(action) => action.label(),
+            Op::Script(script) => script.label(),
+            Op::Execute => "execute",
+            Op::Compression(label) => label,
+            Op::Package(scope) => scope.label(),
+            _ => return None,
+        })
+    }
+
+    pub fn makes_executable(&self) -> bool {
+        matches!(
+            self,
+            Op::Install { executable: true }
+                | Op::Metadata(Metadata::Permissions { executable: true })
+        )
+    }
 }
 
 #[derive(Debug, PartialEq, Eq, Default)]
@@ -355,17 +414,17 @@ impl<'a> Analysis<'a> {
 #[derive(Debug, PartialEq, Eq)]
 pub struct Child<'a> {
     pub tool: &'a str,
-    pub args: &'a [&'a str],
+    pub args: Vec<&'a str>,
     pub result: Analysis<'a>,
 }
 
-pub fn analyze<'a>(rules: Rules<'a>, call: Call<'a>) -> Analysis<'a> {
+pub fn analyze<'a>(rules: Rules<'a>, call: Call<'a, '_>) -> Analysis<'a> {
     let mut result = decode(rules, call, 0);
     detectors::commands(&mut result, call.tool, call.args);
     result
 }
 
-fn decode<'a>(rules: Rules<'a>, call: Call<'a>, depth: usize) -> Analysis<'a> {
+fn decode<'a>(rules: Rules<'a>, call: Call<'a, '_>, depth: usize) -> Analysis<'a> {
     let mut out = Analysis::default();
     if depth > 6 || (!call.symbolic.is_empty() && call.symbolic.len() != call.args.len()) {
         out.unsure(Reason::Ambiguous);
@@ -457,6 +516,26 @@ fn decode<'a>(rules: Rules<'a>, call: Call<'a>, depth: usize) -> Analysis<'a> {
                     Op::Runtime
                 }
             };
+            return out;
+        }
+        Some(Syntax::Metadata) => {
+            out.metadata(call);
+            return out;
+        }
+        Some(Syntax::Archive) => {
+            out.archive(call);
+            return out;
+        }
+        Some(Syntax::Verification) => {
+            out.verification(call);
+            return out;
+        }
+        Some(Syntax::Script) => {
+            out.script(rules, call, depth);
+            return out;
+        }
+        Some(Syntax::Service) => {
+            out.service(call);
             return out;
         }
         Some(Syntax::Package) => {
