@@ -22,6 +22,65 @@ find . -exec echo {} \;
 if false; then echo skipped; else echo selected; fi
 ```
 
+## Review an installer with unpipe
+
+```sh
+unpipe https://claude.ai/install.sh
+unpipe --inventory ./installer.sh
+```
+
+Sheath intercepts `curl -fsSL https://claude.ai/install.sh | sh` before
+launching either command, even with Unsandboxed selected. It downloads the
+script for **review only**. The intercepted pipeline returns status 126
+after review. Use standalone `unpipe` for an ordinary review command.
+
+- Sheath recognizes direct pipes to common shells and wrappers such as
+  `sudo sh` and `env bash`. Other producers, additional stages, redirects
+  and unsupported curl flags stop with a warning. Review the URL or file
+  directly. This check cannot identify every alias, wrapper or interpreter.
+- The reviewer uses an in-process HTTPS GET with up to five redirects, a
+  30-second timeout and a 1 MiB limit. It ignores curl configuration and
+  does not send user-supplied headers. Quote URLs containing shell syntax.
+  Local reviews require a regular UTF-8 file outside protected paths.
+- The most recent source and SHA-1 for each URL or local path live in
+  `~/.cache/sheath/unpipe/`. These private files contain plaintext.
+  Sheath compares the actual bytes. A matching SHA-1 provides no assurance
+  of authenticity. On first review in a terminal, type `y` to see the numbered script.
+  On change, type `y` for a unified diff or Enter to skip.
+  The baseline is the last review, regardless of whether the script ran elsewhere.
+- The report separates script messages from possible actions. Brush parses
+  the script without running it. The analyzer follows function calls, tracks
+  working directories and uses host information for simple `uname` probes.
+  It follows simple `return` paths and named `EXIT` cleanup functions, expands
+  string-only `printf` formats and tracks global and local variables. Common
+  `fold`, `awk`, `jq` and `sed` filters feed later actions. Programs with
+  possible shell or file effects stay visible for review. The report shows
+  archive extraction, copies, moves and symlink targets.
+  It tracks `shift`, `dirname`, `basename` and symbolic `mktemp -d` paths such
+  as `$UNPIPE_TMP/tmp1` without creating directories. Read-only `date`,
+  `stat`, `find`, `ps` and `kill -0` probes stay out of the action list.
+  Clock changes, signals, destructive searches and redirects stay visible.
+  `⟦name⟧` marks a runtime value. Checksum comparisons show the inferred
+  origins of the expected value and file when available. No payloads are
+  fetched or verified. Counts describe possible actions, including unresolved
+  branches. Use `--inventory` to list inferred paths. Complex expressions,
+  loops and dynamic code can hide behavior. A low rating cannot guarantee safety.
+- Unpipe also marks decoded numeric escapes and assembled command names
+  **CRITICAL** without a shell pipe. Each pipeline gets one numbered finding
+  with the original assignment or invocation followed by its reconstructed
+  stages in order. A stage marked `[conditional]` depends on control flow or
+  unresolved values such as `⟦name⟧`. Numeric escapes used for terminal colors can also trigger this
+  warning. Ordinary interpolation in paths and arguments alone does not.
+- Unpipe marks pipelines into shells such as `zsh` as **CRITICAL**. It shows
+  a bounded, escaped preview of the input assembled by `printf`, including
+  `%s`, `%b`, octal, hex and Unicode escapes. Partial previews mark unresolved
+  variables. When the bytes depend on runtime output, the report shows the
+  producer and any known source. Unpipe never runs the reconstructed text.
+- Green, yellow and red labels indicate increasing risk. A separate critical
+  banner flags bidirectional, invisible or control characters, including in comments.
+  Untrusted characters are escaped before coloring. Set `NO_COLOR=1` or
+  redirect stderr for plain text.
+
 ## Editing and shortcuts
 
 | Input | Action |
@@ -63,7 +122,9 @@ Sheath checks each stage independently. If any stage needs approval, one
 prompt covers the pipeline.
 
 1. Any matching `prompt = "always"` forces review. The bundled rules use it
-   for `rm`, `unlink`, `xargs` and the `find` execution actions.
+   for `rm`, `unlink`, `xargs`, the `find` execution actions and tools such as
+   `kill`, `mktemp`, `fold` and `jq`. A decoded child's mandatory prompt
+   also applies to its wrapper.
 2. For sandboxed execution, a matching per-tool `sandbox` skips review for writes,
    redirects and sensitive inputs. Rules match executable names, so this
    also applies to an untrusted executable with the same name.
@@ -85,8 +146,9 @@ stops the pipeline with status 127.
   explicit binaries are classified as system, user or untrusted. Untrusted
   executables always trigger a warning and confirmation.
 - Wrappers such as `env` and `find -exec` can launch children. Interpreters such
-  as `python3` can execute scripts. Both require approval. Sheath doesn't
-  inspect the child commands or script contents.
+  as `python3` can execute scripts. The preview includes inferred effects of
+  recognizable child commands. Interpreters remain opaque. Use `unpipe`
+  to review a shell script separately.
 
 Common reads include `df -h`, `man ls`, `less` with a file or stdin, and
 `find src -name '*.rs'`. Quote patterns to pass them literally. Search
@@ -237,19 +299,55 @@ skip = 1
 | `system_dirs`, `user_dirs` | Exact trusted executable directories. Symlinks leaving the directory require review unless a user link resolves under `user_link_roots`, such as Homebrew's Cellar. |
 | `protected`, `safe_env` | Direct access under a protected path prompts even for reads. Expanding an unlisted variable prompts and hides argument and target values in the preview. |
 | `any_arg`, `first_only` | Match exact arguments, optionally just the first one. |
-| `flags`, `long_flags` | Short flag letters and long options. List short flags taking arguments in `value_flags`. Use `syntax` for specialized `find`, `sed`, `awk` or `date` parsing. |
+| `flags`, `long_flags` | Short flag letters and long options. List short flags taking arguments in `value_flags`. Use `syntax` for specialized decoding. With a specialized decoder, `flags` can also limit automatic approval, as for `stat` and `date`. |
 | `skip`, `default_path`, `destination` | Skip leading operands, infer a missing path, or apply separate capabilities to the last operand. |
 
 Use `read_meta` for metadata, `read_dir` for listings and `read_file` for file
 contents. `write_file` includes creation or truncation, `append_file` describes
 append intent, and `delete_file` describes removal. Directories use `create_dir`
-and `delete_dir`. Other capabilities are `network`, `run_command`, `run_script`
-and `set_env`.
+and `delete_dir`. Other capabilities are `network`, `run_command`, `run_script`,
+`signal`, `set_clock` and `set_env`.
 
 These rules describe likely operations. They cannot verify executable identity,
 prevent files changing after review, discover every implicit or recursive access,
 or filter the environment inherited by programs. Command output, errors, history
 and executable names can still reveal sensitive information.
+
+## Shared command analysis
+
+[`analysis::analyze`](src/analysis/mod.rs) interprets one command at a time.
+It takes immutable rules and a borrowed `Call`. The REPL passes concrete
+arguments. Unpipe passes the display text of each argument alongside a
+symbolic flag. No decoder consults the environment, resolves paths or runs
+a command. The result contains the role, capability and target pairs, a
+value operation, nested commands and reasons for uncertainty. A known
+string operation can have zero effects. An unknown tool carries an explicit
+reason. Stdin, an absent target and a default directory are distinct.
+
+- [The REPL](src/plan.rs) freezes expanded argv. [Policy](src/policy.rs)
+  applies user rules first, resolves protected paths and collects child
+  permissions. Routing and mandatory approval match independently.
+- [Unpipe](src/unpipe/analysis/flow.rs) uses only the embedded command
+  definitions. Local approval preferences cannot hide script effects.
+  Its walker manages functions, branches, symbolic paths, host observations
+  and the origins of data. Checksum comparisons describe the script's intent.
+- Each walker handles pipes and redirects separately. The narrow HTTPS
+  allowlist for intercepted `curl | sh` pipelines remains an independent
+  check before any download. Nested decoding stops after six child levels.
+  Unpipe keeps targeted models for shell control flow, locks, links, archive
+  extraction and permission changes. Those models grant no REPL permissions.
+
+### Adding a command
+
+1. Add a capability or role rule in [the default policy](policies/default.toml).
+   Use `flags`, `value_flags`, `skip`, `default_path` and `destination` for
+   ordinary file operands. Both callers consume those effects.
+2. For complex arguments, add a [`Syntax`](src/analysis/operands.rs) variant
+   and a pure decoder in `src/analysis/`. Keep known effects when recording
+   uncertainty. Use an `Op` when the result changes symbolic state or data.
+3. Interpret new value operations in [Unpipe's adapter](src/unpipe/analysis/flow/posix.rs).
+   Keep option parsing in the shared decoder. Add [effect tests](src/analysis/tests.rs)
+   and exercise both permission prompts and installer reports in `tests/`.
 
 ## Shell subset
 

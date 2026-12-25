@@ -172,7 +172,11 @@ pub async fn inspect(
         } else {
             None
         };
-        let (role, mut access) = policy.classify(cwd, tool, cd.as_deref().unwrap_or(&args));
+        let crate::policy::Review {
+            role,
+            mut access,
+            child_prompt,
+        } = policy.classify(cwd, tool, cd.as_deref().unwrap_or(&args));
         if let Some(path) = input {
             let mut a = policy.access(cwd, Cap::ReadFile, Some(&path));
             a.redirect = true;
@@ -185,7 +189,7 @@ pub async fn inspect(
         }
         stages.push(Stage {
             backend: policy.backend(tool, &args),
-            always_prompt: policy.always_prompt(tool, &args),
+            always_prompt: child_prompt || policy.always_prompt(tool, &args),
             name,
             executable,
             origin,

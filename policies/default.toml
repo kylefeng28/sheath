@@ -30,8 +30,9 @@ caps = []
 
 [[when]]
 tool = ["cd"]
+syntax = "cd"
 caps = ["read_dir"]
-flags = ""
+flags = "LP"
 default_path = "~"
 
 [[when]]
@@ -40,16 +41,19 @@ caps = ["set_env"]
 
 [[when]]
 tool = ["command"]
+syntax = "lookup"
 any_arg = ["-v", "-V"]
 first_only = true
 caps = []
 
 [[when]]
 tool = ["nono", "env", "command", "nice", "nohup", "sudo", "time"]
+syntax = "wrapper"
 role = "wrapper"
 
 [[when]]
 tool = "xargs"
+syntax = "wrapper"
 role = "wrapper"
 prompt = "always"
 
@@ -57,17 +61,6 @@ prompt = "always"
 tool = ["find"]
 prompt = "always"
 any_arg = ["-exec", "-execdir", "-ok", "-okdir"]
-role = "wrapper"
-
-[[when]]
-tool = ["find"]
-any_arg = ["-delete"]
-caps = ["delete_file"]
-
-[[when]]
-tool = ["find"]
-any_arg = ["-fprint", "-fprint0", "-fls", "-fprintf"]
-caps = ["write_file"]
 
 [[when]]
 tool = ["find"]
@@ -92,7 +85,12 @@ role = "editor"
 flags = ""
 
 [[when]]
-tool = ["ping", "curl", "ssh", "scp", "nc", "host", "dig", "wget"]
+tool = ["curl", "wget"]
+syntax = "download"
+role = "network"
+
+[[when]]
+tool = ["ping", "ssh", "scp", "nc", "host", "dig"]
 role = "network"
 
 [[when]]
@@ -102,9 +100,15 @@ flags = "laAFhRtrSd1"
 default_path = "."
 
 [[when]]
-tool = ["stat"]
-caps = ["read_meta"]
+tool = "stat"
+syntax = "stat"
 flags = "L"
+caps = ["read_meta"]
+
+[[when]]
+tool = "basename"
+syntax = "basename"
+caps = []
 
 [[when]]
 tool = ["cat"]
@@ -118,6 +122,7 @@ flags = "clmwL"
 
 [[when]]
 tool = ["grep"]
+syntax = "grep"
 role = "read"
 flags = "EFGivnHhclLqrswxoR"
 skip = 1
@@ -140,6 +145,12 @@ role = "read"
 tool = ["less", "more"]
 role = "read"
 flags = "EFIKMNQRSXcefinqrsx"
+
+[[when]]
+tool = "jq"
+syntax = "jq"
+caps = ["read_file"]
+prompt = "always"
 
 [[when]]
 tool = ["sed", "gsed"]
@@ -170,21 +181,59 @@ flags = "bcdfghikMnrstuV"
 value_flags = "kt"
 
 [[when]]
-tool = ["file", "od", "hexdump", "shasum", "md5", "cksum", "md5sum", "sha256sum", "nl", "rev", "paste", "comm", "diff", "cmp", "base64", "strings"]
+tool = ["file", "od", "hexdump", "md5", "cksum", "md5sum", "nl", "rev", "paste", "comm", "diff", "cmp", "base64", "strings"]
 role = "read"
 flags = ""
 
 [[when]]
-tool = ["uname", "whoami", "id", "groups", "uptime", "who", "w", "tty", "cal", "nproc", "arch", "sw_vers", "basename", "dirname", "printf", "seq", "tr", "yes", "sleep"]
+tool = ["sha256sum", "shasum"]
+syntax = "digest"
+caps = ["read_file"]
+flags = ""
+
+[[when]]
+tool = "uname"
+syntax = "uname"
+caps = []
+
+[[when]]
+tool = "fold"
+role = "read"
+flags = "bsw"
+value_flags = "w"
+prompt = "always"
+
+[[when]]
+tool = ["whoami", "id", "groups", "uptime", "who", "w", "tty", "cal", "nproc", "arch", "sw_vers", "dirname", "printf", "seq", "tr", "yes", "sleep"]
 caps = []
 
 [[when]]
 tool = ["date"]
 syntax = "date"
+flags = "uR"
 caps = []
 
 [[when]]
-tool = ["ps"]
+tool = "kill"
+syntax = "kill"
+caps = []
+prompt = "always"
+
+[[when]]
+tool = "shift"
+syntax = "shift"
+caps = []
+prompt = "always"
+
+[[when]]
+tool = "mktemp"
+syntax = "mktemp"
+caps = []
+prompt = "always"
+
+[[when]]
+tool = "ps"
+syntax = "ps"
 caps = ["read_meta"]
 
 [[when]]
@@ -222,12 +271,14 @@ flags = "firRv"
 [[when]]
 tool = ["mkdir"]
 caps = ["create_dir"]
-flags = "pv"
+flags = "pvm"
+value_flags = "m"
 
 [[when]]
 tool = ["rmdir"]
 caps = ["delete_dir"]
-flags = "pv"
+flags = "pvm"
+value_flags = "m"
 
 [[when]]
 tool = ["cp"]
@@ -239,10 +290,11 @@ flags = "firRpv"
 tool = ["mv"]
 caps = ["read_meta", "delete_file"]
 destination = ["write_file"]
-flags = "firv"
+flags = "firvTh"
 
 [sandbox]
 deny_read_write = [
+    "~/.cache/sheath/unpipe",
     "~/.ssh", "~/.gpg", "~/.gnupg", "~/.password-store",
     "~/Library/Keychains", "~/.local/share/keyrings",
     "~/.aws", "~/.config/gcloud", "~/.azure",

@@ -339,3 +339,23 @@ echo wrong > *.txt
     }
     fs::remove_dir(dir).unwrap();
 }
+
+#[test]
+fn wrapper_route_does_not_approve_mandatory_child_or_change_argv() {
+    let f = Fixture::new(
+        "wrapper-review",
+        r#"
+[[when]]
+tool = "env"
+sandbox = { type = "nono", profile = "wrapped" }
+"#,
+    );
+    let (_, log, args) = f.run("env nice -n 1 rm 'two words'\nn\nenv cat 'two words'\n");
+    assert_eq!(log.matches("[y] sandbox").count(), 1, "{log}");
+    assert!(
+        log.contains("delete_file") && log.contains("read_file"),
+        "{log}"
+    );
+    assert_eq!(args.matches("<run>").count(), 1, "{args}");
+    assert!(args.ends_with("<cat>\n<two words>\n"), "{args}");
+}

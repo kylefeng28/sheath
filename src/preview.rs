@@ -78,6 +78,8 @@ pub fn preview(stages: &[Stage], sandbox: Option<&str>) {
                 Cap::Network => "network",
                 Cap::RunCommand => "run_command (child permissions unknown)",
                 Cap::RunScript => "run_script (script permissions unknown)",
+                Cap::SetClock => "possible system clock change",
+                Cap::Signal => "send process signal",
                 Cap::SetEnv => "set_env",
                 Cap::Unknown => "unable to determine permissions",
             };

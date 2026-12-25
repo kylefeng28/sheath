@@ -1,12 +1,13 @@
+mod analysis;
 mod builtins;
 mod editor;
-mod operands;
 mod plan;
 mod policy;
 mod preview;
 mod prompt;
 mod sandbox;
 mod selector;
+mod unpipe;
 
 use brush_core::{ProfileLoadBehavior, RcLoadBehavior, Shell};
 use brush_parser::ast::{Command, CompoundCommand, CompoundList, Program};
@@ -175,6 +176,16 @@ async fn run(
             plan::InspectError::Missing(message) => (127, message),
             plan::InspectError::Invalid(message) => (2, message),
         })?;
+    if let Some(request) = unpipe::intercept(&stages) {
+        let request = request.map_err(|e| (126, e))?;
+        unpipe::review(policy, shell, approvals, request)
+            .await
+            .map_err(|e| (1, format!("unpipe: {e}")))?;
+        if stages.len() > 1 {
+            return Err((126, "shell pipeline blocked after review".into()));
+        }
+        return Ok(0);
+    }
     // Never extend the launcher's exemption to a redirect or another stage.
     let manual = stages
         .iter()

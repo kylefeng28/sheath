@@ -396,3 +396,17 @@ echo changed > "$HOME/protected"
         std::fs::remove_dir(home.join(dir)).unwrap();
     }
 }
+
+#[test]
+fn installer_operations_still_require_review_in_the_repl() {
+    for cmd in [
+        "date -s invalid-test-date",
+        "stat -c '%d' file",
+        "kill -TERM 99999999",
+        "mktemp -d",
+        "find nonexistent-test-root -delete",
+    ] {
+        let (_, log) = run(&format!("{cmd}\nn\nexit\n"));
+        assert!(log.contains("[y] sandbox"), "{cmd}: {log}");
+    }
+}

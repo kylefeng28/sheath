@@ -1,0 +1,221 @@
+use super::*;
+use crate::policy::Policy;
+use Cap::*;
+use Target::*;
+
+fn analyze_words<'a>(tool: &'a str, args: &'a [&'a str]) -> Analysis<'a> {
+    analyze(Policy::installer_rules(), Call::concrete(tool, args))
+}
+
+#[test]
+fn concrete_and_literal_script_arguments_produce_identical_effects() {
+    for (tool, args, expected) in [
+        ("date", &["+%s"][..], vec![]),
+        (
+            "stat",
+            &["-c", "%i", "file"],
+            vec![(ReadMeta, Path("file"))],
+        ),
+        (
+            "stat",
+            &["-f", "%d", "file"],
+            vec![(ReadMeta, Path("file"))],
+        ),
+        ("ps", &["-axo", "uid=,comm="], vec![(ReadMeta, None)]),
+        ("kill", &["-0", "42"], vec![(ReadMeta, None)]),
+        ("kill", &["-TERM", "42"], vec![(Signal, Process("42"))]),
+        ("shift", &["2"], vec![]),
+        ("basename", &["/a/file.sh", ".sh"], vec![]),
+        ("mktemp", &["-d"], vec![(CreateDir, None)]),
+        ("mktemp", &["-u", "-d"], vec![]),
+        ("mktemp", &["-du"], vec![]),
+        (
+            "mktemp",
+            &["-p", "here", "x.XXXX"],
+            vec![(WriteFile, Path("here"))],
+        ),
+        ("cat", &["-"], vec![(ReadFile, Stdin)]),
+        (
+            "ls",
+            &[],
+            vec![(ReadDir, Default(".")), (ReadMeta, Default("."))],
+        ),
+        (
+            "cp",
+            &["in", "out"],
+            vec![(WriteFile, Path("out")), (ReadFile, Path("in"))],
+        ),
+    ] {
+        let concrete = analyze_words(tool, args);
+        assert_eq!(concrete.effects, expected, "{tool} {args:?}");
+        let facts = vec![false; args.len()];
+        let script = analyze(
+            Policy::installer_rules(),
+            Call {
+                tool,
+                args,
+                symbolic: &facts,
+            },
+        );
+        assert_eq!(concrete, script);
+    }
+}
+
+#[test]
+fn find_effects_accumulate_and_preserve_unknown_children() {
+    let result = analyze_words(
+        "find",
+        &[
+            "src", "-name", "-exec", "-fprint", "out", "-delete", "-ok", "env", "mystery", "{}",
+            ";",
+        ],
+    );
+    assert_eq!(
+        result.effects,
+        [
+            (ReadDir, Path("src")),
+            (ReadMeta, Path("src")),
+            (WriteFile, Path("out")),
+            (DeleteFile, Path("src")),
+            (RunCommand, None)
+        ]
+    );
+    assert_eq!(
+        result.children[0].result.children[0].result.uncertainty,
+        [Reason::UnknownTool]
+    );
+    assert!(
+        analyze_words("find", &["-name", "-delete"])
+            .effects
+            .iter()
+            .all(|(cap, _)| cap.read_only())
+    );
+    assert!(
+        !analyze_words("find", &["-exec", "cat"])
+            .uncertainty
+            .is_empty()
+    );
+}
+
+#[test]
+fn runtime_flags_are_not_safe_probes() {
+    let result = analyze(
+        Policy::installer_rules(),
+        Call {
+            tool: "kill",
+            args: &["-0", "42"],
+            symbolic: &[true, false],
+        },
+    );
+    assert!(result.effects.contains(&(Signal, Process("42"))));
+    assert!(result.uncertainty.contains(&Reason::Runtime));
+    for (tool, arg) in [
+        ("ps", "--unknown"),
+        ("date", "-s"),
+        ("stat", "-c"),
+        ("mktemp", "--broken"),
+        ("find", "-foo"),
+        ("basename", "--invalid"),
+    ] {
+        assert!(
+            !analyze_words(tool, &[arg]).uncertainty.is_empty(),
+            "{tool}"
+        );
+    }
+}
+
+#[test]
+fn filters_retain_both_edits_and_program_risk() {
+    for (tool, args) in [
+        ("sed", &["-i", "", "s#x#echo bad#e", "file"][..]),
+        ("awk", &["-i", "inplace", "{system($1)}", "file"]),
+    ] {
+        assert_eq!(
+            analyze_words(tool, args).effects,
+            [
+                (ReadFile, Path("file")),
+                (WriteFile, Path("file")),
+                (RunScript, None)
+            ]
+        );
+    }
+    let rules = Policy::installer_rules();
+    for (tool, expr) in [("sed", "s/x/y/"), ("awk", "{print $1}"), ("jq", ".key")] {
+        let args = [expr, "file"];
+        assert_eq!(
+            analyze_words(tool, &args).effects,
+            [(ReadFile, Path("file"))]
+        );
+        let dynamic = analyze(
+            rules,
+            Call {
+                tool,
+                args: &args,
+                symbolic: &[true, false],
+            },
+        );
+        assert!(dynamic.effects.contains(&(RunScript, None)));
+    }
+    assert_eq!(
+        analyze_words("shasum", &["-a", "256", "payload"]).op,
+        Op::Digest("payload")
+    );
+    assert_eq!(
+        analyze_words("grep", &["-f", "patterns", "file"]).effects,
+        [(ReadFile, Path("patterns")), (ReadFile, Path("file"))]
+    );
+}
+
+#[test]
+fn download_options_have_tool_specific_effects_even_with_unknown_flags() {
+    let url = "https://example.org/tool";
+    let wget = analyze_words(
+        "wget",
+        &["-T", "5", "-O", "tool", "https://example.org/tool"],
+    );
+    assert_eq!(wget.effects, [(Network, None), (WriteFile, Path("tool"))]);
+    assert_eq!(
+        wget.op,
+        Op::Download {
+            url: Some(url),
+            output: Some("tool"),
+            upload: false
+        }
+    );
+    let curl = analyze_words(
+        "curl",
+        &[
+            "--unknown",
+            "-T",
+            "file",
+            "-o",
+            "response",
+            "https://example.org/tool",
+        ],
+    );
+    assert_eq!(
+        curl.effects,
+        [
+            (Network, None),
+            (ReadFile, Path("file")),
+            (WriteFile, Path("response"))
+        ]
+    );
+    assert!(curl.uncertainty.contains(&Reason::Unsupported));
+    assert!(matches!(curl.op, Op::Download { upload: true, .. }));
+}
+
+#[test]
+fn nested_analysis_is_bounded_and_an_explicit_path_is_not_a_builtin() {
+    let result = analyze_words("env", &["env"; 64]);
+    let mut cursor = &result;
+    let mut depth = 0;
+    while let [child] = cursor.children.as_slice() {
+        cursor = &child.result;
+        depth += 1;
+    }
+    assert!(depth <= 7);
+    assert_eq!(cursor.uncertainty, [Reason::Ambiguous]);
+    let result = analyze_words("nice", &["-n", "3", "./stat", "file"]);
+    assert_eq!(result.children[0].result.uncertainty, [Reason::UnknownTool]);
+}
