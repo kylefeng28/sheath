@@ -676,6 +676,32 @@ head -c 10 < input > "$first/out" > "$second/out"
 }
 
 #[test]
+fn alerts_bookend_the_report_and_obfuscation_adds_a_final_instruction() {
+    let home = tempfile::tempdir().unwrap();
+    fs::write(
+        home.path().join("script"),
+        "# hidden\u{200b}\nname=$(printf '\\145cho')\n\"$name\" hello | sh\n",
+    )
+    .unwrap();
+    let log = run(home.path(), "unpipe script\n");
+    let (top, rest) = log.split_once("Possible actions").unwrap();
+    let (_, bottom) = rest.split_once("No script commands executed.").unwrap();
+    for alert in [
+        "DANGER · Text piped into a shell can execute arbitrary commands.",
+        "WARNING · Hidden or control characters may disguise the script.",
+        "DANGER: the script constructs command names from obfuscated or assembled inputs.",
+    ] {
+        assert_eq!(log.matches(alert).count(), 2, "{log}");
+        assert!(top.contains(alert) && bottom.contains(alert), "{log}");
+    }
+    let instruction = "Do not run this script. Review the findings above.";
+    assert!(
+        bottom.contains(instruction) && !top.contains(instruction),
+        "{log}"
+    );
+}
+
+#[test]
 fn reconstructed_shell_input_is_critical_and_terminal_safe() {
     let home = tempfile::tempdir().unwrap();
     fs::write(
@@ -925,7 +951,14 @@ printf '\033[1m%s\033[0m\n' "notice"
             && log.contains("Risk     HIGH"),
         "{log}"
     );
-    for unexpected in ["CRITICAL", "decoded numeric escapes", "obfuscated:", "\x1b"] {
+    for unexpected in [
+        "CRITICAL",
+        "DANGER",
+        "Do not run",
+        "decoded numeric escapes",
+        "obfuscated:",
+        "\x1b",
+    ] {
         assert!(!log.contains(unexpected), "{unexpected}: {log}");
     }
 }

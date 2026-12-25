@@ -246,9 +246,10 @@ pub fn report(shell: &Shell, text: &str, style: Style, inventory: bool) -> Strin
         style.paint(risk.color(), &risk.label().to_uppercase()),
         style.paint("1", "REVIEW ONLY")
     );
+    let mut alerts = String::new();
     if plan.shell_pipe {
         writeln!(
-            out,
+            alerts,
             "\n{}",
             style.paint(
                 Risk::Critical.color(),
@@ -259,15 +260,27 @@ pub fn report(shell: &Shell, text: &str, style: Style, inventory: bool) -> Strin
     }
     if hidden_characters {
         writeln!(
-            out,
+            alerts,
             "\n{}",
             style.paint(
-                risk.color(),
+                Risk::Critical.color(),
                 " WARNING · Hidden or control characters may disguise the script. "
             )
         )
         .unwrap();
     }
+    if plan.command_count > 0 {
+        writeln!(
+            alerts,
+            "\n{}",
+            style.paint(
+                Risk::Critical.color(),
+                " DANGER: the script constructs command names from obfuscated or assembled inputs. "
+            )
+        )
+        .unwrap();
+    }
+    out.push_str(&alerts);
     // Show the invoking command in preference to a wall of intermediate
     // printf assignments. Standalone numeric decoding still warrants review.
     if plan.command_count == 0 {
@@ -416,6 +429,18 @@ pub fn report(shell: &Shell, text: &str, style: Style, inventory: bool) -> Strin
         )
     )
     .unwrap();
+    out.push_str(&alerts);
+    if plan.command_count > 0 {
+        writeln!(
+            out,
+            "{}",
+            style.paint(
+                Risk::Critical.color(),
+                " Do not run this script. Review the findings above. "
+            )
+        )
+        .unwrap();
+    }
     out.push_str(&style.heading("────────────────────────────────────────────────────────"));
     out
 }

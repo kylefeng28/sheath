@@ -83,8 +83,10 @@ after review. Use standalone `unpipe` for an ordinary review command.
   `%s`, `%b`, octal, hex and Unicode escapes. Partial previews mark unresolved
   variables. When the bytes depend on runtime output, the report shows the
   producer and any known source. Unpipe never runs the reconstructed text.
-- Green, yellow and red labels indicate increasing risk. A separate critical
-  banner flags bidirectional, invisible or control characters, including in comments.
+- Green, yellow and red labels indicate increasing risk. Unpipe repeats alerts
+  at the top and bottom of the report for shell pipes, obfuscated commands
+  and hidden or control characters, including those in comments. Obfuscated
+  commands also trigger a final instruction to avoid running the script.
   Untrusted characters are escaped before coloring. Set `NO_COLOR=1` or
   redirect stderr for plain text.
 
