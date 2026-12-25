@@ -24,6 +24,43 @@ if false; then echo skipped; else echo selected; fi
 
 ## Review an installer with unpipe
 
+### Standalone executable
+
+Install only Unpipe from the repository root on macOS or Linux. It runs
+outside Sheath and needs neither the Sheath executable nor a sandbox launcher.
+
+```sh
+cargo install --locked --path . --bin unpipe
+unpipe --clipboard
+cat payload.txt | unpipe
+unpipe --inventory < payload.txt
+unpipe ./installer.sh
+unpipe https://claude.ai/install.sh
+```
+
+For a suspicious clipboard prompt, type `unpipe --clipboard` yourself.
+**Never paste the untrusted text into a shell.** Unpipe reads the clipboard
+once using macOS `pbpaste`, Wayland `wl-paste` or X11 `xclip`/`xsel` in
+`/usr/bin`. Sheath also supports `unpipe --clipboard` directly.
+
+- The standalone executable reads piped stdin by default. Use `unpipe -`
+  for explicit stdin. Only pipe from a trusted producer. Your shell runs
+  the command on the left of the pipe before Unpipe can review its output.
+- Clipboard and stdin are UTF-8 script text up to 1 MiB. Unpipe never
+  caches these inputs or follows URLs found in them. Reports may contain
+  sensitive text. Supplying a URL argument explicitly downloads the script.
+- Reports go to stdout. Cache history and errors go to stderr. Exit status
+  0 means the review completed, **even for CRITICAL findings**. Status 1
+  indicates a review error and 2 indicates invalid usage.
+
+Run `scripts/package-unpipe.sh` from the repository root to create a native
+archive and SHA-256 checksum under `target/dist/`. The **Package Unpipe**
+GitHub Actions workflow builds macOS and Linux artifacts on manual runs or
+`unpipe-v*` tags. Extract the archive and place the single `unpipe` executable
+in a directory on your PATH.
+
+### Inside Sheath
+
 ```sh
 unpipe https://claude.ai/install.sh
 unpipe --inventory ./installer.sh
