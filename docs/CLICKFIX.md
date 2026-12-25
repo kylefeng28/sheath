@@ -144,11 +144,11 @@ Stop the fixture before the last observation and the report should describe prep
 
 | Area | Available now | Remaining work |
 |---|---|---|
-| Shell execution | Shared critical finding for pipes into recognized shells and supported wrappers. Unpipe shows bounded decoded, partial or unknown payloads. | Carry the same evidence into simple concrete pipeline previews. Preserve it when a wrapper, nested substitution or subshell intervenes. |
-| Escapes and assembly | The symbolic walker reconstructs supported `printf` formats, octal, hex and Unicode escapes. Shared detectors consider how the value was built and where it is used. | Share value provenance across evaluators. Retain evidence across partial transformations and branch merges. |
-| Binary transformations | Base64 decoding and reverse hex conversion via `xxd` mark outputs as derived. The bytes stay symbolic. The compression decoder models gzip file and stream effects. Unpipe has limited zstd handling. | Preserve the ordered transformation chain across Base64, hex, gzip and zstd layers. Distinguish known bytes from unresolved output. |
-| Network | The shared curl and wget decoder recognizes common network, upload and output-file options. Unpipe tracks some downloaded files and stream origins. | Link recovered tool names, upload sources, destinations and subsequent execution across files and branches. Avoid inferring exfiltration from network access alone. |
-| File metadata | Unpipe records common `chmod` operations and executable paths. Sheath still approximates some mode changes as writes. | Model mode changes and `xattr` operations in Phase 3. Identify changes to macOS quarantine and download-origin metadata separately. |
+| Shell execution | Shared critical finding for pipes into recognized shells and supported wrappers. Both text previews show bounded decoded, partial or unknown payloads. | Preserve the evidence when a wrapper, nested substitution or subshell intervenes. |
+| Escapes and assembly | The symbolic walker reconstructs supported `printf` formats, octal, hex and Unicode escapes. Shared detectors consider how the value was built and where it is used. | Extend the shared provenance graph to additional filter and shell forms. |
+| Binary transformations | Base64 decoding and reverse hex conversion via `xxd` mark outputs as derived. The bytes stay symbolic. The graph preserves ordered transformations across Base64, hex, gzip and zstd. | No binary contents are recovered or verified. Keep unknown bytes distinct from known text. |
+| Network | The shared curl and wget decoder recognizes common network, upload and output-file options. The graph tracks downloads through modeled streams, redirects, copies, moves and branches. | Link recovered tool names, upload sources, destinations and subsequent execution across files and branches. Avoid inferring exfiltration from network access alone. |
+| File metadata | Both modes separate `modify_meta` from file writes, record executable intent and distinguish common `xattr` operations on quarantine and download-origin attributes. | Preserve uncertainty about existing attributes and the success of any change. |
 
 ## Detection contract
 
@@ -164,7 +164,7 @@ The important question is whether reconstructed bytes reach a position that inte
 
 ### Preserve the transformation chain
 
-For Phase 4, each derived value should reference the operation, input origins, source location, certainty and available output. Maintain a bounded chain when data is split, reordered, concatenated, decoded or decompressed. Preserve a distinction between a known literal, a partially known value and opaque bytes.
+The [version 1 report](UNIFIED_ANALYSIS.md#version-1-report) links each modeled command to bounded provenance records. The [provenance tests](../tests/provenance.rs) check that the final consumer retains the relevant origins. Maintain a bounded chain when data is split, reordered, concatenated, decoded or decompressed. Preserve a distinction between a known literal, a partially known value and opaque bytes.
 
 An inert test can describe the expected intermediate report without shipping an executable payload.
 
@@ -200,8 +200,8 @@ The following cases are acceptance criteria. **Extend** indicates remaining cove
 | CF-05 · Extend | Base64 and reverse-hex stages separated by variable assignments and a filter. Feed their symbolic result into a command position inside a substitution. | Retain both transforms and the execution finding even if the bytes cannot be recovered. Group stages under one original pipeline. |
 | CF-06 · Extend | Synthetic gzip and zstd streams after multiple decoding layers. Include truncated data, an invalid stream and an expansion exceeding the configured budget. | Keep the ordered chain and downstream warning. Mark incomplete recovery explicitly. No external processes or unbounded allocation. |
 | CF-07 · Extend | Recovered curl and wget names, each with a synthetic download and a separate upload from a mock private source. | Distinguish inbound and outbound data, retain the host and redact sensitive evidence. Include a request with no private input as a negative control. |
-| CF-08 · Extend | A downloaded file, a quarantine-attribute change and a mode change targeting the same file. Compare attribute listing, named removal and clearing all attributes. | Link the changes to one target. Preserve the distinction between observed intent and unknown attribute state. No execution claim from metadata alone. |
-| CF-09 · Extend | A download reaches an interpreter through a pipe, redirected file or substituted value. Compare direct invocation, a renamed file, a replaced file and two branches with different origins. | Critical interpreted content, high direct execution, no stale association after definite replacement and possible origin for ambiguous branches. |
+| CF-08 · Preserve | A downloaded file, a quarantine-attribute change and a mode change targeting the same file. Compare attribute listing, named removal and clearing all attributes. | Link the changes to one target. Preserve the distinction between observed intent and unknown attribute state. No execution claim from metadata alone. |
+| CF-09 · Preserve | A download reaches an interpreter through a pipe, redirected file or substituted value. Compare direct invocation, a renamed file, a replaced file and two branches with different origins. | Critical interpreted content, high direct execution, no stale association after definite replacement and possible origin for ambiguous branches. |
 | CF-10 · Preserve | A remote version string contributes to a filename. A different fixture actually downloads the file before invoking it. | Only the second fixture supports a downloaded-file execution finding. |
 | CF-11 · Preserve | Ordinary colors, a two-layer package alias, a printed encoded value, a shell name passed to `echo` and a path in a log message. | No critical assembly finding from those facts alone. Keep genuine package or filesystem effects. |
 | CF-12 · Preserve | An invisible character in a comment, an escaped terminal control in a decoded value and a long preamble before a critical pipeline. | No raw control reaches the terminal. Keep the critical alert above and below the findings even when ordinary actions are truncated. |
@@ -211,4 +211,4 @@ The following cases are acceptance criteria. **Extend** indicates remaining cove
 - Group one original pipeline with its reconstructed stages in order. Mark conditional stages individually. Render unknowns explicitly instead of silently dropping them.
 - Keep Unpipe's repeated danger and warning banners and final review instruction for obfuscated commands. Repeated presentation must not duplicate an underlying finding.
 - Exercise terminal color, redirected output and `NO_COLOR`. Compare evidence and severity independently of ANSI styling.
-- Run `cargo test --locked --offline --test analyze --test unpipe`. Preserve the passing cases before migrating each decoder. Add the missing assertions for every **Extend** row before declaring its associated phase complete.
+- Run `cargo test --locked --offline --test analyze --test unpipe --test provenance --test decoders --test report_cli`. Preserve the passing cases before migrating each decoder. Add the missing assertions for every **Extend** row before declaring its associated phase complete.

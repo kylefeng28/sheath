@@ -49,6 +49,25 @@ Run `scripts/package.sh sheath` to build a native archive with a SHA-256
 checksum in `target/dist/`. The **Package Sheath** GitHub Actions workflow
 builds macOS and Linux archives manually or on `sheath-v*` tags.
 
+### Machine-readable review
+
+```sh
+sheath analyze --json -- 'cat /tmp/input >> /tmp/out'
+printf '%s\n' 'cat /tmp/input >> /tmp/out' | unpipe --json -
+unpipe --json --clipboard
+```
+
+Inside Sheath, use `analyze --json -- 'command'`. Each successful JSON review
+writes one object to stdout without colors, approval prompts or diff prompts.
+Explicit Unpipe file and URL reviews still update their local review history.
+Stdin reviews do not. A failed invocation writes a diagnostic to stderr.
+
+Read [the version 1 example](../tests/fixtures/review-v1.json) alongside the
+[field descriptions](UNIFIED_ANALYSIS.md#version-1-report). Check
+`incomplete` and each operation's `uncertainty` even when the process succeeds.
+JSON omits raw argument lists, payload previews and request bodies. It includes
+tool names, affected paths and known hosts, so treat reports as private.
+
 ## Review an installer with unpipe
 
 ### Standalone executable
@@ -404,11 +423,11 @@ These defaults do not inspect manager configuration or run package tools.
 Hooks and build scripts can have additional effects. Explicit destination
 overrides can leave scope unknown.
 
-The compression decoder covers `zip`, `unzip`, `gzip`, `gunzip`, `bzip2`,
-`bunzip2` and `zcat`. It tracks archive destinations, stream output and
+The archive and compression decoders cover `tar`, `xz`, `zstd`, `zip`, `unzip`, `gzip`, `gunzip`, `bzip2`,
+`bunzip2` and `zcat`. They track archive destinations, stream output and
 input removal. For example, `gzip file` normally removes the input,
-`gzip -k file` keeps it and `gzip -c file` writes to stdout. Unpipe
-infers extraction directories without reading archive contents.
+`gzip -k file` keeps it and `gzip -c file` writes to stdout. Both modes
+infer extraction directories without reading archive contents.
 
 These rules describe likely operations. They cannot verify executable identity,
 prevent files changing after review, discover every implicit or recursive access,
@@ -417,8 +436,7 @@ and executable names can still reveal sensitive information.
 
 ## Shared command analysis
 
-See the [five-phase design](UNIFIED_ANALYSIS.md) for the target architecture.
-Phases 1 and 2 introduce typed effects and shared security findings. Each
+See the [five-phase design](UNIFIED_ANALYSIS.md) for the shared architecture. Each
 effect records a capability, a target and whether the effect is inferred or
 possible. A finding explains the risk separately. For example, copying a file
 to `~/.ssh/authorized_keys` requests a write and raises a high-severity
@@ -451,8 +469,11 @@ reason. Stdin, an absent target and a default directory are distinct.
 - Each walker handles pipes and redirects separately. The narrow HTTPS
   allowlist for intercepted `curl | sh` pipelines remains an independent
   check before any download. Nested decoding stops after six child levels.
-  Unpipe keeps targeted models for shell control flow, locks, links, archive
-  extraction and permission changes. Those models grant no REPL permissions.
+  Shared decoders cover file metadata (`modify_meta`), links, installation,
+  archive extraction, verification attempts, interpreter arguments and
+  service changes (`configure_service`). Unpipe models shell control flow and
+  locks. Runtime downloads, compressed streams and complex inline code can
+  remain unresolved. No model grants permission to run a command.
 
 ### Adding a command
 

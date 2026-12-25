@@ -2,7 +2,7 @@
 
 **Goal** — Define a command's effects and security findings once. Given equivalent input facts, the REPL, `sheath analyze` and Unpipe should agree on what can change and why it matters. Only the REPL can authorize and execute a reviewed command.
 
-**Scope** — Phases 1 and 2 cover typed effects and shared security detectors in the existing Rust crate. Phases 3 through 5 describe future work. See [the shell guide](SHELL.md) for supported commands and policy configuration.
+**Scope** — All five phases now have implementations in the existing Rust crate. The coverage below applies to modeled command forms. See [the shell guide](SHELL.md) for supported commands and policy configuration.
 
 ## Final architecture
 
@@ -76,7 +76,7 @@ Place pure detectors under [`src/analysis/detectors/`](../src/analysis/detectors
 | `ObfuscatedCommand` | Check how a command name or code argument was built. Track numeric escapes, decoder output, assignment depth and fragment joins. Keep ordinary ANSI logging and shallow package aliases quiet. Group reconstructed stages by pipeline. |
 | `ShellPipe` and `DownloadExecution` | Flag input piped into a shell, including supported wrappers. Preserve an available producer or download origin. A pipeline can be critical even when its bytes remain unknown. |
 
-A detector may see fewer facts in one mode. Full tracking across arbitrary assignments, files and branches depends on Phase 4. Preserve the existing symbolic fallback and Unpipe's bounded payload previews during migration. The UI may repeat critical alerts above and below a report without duplicating the underlying finding.
+A detector may see fewer facts in one mode. Phase 4 tracks modeled assignments, file operations and uncertain branches within fixed budgets. Preserve the existing symbolic fallback and Unpipe's bounded payload previews during migration. The UI may repeat critical alerts above and below a report without duplicating the underlying finding.
 
 **Exit criteria** — Run the parity cases below through both entry points. Verify negative cases for literal messages, lookalike path prefixes, terminal colors and short aliases. Hidden characters in comments remain visible. Severity cannot fall when a critical finding follows an earlier warning. No detector can initiate a download, sandbox launch or approval.
 
@@ -86,7 +86,7 @@ Keep the [ClickFix detection and reconstruction cases](CLICKFIX.md) in the migra
 
 Use [the embedded policy](../policies/default.toml) to select `Syntax` decoders. Migrate one family at a time, retaining each existing adapter until typed facts cover its behavior.
 
-| Family | Work remaining |
+| Family | Decoder contract |
 |---|---|
 | Archives | Complete `tar`, `zstd` and `xz` support. Preserve stream output, input removal and extraction destinations without opening archives. |
 | Verification tools | Model `openssl` and `gpg` subcommands, inputs and outputs. Distinguish an attempt to verify a file from a verified result. |
@@ -94,17 +94,21 @@ Use [the embedded policy](../policies/default.toml) to select `Syntax` decoders.
 | Shell execution | Identify code positions and child commands in `eval`, `source`, `exec` and interpreter options. Keep unknown code symbolic. |
 | System configuration | Decode `systemctl`, `launchctl` and `crontab` operations. Supply the persistence detector with typed intent and targets. |
 
+[Decoder tests](../src/analysis/tests.rs) and [paired reports](../tests/decoders.rs) exercise the five families. Literal shell children are decoded only for simple supported words. Compound inline programs remain uncertain. Archive members stay opaque.
+
 **Exit criteria** — Each family has table-driven decoder tests and paired consumer tests covering ordinary, destructive and unknown forms. Remove duplicate flag parsing from the walker once these pass. Preserve mandatory approval rules.
 
 ## Phase 4 — Share value and provenance semantics
 
-Introduce a value model that separates a known literal, a symbolic reference, a derived value and unknown data. A derived value points to bounded provenance records for its inputs and transformation. Keep provenance separate from the text used for display. A symbolic placeholder such as `⟦version⟧` must never become evidence for a safe flag or executable.
+[The value model](../src/analysis/value.rs) separates a known literal, a symbolic reference, a derived value and unknown data. A derived value points to bounded provenance records for its inputs and transformation. Keep provenance separate from the text used for display. A symbolic placeholder such as `⟦version⟧` must never become evidence for a safe flag or executable.
 
 1. Represent assignment, concatenation, formatting and filter operations as transformations with input references.
 2. Propagate known origins through pipes, redirects and file transfers. Invalidate a file's recorded origin on overwrite or removal.
 3. Merge branches conservatively. Retain possible origins and uncertainty when different paths disagree.
 4. Bound recursion, operation count, output bytes and provenance size. Emit an incomplete-analysis warning when a limit prevents further inference.
 5. Keep script traversal in Unpipe and execution-safe concrete expansion in Sheath. Share the value operations used by both.
+
+The [provenance tests](../tests/provenance.rs) walk backward from consumers through the graph. Values are limited to 4 KiB, with 8,192 records per review and 32 inputs per record. The walker limits command traversal to 10,000 commands, 256 argument values per command and a nesting depth of 12. Limit hits set an incomplete flag. The graph stores transitions, never binary payloads. For simple pipelines, Sheath retains concrete effects and attaches evidence from the source walk. Only the original validated concrete stages reach policy enforcement.
 
 **Exit criteria** — Equivalent literal and symbolic inputs agree whenever values are known. Runtime downloads remain unresolved. A harmless printed value and that same value used as code produce distinct findings. No test requires running the reviewed text.
 
@@ -115,9 +119,23 @@ Build one owned report containing ordered operations, their effects and children
 - The REPL renders permissions and findings before applying the existing sandbox and approval rules.
 - `sheath analyze` returns a review without invoking the execution path.
 - Unpipe renders the script plan, conditional actions, inventory and provenance. Input caching and diffs remain outside inference.
-- A future versioned JSON format exposes the same fields and redaction guarantees to both review commands. Proposed invocations are `sheath analyze --json -- 'npm install -g example'` and `unpipe --json --clipboard`. These flags belong to Phase 5.
+- Both review commands support versioned JSON. Try `sheath analyze --json -- 'npm install -g example'` or `unpipe --json --clipboard`.
 
 **Exit criteria** — Golden tests compare structured reports independently of colors, spacing and headings. A schema version protects downstream consumers. Rendering a report cannot affect policy or reach a launcher.
+
+### Version 1 report
+
+[Report](../src/analysis/report.rs) owns the public facts. The [golden fixture](../tests/fixtures/review-v1.json) is compared against both modes by [CLI tests](../tests/report_cli.rs). The terminal renderer also uses private, bounded notes for grouped evidence, warnings and payload excerpts.
+
+| Field | Meaning |
+|---|---|
+| `schema_version`, `mode` | Integer `1` and either `concrete` or `symbolic`. Sheath falls back to symbolic review for compound syntax. |
+| `operations` | Commands in analysis order, including nested `children`, severity, executable intent, known host, effects and uncertainty. A conditional operation may be skipped. Locations are one-based when available, relative to the parsed fragment. Wrapper children inherit the invocation location. |
+| `effects` | Capability, target kind, optional target, certainty and redirect flag. A possible effect and a conditional operation describe separate uncertainties. |
+| `findings` | Deduplicated security observations with kind, severity and bounded evidence. Per-operation finding kinds link to those categories. Source-wide findings may have no command. |
+| `provenance` | Operations reference IDs in `provenance.records`. Inputs point backward to earlier records. Each record describes a value kind and transformation. The `possible` flag preserves branch uncertainty. The `unresolved` flag marks unavailable output even when a transformation is known. |
+| `inventory` | Unique path sets derived from effects and request counts by known host. Directory navigation and unresolved find matches are excluded from file counts. |
+| `severity`, `incomplete` | Highest observed severity and an explicit indication of unresolved operations, warnings or exceeded budgets. Opaque output can still have a known operation. A complete report never certifies safety. |
 
 ## Security invariants
 
@@ -129,7 +147,7 @@ Build one owned report containing ordered operations, their effects and children
 
 ## Regression cases to preserve
 
-The cases below were checked against both review commands after Phases 1–2. Use them as acceptance criteria when replacing an evaluator, decoder or renderer. **Preserve** means both modes already meet the stated expectation. **Gap** identifies behavior that must survive in the stronger mode and reach the other mode before the named phase closes. **Intentional** records a difference that should remain.
+The cases below span all five phases. Use them as acceptance criteria when replacing an evaluator, decoder or renderer. **Preserve** means both modes already meet the stated expectation. **Intentional** records a difference that should remain.
 
 Pass each input as one argument after `sheath analyze --` and as script text on stdin to `unpipe --inventory -`. Use a process API with an argument vector and a temporary HOME and working directory. Never pass the fixture through an evaluating shell. For the REPL, exercise `analyze --` with correctly quoted input. Check that no script command runs, contacts a server or changes the test directory.
 
@@ -152,17 +170,17 @@ These are inert parser fixtures. The octal sequences represent harmless text. Se
 
 | ID | Input text | Current guarantee and remaining work |
 |---|---|---|
-| CF-01 | `printf '\145\143\150\157 hello' \| sh` | **Gap, Phase 4.** Both report critical shell input. Keep Unpipe's escaped `echo hello` preview and add it to the concrete preview. A warning alone is insufficient for parity. |
-| CF-02 | `$(printf '\145\143\150\157 hello')` | **Preserve** critical obfuscated execution and the reconstruction `echo hello` without a pipe. **Gap, Phase 5.** Sheath's symbolic fallback currently forces plain output. Honor terminal color settings and retain headings and evidence in plain text. |
+| CF-01 | `printf '\145\143\150\157 hello' \| sh` | **Preserve** critical shell input and the escaped `echo hello` preview in both modes. A warning alone is insufficient for parity. |
+| CF-02 | `$(printf '\145\143\150\157 hello')` | **Preserve** critical obfuscated execution and the reconstruction `echo hello` without a pipe. Honor terminal color settings in the symbolic fallback and retain headings and evidence in plain text. |
 | CF-03 | `gceof=$(printf '\155\144\065') _a=$(echo \| ${gceof}) \| echo $_a` | **Preserve** the recovered command name `md5` inside the second substitution. Keep the unknown input symbolic. Never calculate a digest or invent a value for `_a`. |
 
 ### P1–P2 · Files, executable intent and evaluation boundaries
 
 | ID | Input text | Current guarantee and remaining work |
 |---|---|---|
-| FS-01 · P1 | `chmod +x ./demo` | **Gap, Phase 3.** Sheath currently reports `write_file`. Preserve Unpipe's single metadata modification and executable inventory entry for `$PWD/demo`. Both must identify the execute-bit change without claiming a content write or execution. |
+| FS-01 · P1 | `chmod +x ./demo` | **Preserve** a single `modify_meta` effect and executable inventory entry for `$PWD/demo`. Both must identify the execute-bit change without claiming a content write or execution. |
 | FLOW-01 · P1 | `curl -o tool https://example.invalid/tool && ./tool` | **Preserve** high-severity downloaded-file execution. **Phase 4** must retain the origin through modeled transfers and invalidate it after replacement. See CF-07 through CF-10. |
-| FS-02 · P2 | `tar -xzf demo.tar.gz -C ./out` | **Gap, Phase 3.** Sheath currently reports unknown permissions. Preserve Unpipe's extraction intent, one archive read and one destination write. Never open the archive or guess its members. |
+| FS-02 · P2 | `tar -xzf demo.tar.gz -C ./out` | **Preserve** extraction intent, one archive read and one destination write. Never open the archive or guess its members. |
 | GLOB-01 | `cat *.toml` | **Intentional.** With only `Cargo.toml` matching in the test directory, Sheath reports that concrete file. Unpipe retains `$PWD/*.toml` and never enumerates the reviewer's files. |
 
 ### Migration gate
