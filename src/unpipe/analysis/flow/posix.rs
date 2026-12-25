@@ -129,6 +129,23 @@ impl Walker<'_> {
             Op::HostArch => return Some(Output::data(Value::literal(arch()))),
             Op::Runtime if uncertain => warn("options require review"),
             Op::Filter { .. } => return Some(self.filter(result, text, input, ctx)),
+            Op::DecodeBytes => {
+                if uncertain {
+                    warn("decoder options require review");
+                }
+                if has(Cap::WriteFile) {
+                    warn("write decoded output");
+                } else {
+                    self.plan
+                        .action(Medium, "decode data", text, ctx.conditional);
+                }
+                self.inventory(result, false);
+                let mut value = Value::unknown("runtime");
+                value.trace = input.trace;
+                value.trace.decoded = true;
+                value.source = input.source.clone();
+                return Some(Output::data(value));
+            }
             Op::Digest(file) => {
                 self.inventory(result, false);
                 return Some(Output::data(Value {

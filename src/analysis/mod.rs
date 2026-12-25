@@ -237,6 +237,7 @@ pub enum Op<'a> {
     HostArch,
     Runtime,
     Digest(&'a str),
+    DecodeBytes,
     Download {
         url: Option<&'a str>,
         output: Option<&'a str>,
@@ -395,6 +396,10 @@ fn decode<'a>(rules: Rules<'a>, call: Call<'a>, depth: usize) -> Analysis<'a> {
                     Op::Runtime
                 }
             };
+            return out;
+        }
+        Some(Syntax::Codec) => {
+            out.codec(call, rule);
             return out;
         }
         Some(Syntax::Digest) => {

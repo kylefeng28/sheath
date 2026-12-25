@@ -814,18 +814,20 @@ result=$(printf '%s' "$data" | ${first} a b | ${alias_name} -d "$separator" -f 1
 }
 
 #[test]
-fn assembled_executables_and_encoded_arguments_are_critical_without_shell_pipes() {
+fn assembled_executables_are_critical_and_displayed_controls_stay_escaped() {
     let home = tempfile::tempdir().unwrap();
     fs::write(
         home.path().join("script"),
         r#"
 left=ec
-right=ho
-"${left}${right}" hello
+middle=h
+right=o
+"${left}${middle}${right}" hello
 prefix=/bin/ec
-"$prefix$right" path
+"$prefix$middle$right" path
 name=pr
-name+=intf
+name+=in
+name+=tf
 "$name" '%s' world
 printf -v arg '%b' '\x1b[2J\u202e'
 echo "$arg"
@@ -838,7 +840,7 @@ echo "$arg"
         "deobfuscated: echo hello",
         "deobfuscated: /bin/echo path",
         "deobfuscated: printf %s world",
-        "deobfuscated: echo <U+001B>[2J<U+202E>",
+        "│ <U+001B>[2J<U+202E>",
     ] {
         assert!(log.contains(expected), "{expected}: {log}");
     }
@@ -846,7 +848,7 @@ echo "$arg"
 }
 
 #[test]
-fn numeric_decoding_alone_is_critical_but_ordinary_formatting_is_not() {
+fn numeric_decoding_alone_is_medium_and_ordinary_formatting_is_not_flagged() {
     let home = tempfile::tempdir().unwrap();
     fs::write(
         home.path().join("encoded"),
@@ -855,7 +857,7 @@ fn numeric_decoding_alone_is_critical_but_ordinary_formatting_is_not() {
     .unwrap();
     let log = run(home.path(), "unpipe encoded\n");
     assert!(
-        log.contains("Risk     CRITICAL") && log.contains("deobfuscated: abc"),
+        log.contains("Risk     MEDIUM") && log.contains("deobfuscated: abc"),
         "{log}"
     );
     fs::write(
@@ -881,10 +883,8 @@ fn reconstructed_commands_group_by_pipeline_not_assignment_or_decoded_name() {
     fs::write(
         home.path().join("script"),
         r#"
-a=ca
-a+=t
-b=w
-b+=c
+a=$(printf '\143\141\164')
+b=$(printf '\167\143')
 "$a" | "$b" -c
 both=$("$a" | "$b" -l; "$a" | "$b" -w)
 "#,
@@ -900,4 +900,120 @@ both=$("$a" | "$b" -l; "$a" | "$b" -w)
     assert_eq!(log.matches("deobfuscated: cat").count(), 3, "{log}");
     assert!(log.contains(r#"obfuscated: "$a" | "$b" -c"#), "{log}");
     assert_eq!(log.matches("obfuscated: both=").count(), 2, "{log}");
+}
+
+#[test]
+fn package_manager_templates_and_color_messages_do_not_imply_obfuscation() {
+    let home = tempfile::tempdir().unwrap();
+    fs::write(
+        home.path().join("script"),
+        r#"
+if [ "$distro" = debian ]; then PKG_MANAGER=apt; else PKG_MANAGER=pacman; fi
+PKG_INSTALL="${PKG_MANAGER} -qq --no-install-recommends install"
+${PKG_INSTALL} -q example &>/dev/null
+red=$'\033[31m'
+reset=$(printf '\x1b[0m')
+echo "${red}Installation stopped ($status).${reset}" >&2
+printf '\033[1m%s\033[0m\n' "notice"
+"#,
+    )
+    .unwrap();
+    let log = run(home.path(), "unpipe script\n");
+    assert!(
+        log.contains("⟦PKG_MANAGER⟧ -qq --no-install-recommends install")
+            && log.contains("<U+001B>[31mInstallation stopped")
+            && log.contains("Risk     HIGH"),
+        "{log}"
+    );
+    for unexpected in ["CRITICAL", "decoded numeric escapes", "obfuscated:", "\x1b"] {
+        assert!(!log.contains(unexpected), "{unexpected}: {log}");
+    }
+}
+
+#[test]
+fn two_layers_and_display_only_are_quiet_but_three_layers_reaching_execution_are_critical() {
+    let home = tempfile::tempdir().unwrap();
+    let source = r#"
+one=echo
+two="$one"
+three="$two"
+"$two" shallow
+echo "$three"
+printf '%s\n' "$three"
+"#;
+    fs::write(home.path().join("display"), source).unwrap();
+    let log = run(home.path(), "unpipe display\n");
+    assert!(!log.contains("CRITICAL"), "{log}");
+    fs::write(
+        home.path().join("execute"),
+        format!("{source}\"$three\" deep\n"),
+    )
+    .unwrap();
+    let log = run(home.path(), "unpipe execute\n");
+    assert!(
+        log.contains("Risk     CRITICAL") && log.contains("deobfuscated: echo deep"),
+        "{log}"
+    );
+    assert_eq!(log.matches("deobfuscated:").count(), 1, "{log}");
+}
+
+#[test]
+fn decoder_provenance_follows_a_value_through_filters_and_into_execution() {
+    for decoder in [
+        "xxd -r -p",
+        "base64 -d",
+        "base64 --decode",
+        "base64 -D",
+        "base64decode",
+    ] {
+        let home = tempfile::tempdir().unwrap();
+        let source = format!(
+            r#"
+value=$(printf '%s' "$data" | {decoder} | tr '[:upper:]' '[:lower:]')
+alias_name="$value"
+echo "$alias_name"
+"#
+        );
+        fs::write(home.path().join("display"), &source).unwrap();
+        let log = run(home.path(), "unpipe display\n");
+        assert!(
+            log.contains("decode data") && !log.contains("CRITICAL"),
+            "{decoder}: {log}"
+        );
+        fs::write(
+            home.path().join("execute"),
+            format!("{source}\"$alias_name\" argument\n"),
+        )
+        .unwrap();
+        let log = run(home.path(), "unpipe execute\n");
+        assert!(
+            log.contains("Risk     CRITICAL") && log.contains("deobfuscated: ⟦value⟧ argument"),
+            "{decoder}: {log}"
+        );
+    }
+}
+
+#[test]
+fn printing_an_encoded_name_is_lower_risk_than_using_it_as_shell_code() {
+    let home = tempfile::tempdir().unwrap();
+    let source = r#"
+name=$(printf '\145\143\150\157')
+echo "$name"
+"#;
+    fs::write(home.path().join("display"), source).unwrap();
+    let log = run(home.path(), "unpipe display\n");
+    assert!(
+        log.contains("Risk     MEDIUM") && !log.contains("CRITICAL"),
+        "{log}"
+    );
+    fs::write(
+        home.path().join("execute"),
+        format!("{source}sh -c \"$name\"\n"),
+    )
+    .unwrap();
+    let log = run(home.path(), "unpipe execute\n");
+    assert!(
+        log.contains("Risk     CRITICAL") && log.contains("deobfuscated: sh -c echo"),
+        "{log}"
+    );
 }

@@ -181,9 +181,21 @@ flags = "bcdfghikMnrstuV"
 value_flags = "kt"
 
 [[when]]
-tool = ["file", "od", "hexdump", "md5", "cksum", "md5sum", "nl", "rev", "paste", "comm", "diff", "cmp", "base64", "strings"]
+tool = ["file", "od", "hexdump", "md5", "cksum", "md5sum", "nl", "rev", "paste", "comm", "diff", "cmp", "strings"]
 role = "read"
 flags = ""
+
+[[when]]
+tool = "base64"
+syntax = "codec"
+role = "read"
+flags = ""
+
+[[when]]
+tool = ["xxd", "base64decode"]
+syntax = "codec"
+role = "read"
+prompt = "always"
 
 [[when]]
 tool = ["sha256sum", "shasum"]

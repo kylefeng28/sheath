@@ -23,7 +23,7 @@ fn escape(
     numeric: &mut bool,
 ) -> Option<()> {
     let c = chars.next()?;
-    *numeric |= matches!(c, '0'..='7' | 'x' | 'u' | 'U');
+
     let byte = match c {
         'a' => 7,
         'b' => 8,
@@ -46,11 +46,24 @@ fn escape(
         'x' => digits(chars, 16, 2)? as u8,
         'u' | 'U' => {
             let n = digits(chars, 16, if c == 'u' { 4 } else { 8 })?;
-            bytes.extend_from_slice(char::from_u32(n)?.encode_utf8(&mut [0; 4]).as_bytes());
-            return Some(());
+            if n > 127 {
+                *numeric = true;
+                bytes.extend_from_slice(char::from_u32(n)?.encode_utf8(&mut [0; 4]).as_bytes());
+                return Some(());
+            }
+            n as u8
         }
         _ => return None,
     };
+    if matches!(c, '0'..='7' | 'x' | 'u' | 'U') {
+        // Exempt only an ESC immediately followed by an SGR color/style code.
+        // Other escapes in the same format still count independently.
+        let mut tail = chars.clone();
+        let sgr = byte == 27
+            && tail.next() == Some('[')
+            && tail.find(|c| !c.is_ascii_digit() && !matches!(c, ';' | ':')) == Some('m');
+        *numeric |= !sgr;
+    }
     bytes.push(byte);
     Some(())
 }
@@ -85,7 +98,7 @@ fn finish(bytes: Vec<u8>) -> Value {
 pub(super) fn ansi(text: &str) -> Value {
     let mut numeric = false;
     let mut value = decode(text, &mut numeric);
-    value.encoded = numeric;
+    value.trace.numeric = numeric;
     value
 }
 
@@ -100,7 +113,7 @@ fn decode(text: &str, numeric: &mut bool) -> Value {
 pub(super) fn render(args: &[&str]) -> Value {
     let mut numeric = false;
     let mut value = format_args(args, &mut numeric);
-    value.encoded = numeric;
+    value.trace.numeric = numeric;
     value
 }
 
@@ -144,7 +157,11 @@ fn format_args(args: &[&str], numeric: &mut bool) -> Value {
             break;
         }
     }
-    finish(bytes)
+    let mut output = finish(bytes);
+    if !output.text.contains(['/', ' ']) {
+        output.trace.joins = index.saturating_sub(1).min(2) as u8;
+    }
+    output
 }
 
 #[cfg(test)]

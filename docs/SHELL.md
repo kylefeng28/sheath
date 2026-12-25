@@ -65,12 +65,19 @@ after review. Use standalone `unpipe` for an ordinary review command.
   fetched or verified. Counts describe possible actions, including unresolved
   branches. Use `--inventory` to list inferred paths. Complex expressions,
   loops and dynamic code can hide behavior. A low rating cannot guarantee safety.
-- Unpipe also marks decoded numeric escapes and assembled command names
-  **CRITICAL** without a shell pipe. Each pipeline gets one numbered finding
-  with the original assignment or invocation followed by its reconstructed
-  stages in order. A stage marked `[conditional]` depends on control flow or
-  unresolved values such as `⟦name⟧`. Numeric escapes used for terminal colors can also trigger this
-  warning. Ordinary interpolation in paths and arguments alone does not.
+- Unpipe tracks how values reach a command name or shell code such as
+  `sh -c`. Numeric escapes or output from decoders such as `xxd -r` and
+  `base64 -d` in those positions trigger **CRITICAL**. Decoder output stays
+  symbolic. Unpipe never invokes the decoder.
+- Unpipe also flags command names built from three or more joined fragments
+  or three or more assignment layers. The depth heuristic excludes paths.
+  Short package-manager aliases retain the underlying action's risk.
+  Printing a value alone does not trigger a critical assembly warning.
+  Numeric escapes in data rate **MEDIUM**. ANSI color and style sequences
+  are exempt from that warning and still display with escaped controls.
+- Each flagged pipeline gets one numbered finding with the original assignment
+  or invocation followed by its reconstructed stages in order. A stage marked
+  `[conditional]` depends on control flow or unresolved values such as `⟦name⟧`.
 - Unpipe marks pipelines into shells such as `zsh` as **CRITICAL**. It shows
   a bounded, escaped preview of the input assembled by `printf`, including
   `%s`, `%b`, octal, hex and Unicode escapes. Partial previews mark unresolved

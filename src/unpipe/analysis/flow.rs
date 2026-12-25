@@ -41,12 +41,43 @@ pub(super) fn arch() -> &'static str {
     }
 }
 
+// Track how a value was built independently of its display text. Only use
+// these signals for code or command positions, never to authorize execution.
+#[derive(Default, Clone, Copy, PartialEq)]
+struct Trace {
+    layers: u8,
+    joins: u8,
+    numeric: bool,
+    decoded: bool,
+}
+
+impl Trace {
+    fn merge(&mut self, other: Self) {
+        self.layers = self.layers.max(other.layers);
+        self.joins = self.joins.max(other.joins);
+        self.numeric |= other.numeric;
+        self.decoded |= other.decoded;
+    }
+
+    fn assigned(&mut self) {
+        self.layers = self.layers.saturating_add(1);
+    }
+
+    fn concealed(self, text: &str) -> bool {
+        // Directory variables often have long chains of their own. Counting
+        // those as executable aliases would flag ordinary installation paths.
+        let path = text
+            .split_whitespace()
+            .next()
+            .is_some_and(|s| s.contains('/'));
+        self.numeric || self.decoded || self.joins >= 2 || (!path && self.layers >= 3)
+    }
+}
+
 #[derive(Default, Clone, PartialEq)]
 struct Value {
     symbolic: bool,
-    // Independent of whether the reconstructed bytes are known.
-    encoded: bool,
-    assembled: bool,
+    trace: Trace,
     text: String,
     // Origin of a runtime value, or the file whose digest it represents.
     source: Option<String>,
@@ -73,11 +104,22 @@ impl Value {
         if self.text.is_empty() {
             *self = other;
         } else if !other.text.is_empty() {
-            self.encoded |= other.encoded;
-            // Joining a directory with a filename is routine. Joining fragments
-            // inside the executable basename is evidence of assembly.
-            self.assembled =
-                other.assembled || (!other.text.contains('/') && !self.text.ends_with('/'));
+            // Count splits inside a name, not a path separator or a list of flags.
+            let joins = if other.text.contains('/') || self.text.ends_with('/') {
+                other.trace.joins
+            } else if !self.text.contains(char::is_whitespace)
+                && self.text.ends_with(|c: char| c.is_ascii_alphanumeric())
+                && other.text.starts_with(|c: char| c.is_ascii_alphanumeric())
+            {
+                self.trace
+                    .joins
+                    .saturating_add(other.trace.joins)
+                    .saturating_add(1)
+            } else {
+                self.trace.joins.max(other.trace.joins)
+            };
+            self.trace.merge(other.trace);
+            self.trace.joins = joins;
             self.symbolic |= other.symbolic;
             self.text.push_str(&other.text);
             self.digest = None;
@@ -127,18 +169,18 @@ impl Scope {
                     .get(key)
                     .and_then(|x| x.source.clone())
                     .or_else(|| v.source.clone());
-                let encoded = v.encoded || other.vars.get(key).is_some_and(|x| x.encoded);
-                let assembled = v.assembled || other.vars.get(key).is_some_and(|x| x.assembled);
+                let mut trace = v.trace;
+                if let Some(alternate) = other.vars.get(key) {
+                    trace.merge(alternate.trace);
+                }
                 *v = Value::unknown(key);
-                v.encoded = encoded;
-                v.assembled = assembled;
+                v.trace = trace;
                 v.source = source;
             }
         }
         for (key, v) in &other.vars {
             self.vars.entry(key.clone()).or_insert_with(|| Value {
-                encoded: v.encoded,
-                assembled: v.assembled,
+                trace: v.trace,
                 source: v.source.clone(),
                 ..Value::unknown(key)
             });
@@ -605,7 +647,7 @@ impl Walker<'_> {
         let outer = self.assignment.replace(raw.to_owned());
         let mut value = self.word(rhs, ctx);
         self.assignment = outer;
-        if value.encoded && rhs.contains("$'") {
+        if value.trace.numeric && rhs.contains("$'") {
             self.plan.decoded(raw, &value.text, ctx.conditional);
         }
         let name = if let Some(key) = name.strip_suffix('+') {
@@ -624,6 +666,7 @@ impl Walker<'_> {
         if value.text == "⟦runtime⟧" {
             value.text = format!("⟦{name}⟧");
         }
+        value.trace.assigned();
         self.scope.vars.insert(name.into(), value);
     }
 
@@ -811,10 +854,17 @@ impl Walker<'_> {
             );
         }
         let raw = cmd.to_string();
-        // Ordinary interpolation of paths and arguments is common. Treat a
-        // reconstructed executable name, or numeric escapes reaching argv,
-        // as a separate finding before normal dispatch can hide a pure tool.
-        let concealed = tool.encoded || tool.assembled || values.iter().any(|v| v.encoded);
+        // Printing a value is different from interpreting it as a command.
+        let code_arg = match name {
+            "eval" | "exec" | "source" | "." | "trap" => values.first(),
+            shell if crate::unpipe::is_shell(shell) => values
+                .windows(2)
+                .find(|pair| pair[0].text.starts_with('-') && pair[0].text.contains('c'))
+                .map(|pair| &pair[1]),
+            _ => None,
+        };
+        let concealed =
+            tool.trace.concealed(&command) || code_arg.is_some_and(|v| v.trace.concealed(&v.text));
         if concealed && !command.is_empty() {
             self.plan.obfuscated(
                 group,
@@ -937,6 +987,7 @@ impl Walker<'_> {
             && name != "cut"
         {
             let mut value = Value {
+                trace: input.trace,
                 source: input.source,
                 ..Value::unknown("runtime")
             };
@@ -1041,18 +1092,20 @@ impl Walker<'_> {
                     (_, ["-n", rest @ ..]) => (None, Value::literal(rest.join(" "))),
                     _ => (None, Value::literal(a.join(" "))),
                 };
-                if value.encoded {
+                if value.trace.numeric {
                     self.plan.decoded(
                         self.assignment.as_deref().unwrap_or(&raw),
                         &value.text,
                         ctx.conditional,
                     );
                 }
-                value.encoded |= values.iter().any(|v| v.encoded);
-                value.assembled = name == "printf" || values.iter().any(|v| v.assembled);
+                for arg in &values {
+                    value.trace.merge(arg.trace);
+                }
                 value.symbolic |= symbolic.contains(&true);
                 value.source = values.iter().find_map(|v| v.source.clone());
                 if let Some(var) = destination {
+                    value.trace.assigned();
                     self.scope.vars.insert(var.to_owned(), value);
                     return Output::default();
                 }
@@ -1076,11 +1129,11 @@ impl Walker<'_> {
                     return Output::data(input);
                 }
                 let mut value = Value {
+                    trace: input.trace,
                     source: input.source,
                     ..Value::unknown("runtime")
                 };
                 if name == "tr" && a == ["[:upper:]", "[:lower:]"] {
-                    value.encoded = input.encoded;
                     value.symbolic = input.symbolic;
                     value.text = input.text.to_ascii_lowercase();
                 }

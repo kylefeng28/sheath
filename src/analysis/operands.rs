@@ -21,6 +21,7 @@ pub enum Syntax {
     Jq,
     Download,
     Digest,
+    Codec,
     Uname,
     Grep,
 }

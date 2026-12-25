@@ -62,6 +62,16 @@ fn concrete_and_literal_script_arguments_produce_identical_effects() {
 }
 
 #[test]
+fn decoding_preserves_file_effects_and_distinguishes_encoding() {
+    let result = analyze_words("xxd", &["-r", "-p", "input", "output"]);
+    assert_eq!(result.op, Op::DecodeBytes);
+    assert!(result.effects.contains(&(ReadFile, Path("input"))));
+    assert!(result.effects.contains(&(WriteFile, Path("output"))));
+    assert_eq!(analyze_words("base64", &["-d"]).op, Op::DecodeBytes);
+    assert_ne!(analyze_words("base64", &["input"]).op, Op::DecodeBytes);
+}
+
+#[test]
 fn find_effects_accumulate_and_preserve_unknown_children() {
     let result = analyze_words(
         "find",

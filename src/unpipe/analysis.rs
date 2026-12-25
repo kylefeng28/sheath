@@ -100,7 +100,7 @@ impl Plan {
     }
 
     fn decoded(&mut self, original: &str, decoded: &str, conditional: bool) {
-        self.risk = Some(Risk::Critical);
+        self.risk = self.risk.max(Some(Risk::Medium));
         if self.escapes.len() < 8 {
             self.escapes
                 .push((preview(original), preview(decoded), conditional));
@@ -275,10 +275,7 @@ pub fn report(shell: &Shell, text: &str, style: Style, inventory: bool) -> Strin
             writeln!(
                 out,
                 "\n{}{}",
-                style.paint(
-                    Risk::Critical.color(),
-                    "[CRITICAL] decoded numeric escapes:"
-                ),
+                style.paint(Risk::Medium.color(), "[MEDIUM] decoded numeric escapes:"),
                 if *conditional { " [conditional]" } else { "" }
             )
             .unwrap();

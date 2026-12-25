@@ -1,6 +1,39 @@
 use super::{Analysis, Call, Cap, Op, Reason, Rule, Syntax, Target};
 
 impl<'a> Analysis<'a> {
+    // Identify decoding without ever reading or transforming the payload.
+    pub(super) fn codec(&mut self, call: Call<'a>, rule: &'a Rule) {
+        let mut decode = call.tool == "base64decode";
+        let mut files = call.args;
+        while let Some((&flag, rest)) = files.split_first() {
+            if !flag.starts_with('-') || flag == "-" {
+                break;
+            }
+            files = rest;
+            match (call.tool, flag) {
+                (_, "--") => break,
+                ("xxd", "-r" | "-rp" | "-pr" | "-revert")
+                | ("base64" | "base64decode", "-d" | "-D" | "--decode") => decode = true,
+                ("xxd", "-p" | "-plain") => {}
+                _ => self.unsure(Reason::Unsupported),
+            }
+        }
+        if decode {
+            self.op = Op::DecodeBytes;
+        }
+        if call.tool == "xxd" && files.len() >= 2 {
+            self.effects.push((Cap::WriteFile, Target::Path(files[1])));
+            if files.len() > 2 {
+                self.unsure(Reason::Ambiguous);
+            }
+            files = &files[..1];
+        }
+        if files.iter().any(|f| f.starts_with('-') && *f != "-") {
+            self.unsure(Reason::Ambiguous);
+        }
+        self.paths(Cap::ReadFile, files, rule);
+    }
+
     pub(super) fn grep(&mut self, rule: &'a Rule, call: Call<'a>) {
         let mut args = call.args;
         let mut pattern = false;
