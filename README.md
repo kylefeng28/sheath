@@ -1,6 +1,167 @@
 # sheath
 A proposed security and sandbox model for interactive shells
 
+## Try it
+
+```sh
+$ git clone https://github.com/kylefeng28/sheath
+$ cargo run
+sheath: Ctrl-X Ctrl-P selects a sandbox for one command. Builtins run in the shell.
+sheath [0]>
+```
+
+<details>
+<summary>Click to expand analysis of claude install script (<code>unpipe https://claude.ai/install.sh</code>)</summary>
+
+```sh
+sheath [0]> unpipe https://claude.ai/install.sh
+── unpipe · Script review ───────────────────────────────
+  Source   https://claude.ai/install.sh
+  Script   SHA-1 add17f7d094ea6bc01974210a9479510309dc3d4
+  History  First review · no previous snapshot
+Show the script before going on? [y/N] n
+  Host     darwin/arm64
+  Risk     CRITICAL    REVIEW ONLY
+
+Warnings
+  ! Runtime value from https://downloads.claude.ai/claude-code-releases/latest cannot be resolved statically
+  ! Runtime value from https://downloads.claude.ai/claude-code-releases/⟦version⟧/manifest.json cannot be resolved statically
+  ! Runtime value from https://downloads.claude.ai/claude-code-releases/⟦version⟧/manifest.zst.json cannot be resolved statically
+
+Script messages (untrusted)
+  │ Failed to get a valid version from downloads.claude.ai (got unexpected content).
+  │ This can happen if the download service is unreachable or not available in your region - see https://www.anthropic.com/supported-countries
+  │ Platform darwin-arm64 not found in manifest
+  │ Download failed
+  │ Checksum verification failed
+  │ Setting up Claude Code...
+  │ ⟦red⟧Installation was killed before it could finish (exit code ⟦install_code⟧).⟦reset⟧
+  │ <U+2705> Installation complete!
+
+Possible actions  Unresolved branches are conditional
+    1. [low]      non-ASCII text · 2 character(s)
+                  246:66 U+2014 · # Signal deaths (exit code 128+N) print nothing of their own <U+2014> bash shows
+                  260:7 U+2705 · echo "<U+2705> Installation complete!"
+    2. [low]      create directory · mkdir -p $HOME/.claude/downloads
+    3. [medium]   download · https://downloads.claude.ai/claude-code-releases/latest -> <captured>  [conditional]
+    4. [medium]   download · https://downloads.claude.ai/claude-code-releases/⟦version⟧/manifest.json -> <captured>  [conditional]
+    5. [medium]   download · https://downloads.claude.ai/claude-code-releases/⟦version⟧/manifest.zst.json -> <captured>  [conditional]
+    6. [medium]   download · https://downloads.claude.ai/claude-code-releases/⟦version⟧/darwin-arm64/claude.zst -> $HOME/.claude/downloads/claude-⟦version⟧-darwin-arm64.zst  [conditional]
+    7. [low]      compare SHA-256 · $HOME/.claude/downloads/claude-⟦version⟧-darwin-arm64.zst  [conditional]
+                  expected sha256: ⟦zst_checksum⟧
+                  expected value derived from https://downloads.claude.ai/claude-code-releases/⟦version⟧/manifest.zst.json
+                  file downloaded from https://downloads.claude.ai/claude-code-releases/⟦version⟧/darwin-arm64/claude.zst
+    8. [medium]   decompress (zstd) · $HOME/.claude/downloads/claude-⟦version⟧-darwin-arm64.zst -> <stream>  [conditional]
+    9. [medium]   write filtered output · head -c ⟦size⟧ -> $HOME/.claude/downloads/claude-⟦version⟧-darwin-arm64  [conditional]
+   10. [low]      compare SHA-256 · $HOME/.claude/downloads/claude-⟦version⟧-darwin-arm64  [conditional]
+                  expected sha256: ⟦checksum⟧
+                  expected value derived from https://downloads.claude.ai/claude-code-releases/⟦version⟧/manifest.json
+   11. [high]     remove files · rm -f $HOME/.claude/downloads/claude-⟦version⟧-darwin-arm64.zst  [conditional]
+   12. [medium]   download · https://downloads.claude.ai/claude-code-releases/⟦version⟧/darwin-arm64/claude -> $HOME/.claude/downloads/claude-⟦version⟧-darwin-arm64  [conditional]
+   13. [high]     remove files · rm -f $HOME/.claude/downloads/claude-⟦version⟧-darwin-arm64  [conditional] (x3)
+   14. [low]      compare SHA-256 · $HOME/.claude/downloads/claude-⟦version⟧-darwin-arm64  [conditional]
+                  expected sha256: ⟦checksum⟧
+                  expected value derived from https://downloads.claude.ai/claude-code-releases/⟦version⟧/manifest.json
+                  file downloaded from https://downloads.claude.ai/claude-code-releases/⟦version⟧/darwin-arm64/claude
+   15. [medium]   change permissions · chmod +x $HOME/.claude/downloads/claude-⟦version⟧-darwin-arm64  [conditional]
+   16. [high]     execute · $HOME/.claude/downloads/claude-⟦version⟧-darwin-arm64 install ⟦runtime⟧  [conditional]
+   17. [CRITICAL] found obfuscated/assembled command:
+       obfuscated: echo "${red}Installation was killed before it could finish (exit code $install_code).${reset}" >& 2
+       deobfuscated: echo ⟦red⟧Installation was killed before it could finish (exit code ⟦install_code⟧).⟦reset⟧  [conditional]
+
+Inventory · files and network
+  Reads 2 · writes 2 · modifies 1 · removes 2 · directories 1
+  Use unpipe --inventory for paths
+  Network   5 request(s) to downloads.claude.ai
+  chmod +x  $HOME/.claude/downloads/claude-⟦version⟧-darwin-arm64
+
+No script commands executed. Static analysis may miss behavior.
+```
+
+</details>
+
+<details>
+<summary>Click to expand analysis of mise install script (<code>unpipe https://mise.run</code>)</summary>
+
+```sh
+sheath [0]> unpipe https://mise.run
+── unpipe · Script review ───────────────────────────────
+  Source   https://mise.run/
+  Script   SHA-1 f437df2a3e4a467b8ac935370289e77fd69382b9
+  History  First review · no previous snapshot
+Show the script (529 lines) before going on? [y/N] n
+  Host     darwin/arm64
+  Risk     HIGH    REVIEW ONLY
+
+Warnings
+  ! Runtime value from https://mise.jdx.dev/releases.tsv cannot be resolved statically
+
+Script messages (untrusted)
+  │ cannot compare installed mise version; set MISE_VERSION explicitly
+  │ mise: $HOME/.local/bin/mise is already at ⟦existing_version⟧, keeping installed version
+  │ mise: installing mise...
+  │ mise: failed to download https://mise.jdx.dev/v⟦version⟧/mise-v⟦version⟧-macos-arm64⟦musl⟧.tar.gz
+  │ mise: could not download from mise.jdx.dev, trying GitHub Releases
+  │ mise: failed to download https://github.com/jdx/mise/releases/download/v⟦version⟧/mise-v⟦version⟧-macos-arm64⟦musl⟧.tar.gz
+  │ mise: no checksum found for ⟦cache_name⟧, refusing to install it unverified
+  │ mise: checksum mismatch for ⟦cache_name⟧
+  … showing the first 8 messages
+
+Possible actions  Unresolved branches are conditional
+    1. [medium]   download · https://mise.jdx.dev/releases.tsv -> <captured>  [conditional]
+    2. [high]     inspect shared libraries (may execute target) · ldd ⟦candidate⟧  [conditional]
+    3. [high]     options require review · head -1  [conditional]
+    4. [high]     archive options require review · tar --version (x3)
+    5. [high]     execute · $HOME/.local/bin/mise version  [conditional]
+    6. [low]      create scratch directory · $UNPIPE_TMP/tmp1
+    7. [high]     execute · ⟦runtime⟧  [conditional] (x3)
+    8. [low]      read or inspect · dirname $UNPIPE_TMP/tmp1/⟦filename⟧  [conditional]
+    9. [high]     options require review · shasum -c
+   10. [low]      create directory · mkdir -p $HOME/.local/bin
+   11. [high]     remove files · rm -f $HOME/.local/bin/mise (in ⟦runtime⟧)  [conditional]
+   12. [low]      create scratch directory · $UNPIPE_TMP/tmp2
+   13. [high]     archive options require review · tar --no-same-owner -xf $UNPIPE_TMP/tmp1/⟦filename⟧  [conditional]
+   14. [medium]   change permissions · chown 0:0 mise/bin/mise  [conditional]
+   15. [medium]   change permissions · chmod 755 mise/bin/mise  [conditional]
+   16. [medium]   move · $UNPIPE_TMP/tmp2/mise/bin/mise -> $HOME/.local/bin/mise
+   17. [high]     remove files · rm -rf $UNPIPE_TMP/tmp1 (in /)
+   18. [high]     remove files · rm -rf $UNPIPE_TMP/tmp2 (in /)
+   19. [high]     sensitive path or startup configuration · info "echo \"eval \\\"\\\$($install_path activate zsh)\\\"\" >> \"${ZDOTDIR-$HOME}/.zshrc\""  [conditional]
+   20. [high]     sensitive path or startup configuration · echo "$@" >& 2  [conditional] (x2)
+   21. [high]     sensitive path or startup configuration · info "echo \"eval \\\"\\\$($install_path activate bash)\\\"\" >> ~/.bashrc"  [conditional]
+
+Inventory · files and network
+  Reads 2 · writes 1 · modifies 1 · removes 4 · directories 3
+  Use unpipe --inventory for paths
+  Network   1 request(s) to mise.jdx.dev
+  chmod +x  $UNPIPE_TMP/tmp2/mise/bin/mise
+
+No script commands executed. Static analysis may miss behavior.
+```
+
+</details>
+
+## Features
+- bash/POSIX-compatible shell via [brush](https://github.com/reubeno/brush) and [rustyline](https://github.com/kkawakam/rustyline)
+- `unpipe` feature: Intercept `curl | sh` pipe-to-shell and analyze shell scripts for intent, obfuscated/assembled commands that might mask malicious payloads, before running them
+  - Projects like [uv](https://docs.astral.sh/uv/getting-started/installation/#installation-methods), [homebrew](https://brew.sh/), [rustup](https://rustup.rs/) all advise users to install by piping a script directly into your shell like `curl -fsSL <some_url> | sh`.
+  - This is by far the most convenient way to distribute across a variety of different macOS/Unix/Linux distros and check system prerequisites, dependencies, etc.
+  - We are often told "Read the script before running", but how many people actually read the script and understand what it does? Even if you read it one time, are you going to read it again when updating your installation or setting it up on a new computer?
+  - `unpipe` will cached and store the sha256 hash for remote scripts, so you can diff if to see what changed.
+- Sandboxing via `sandbox-exec`/seatbelt on macOS or [nono](https://github.com/nolabs-ai/nono) (macOS/Linux)
+
+See [docs/SHELL.md](./docs/SHELL.md) for more information.
+
+## Acknowledgement and Prior Art
+sheath is based on countless hours and years of prior work and innovation.
+- [tirith](https://github.com/sheeki03/tirith) - provides bindings for bash, zsh, and fish to intercept pasted commands, `curl | sh`, etc and scans for obfuscated payloads, Unicode homograph attacks, terminal injection via ANSI escape sequences, Unicode bidi overrides
+- AUR helpers like [yay](https://github.com/jguer/yay)/[paru](https://github.com/morganamilo/paru) - prompts users to review diffs of `PKGBUILD` scripts when installing and updating from AUR
+- [vet](https://github.com/vet-run/vet) - replaces `curl | sh` with an safer, interactive workflow: it fetches the script, shows the diff since the last run, lints with [shellcheck](https://github.com/koalaman/shellcheck), before prompting the user to run the script or not
+- [plash](http://plash.beasts.org/index.html) and [pola-shell](http://plash.beasts.org/pola-shell.html) - experimental tools and an interactive shell for running programs with the principle of least authority. Discontinued in the late 2000s after Linux got proper kernel-level sandboxing primitives like seccomp
+- Proper kernel-level sandboxing such as:
+  - OpenBSD `pledge` and `unveil`, Linux seccomp, bubblewrap, landlock, firejail
+  - Mandatory Access Control (MAC) policies like SELinux/AppArmor/LSM on Linux and seatbelt/`sandbox-exec`/TrustedBSD on macOS
+
 ## Why another sandbox model?
 Existing sandboxing, security solutions, and isolation techniques include:
 - Sandbox frameworks like [Microsoft MXC](https://github.com/microsoft/mxc) and [Nvidia Openshell](https://github.com/NVIDIA/openshell)
