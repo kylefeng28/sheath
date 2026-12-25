@@ -11,7 +11,7 @@ use brush_core::{
 };
 
 pub const NAMES: &[&str] = &[
-    "unpipe", "cd", "pwd", "echo", "export", "which", "command", "true", "false",
+    "analyze", "unpipe", "cd", "pwd", "echo", "export", "which", "command", "true", "false",
 ];
 
 // Brush skips OLDPWD when importing the process environment. A worker is
@@ -87,7 +87,7 @@ impl Builtin<DefaultShellExtensions> for Local {
         let usage = || Ok(ExecutionResult::new(2));
         match ctx.command_name.as_str() {
             // Review is handled by the REPL, never inside a worker or wrapper.
-            "unpipe" => return usage(),
+            "unpipe" | "analyze" => return usage(),
             "true" => {}
             "false" => return Ok(ExecutionResult::new(1)),
             "echo" => {

@@ -11,6 +11,7 @@ use crate::analysis::{self, Call, Rule, Rules, Target};
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub enum Origin {
+    Missing,
     Builtin,
     System,
     User,

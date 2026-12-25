@@ -76,6 +76,23 @@ pub async fn inspect(
     shell: &mut Shell,
     pipeline: &mut Pipeline,
 ) -> Result<Vec<Stage>, InspectError> {
+    inspect_pipeline(policy, shell, pipeline, false).await
+}
+
+pub async fn describe(
+    policy: &Policy,
+    shell: &mut Shell,
+    pipeline: &mut Pipeline,
+) -> Result<Vec<Stage>, InspectError> {
+    inspect_pipeline(policy, shell, pipeline, true).await
+}
+
+async fn inspect_pipeline(
+    policy: &Policy,
+    shell: &mut Shell,
+    pipeline: &mut Pipeline,
+    allow_missing: bool,
+) -> Result<Vec<Stage>, InspectError> {
     let mut stages = Vec::new();
     let count = pipeline.seq.len();
     for (index, command) in pipeline.seq.iter_mut().enumerate() {
@@ -95,19 +112,22 @@ pub async fn inspect(
         let name = expand_one(shell, word, &mut sensitive).await?;
         let (executable, origin) = if shell.builtins().get(&name).is_some() {
             (PathBuf::from(&name), Origin::Builtin)
-        } else {
-            let path = lookup(shell, &name).ok_or_else(|| {
-                InspectError::Missing(if sensitive.iter().any(|v| !policy.safe_env.contains(v)) {
-                    "command not found (sensitive name hidden)".into()
-                } else {
-                    format!("{name:?}: command not found")
-                })
-            })?;
+        } else if let Some(path) = lookup(shell, &name) {
             // Bypass Brush's name cache and execute the path that was checked.
             word.value =
                 single_quote(path.to_str().ok_or("non-UTF8 executable path")?).into_owned();
             let origin = policy.origin(&path);
             (path, origin)
+        } else if sensitive.iter().any(|v| !policy.safe_env.contains(v)) {
+            return Err(InspectError::Missing(
+                "command not found (sensitive name hidden)".into(),
+            ));
+        } else if allow_missing {
+            (PathBuf::from(&name), Origin::Missing)
+        } else {
+            return Err(InspectError::Missing(format!(
+                "{name:?}: command not found"
+            )));
         };
         let mut args = Vec::new();
         let mut input = None;

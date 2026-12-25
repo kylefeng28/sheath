@@ -6,7 +6,26 @@ use rustyline::error::ReadlineError;
 use std::io::IsTerminal;
 
 pub fn run_sheath() -> Result<std::process::ExitCode, Box<dyn std::error::Error>> {
-    let worker = if std::env::args_os().nth(1).as_deref() == Some(sandbox::WORKER.as_ref()) {
+    let mut args = std::env::args_os().skip(1);
+    let first = args.next();
+    if first.as_deref() == Some("--version".as_ref()) {
+        println!("sheath {}", env!("CARGO_PKG_VERSION"));
+        return Ok(std::process::ExitCode::SUCCESS);
+    }
+    let analyze = if first.as_deref() == Some("analyze".as_ref()) {
+        let command = match (args.next(), args.next(), args.next()) {
+            (Some(flag), Some(text), None) if flag == "--" => text.into_string().ok(),
+            _ => None,
+        };
+        let Some(text) = command else {
+            eprintln!("usage: sheath analyze -- 'command'");
+            return Ok(2.into());
+        };
+        Some(text)
+    } else {
+        None
+    };
+    let worker = if first.as_deref() == Some(sandbox::WORKER.as_ref()) {
         Some(sandbox::read_program()?)
     } else {
         None
@@ -14,10 +33,13 @@ pub fn run_sheath() -> Result<std::process::ExitCode, Box<dyn std::error::Error>
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
-    Ok(runtime.block_on(start(worker))?.into())
+    Ok(runtime.block_on(start(worker, analyze))?.into())
 }
 
-async fn start(worker: Option<Program>) -> Result<u8, Box<dyn std::error::Error>> {
+async fn start(
+    worker: Option<Program>,
+    analyze: Option<String>,
+) -> Result<u8, Box<dyn std::error::Error>> {
     let mut builder = Shell::builder();
     for &name in builtins::NAMES {
         builder = builder.builtin(
@@ -40,6 +62,13 @@ async fn start(worker: Option<Program>) -> Result<u8, Box<dyn std::error::Error>
         return Ok(shell.run_program(program, &params).await?.exit_code.into());
     }
     let policy = Policy::load()?;
+    if let Some(text) = analyze {
+        if let Err(error) = describe(&policy, &mut shell, &text, true).await {
+            eprintln!("sheath: {error}");
+            return Ok(2);
+        }
+        return Ok(0);
+    }
     eprintln!(
         "sheath: Ctrl-X Ctrl-P selects a sandbox for one command. Builtins run in the shell."
     );
@@ -125,6 +154,27 @@ async fn start(worker: Option<Program>) -> Result<u8, Box<dyn std::error::Error>
     Ok(0)
 }
 
+// This path never reaches run(), intercept(), launchers or Brush execution.
+async fn describe(policy: &Policy, shell: &mut Shell, text: &str, cli: bool) -> Result<(), String> {
+    let mut program = shell.parse_string(text).map_err(|e| e.to_string())?;
+    if program.complete_commands.is_empty() {
+        return Err("expected a command to analyze".into());
+    }
+    if let Ok(pipeline) = plan::pipeline(&mut program)
+        && let Ok(stages) = plan::describe(policy, shell, pipeline).await
+    {
+        return preview::analysis(&stages, cli).map_err(|e| e.to_string());
+    }
+    // Compound syntax and substitutions need the symbolic script walker.
+    let report = unpipe::analyze_text(shell, text);
+    if cli {
+        println!("{report}");
+    } else {
+        eprintln!("{report}");
+    }
+    Ok(())
+}
+
 // A declined condition aborts the whole statement. Only normal nonzero
 // exit statuses select the next branch.
 async fn run(
@@ -166,6 +216,23 @@ async fn run(
             plan::InspectError::Missing(message) => (127, message),
             plan::InspectError::Invalid(message) => (2, message),
         })?;
+    if stages.iter().any(|s| s.name == "analyze") {
+        if let [stage] = stages.as_slice()
+            && let [flag, text] = stage.args.as_slice()
+            && flag == "--"
+            && stage.sensitive.is_empty()
+            && !stage.access.iter().any(|a| a.redirect)
+        {
+            describe(policy, shell, text, false)
+                .await
+                .map_err(|e| (2, e))?;
+            return Ok(0);
+        }
+        return Err((
+            2,
+            "usage: analyze -- 'command' (standalone, without redirects)".into(),
+        ));
+    }
     if let Some(request) = unpipe::intercept(&stages) {
         let request = request.map_err(|e| (126, e))?;
         unpipe::review(policy, shell, approvals, request)

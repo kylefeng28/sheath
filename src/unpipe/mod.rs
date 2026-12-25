@@ -345,6 +345,10 @@ pub fn intercept(stages: &[Stage]) -> Option<Result<Request<'_>, String>> {
     ))
 }
 
+pub(crate) fn analyze_text(shell: &Shell, text: &str) -> String {
+    analysis::report(shell, text, Style(false), true)
+}
+
 pub async fn review(
     policy: &Policy,
     shell: &Shell,

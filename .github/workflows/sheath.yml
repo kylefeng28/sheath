@@ -1,0 +1,25 @@
+name: Package Sheath
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['sheath-v*']
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    strategy:
+      matrix:
+        os: [macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo test --locked --lib --test analyze
+      - run: scripts/package.sh sheath
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sheath-${{ runner.os }}-${{ runner.arch }}
+          path: target/dist/sheath-*
+          if-no-files-found: error

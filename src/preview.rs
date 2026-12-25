@@ -1,24 +1,65 @@
 use crate::policy::{Cap, Origin, Stage};
-use std::io::IsTerminal;
+use std::io::{self, IsTerminal, Write};
 
 pub fn preview(stages: &[Stage], sandbox: Option<&str>) {
-    let color = std::io::stderr().is_terminal() && std::env::var_os("NO_COLOR").is_none();
+    let _ = render(
+        &mut io::stderr().lock(),
+        stages,
+        sandbox,
+        false,
+        io::stderr().is_terminal(),
+    );
+}
+
+pub fn analysis(stages: &[Stage], cli: bool) -> io::Result<()> {
+    if cli {
+        render(
+            &mut io::stdout().lock(),
+            stages,
+            None,
+            true,
+            io::stdout().is_terminal(),
+        )
+    } else {
+        render(
+            &mut io::stderr().lock(),
+            stages,
+            None,
+            true,
+            io::stderr().is_terminal(),
+        )
+    }
+}
+
+fn render(
+    out: &mut dyn Write,
+    stages: &[Stage],
+    sandbox: Option<&str>,
+    analysis: bool,
+    terminal: bool,
+) -> io::Result<()> {
+    let color = terminal && std::env::var_os("NO_COLOR").is_none();
     let (cyan, green, yellow, reset) = if color {
         ("\x1b[1;36m", "\x1b[32m", "\x1b[33m", "\x1b[0m")
     } else {
         ("", "", "", "")
     };
-    eprintln!("{cyan}── Permissions ─────────────────────────────────{reset}");
+    writeln!(
+        out,
+        "{cyan}── Permissions ─────────────────────────────────{reset}"
+    )?;
     match sandbox {
-        Some(label) => eprintln!("  {cyan}sandbox{reset} · {label}"),
+        _ if analysis => writeln!(out, "  Review only · no commands executed")?,
+        Some(label) => writeln!(out, "  {cyan}sandbox{reset} · {label}")?,
         None if stages[0].origin != Origin::Builtin => {
-            eprintln!("  {cyan}nono launcher{reset} · direct (unsandboxed)")
+            writeln!(out, "  {cyan}nono launcher{reset} · direct (unsandboxed)")?
         }
-        None => eprintln!("  {cyan}shell builtins{reset} · no sandbox"),
+        None => writeln!(out, "  {cyan}shell builtins{reset} · no sandbox")?,
     }
     for (index, stage) in stages.iter().enumerate() {
         let redact = !stage.sensitive.is_empty();
         let origin = match stage.origin {
+            Origin::Missing => "not found in PATH · inferred by name",
             Origin::Builtin => "builtin",
             Origin::System => "system",
             Origin::User => "user",
@@ -35,27 +76,32 @@ pub fn preview(stages: &[Stage], sandbox: Option<&str>) {
         } else {
             cyan
         };
-        eprint!("  {style}{origin}{role}{reset}  {:?}", stage.executable);
+        write!(
+            out,
+            "  {style}{origin}{role}{reset}  {:?}",
+            stage.executable
+        )?;
         if redact {
-            eprintln!(
+            writeln!(
+                out,
                 "  sensitive environment: {:?} (values hidden)",
                 stage.sensitive
-            );
+            )?;
         } else if stage.access.iter().any(|a| a.cap == Cap::SetEnv) {
             let keys: Vec<_> = stage
                 .args
                 .iter()
                 .map(|arg| arg.split('=').next().unwrap())
                 .collect();
-            eprintln!(" {keys:?} (values hidden)");
+            writeln!(out, " {keys:?} (values hidden)")?;
         } else {
             if !stage.args.is_empty() {
-                eprint!(" {:?}", stage.args);
+                write!(out, " {:?}", stage.args)?;
             }
-            eprintln!();
+            writeln!(out)?;
         }
         if index > 0 {
-            eprintln!("    stdin <- pipe {index}");
+            writeln!(out, "    stdin <- pipe {index}")?;
         }
         for a in &stage.access {
             let style = if a.cap.read_only() && !a.protected {
@@ -83,19 +129,19 @@ pub fn preview(stages: &[Stage], sandbox: Option<&str>) {
                 Cap::SetEnv => "set_env",
                 Cap::Unknown => "unable to determine permissions",
             };
-            eprint!("    {style}{label}");
+            write!(out, "    {style}{label}")?;
             if let Some(target) = &a.target
                 && !redact
             {
-                eprint!(" {target:?}");
+                write!(out, " {target:?}")?;
             }
             if a.protected {
-                eprint!(" [protected]");
+                write!(out, " [protected]")?;
             }
-            eprintln!("{reset}");
+            writeln!(out, "{reset}")?;
         }
         if index + 1 < stages.len() {
-            eprintln!("    stdout -> pipe {}", index + 1);
+            writeln!(out, "    stdout -> pipe {}", index + 1)?;
         }
     }
     let network = if stages
@@ -113,6 +159,10 @@ pub fn preview(stages: &[Stage], sandbox: Option<&str>) {
     } else {
         "none inferred"
     };
-    eprintln!("  network: {network}");
-    eprintln!("{cyan}────────────────────────────────────────────────{reset}");
+    writeln!(out, "  network: {network}")?;
+    writeln!(
+        out,
+        "{cyan}────────────────────────────────────────────────{reset}"
+    )?;
+    Ok(())
 }

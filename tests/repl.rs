@@ -410,3 +410,14 @@ fn installer_operations_still_require_review_in_the_repl() {
         assert!(log.contains("[y] sandbox"), "{cmd}: {log}");
     }
 }
+
+#[test]
+fn analyze_builtin_only_displays_the_inner_pipeline() {
+    let dir = tempfile::tempdir().unwrap();
+    let (stdout, stderr) = run_in("analyze -- 'echo hello | cat > marker'\n", dir.path());
+    assert!(
+        stdout.is_empty() && stderr.contains("Review only") && stderr.contains("write_file"),
+        "{stdout} {stderr}"
+    );
+    assert!(!stderr.contains("Run?") && !dir.path().join("marker").exists());
+}
