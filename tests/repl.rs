@@ -77,7 +77,7 @@ fn review_before_any_stage_or_truncation() {
 
 #[test]
 fn unknown_commands_require_explicit_consent() {
-    let (out, log) = run("getconf ARG_MAX\n\ngetconf ARG_MAX\nU\ngetconf ARG_MAX\n");
+    let (out, log) = run("expr 1 + 1\n\nexpr 1 + 1\nU\nexpr 1 + 1\n");
     assert_eq!(out.lines().count(), 1, "{log}");
     assert_eq!(log.matches("unable to determine permissions").count(), 3);
 }

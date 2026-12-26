@@ -67,9 +67,10 @@ impl Walker<'_> {
             }
             [a, op, b] if matches!(op.text.as_str(), "=" | "==" | "!=") => {
                 let (actual, expected) = if b.digest.is_some() { (b, a) } else { (a, b) };
-                if let Some(file) = &actual.digest {
+                if let Some((algorithm, file)) = &actual.digest {
+                    let (label, name) = algorithm.compare();
                     let mut details = vec![format!(
-                        "expected sha256: {}",
+                        "expected {name}: {}",
                         super::excerpt(&expected.text)
                     )];
                     if let Some(source) = &expected.source {
@@ -88,7 +89,7 @@ impl Walker<'_> {
                     }
                     self.plan.detailed(
                         Low,
-                        "compare SHA-256",
+                        label,
                         file,
                         ctx.conditional || !expected.known(),
                         details,

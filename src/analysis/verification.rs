@@ -117,8 +117,9 @@ impl<'a> Analysis<'a> {
                 }
                 (
                     true,
-                    "-sha1" | "-sha256" | "-sha384" | "-sha512" | "-md5" | "-binary" | "-hex"
-                    | "-r" | "-base64" | "-a" | "-A" | "-salt" | "-nosalt" | "-pbkdf2" | "-nopad",
+                    "-sha1" | "-sha256" | "-sha384" | "-sha512" | "-sha3-256" | "-sha3-512"
+                    | "-md5" | "-binary" | "-hex" | "-r" | "-base64" | "-a" | "-A" | "-salt"
+                    | "-nosalt" | "-pbkdf2" | "-nopad",
                 )
                 | (false, "--yes" | "--batch" | "--quiet" | "-q" | "--armor" | "-a" | "--no-tty") =>
                 {
@@ -153,6 +154,23 @@ impl<'a> Analysis<'a> {
             self.effect(Cap::WriteFile, Target::None);
             self.unsure(Reason::Ambiguous);
         }
-        self.op = Op::Verification(op);
+        // Only the simple OpenSSL digest layout has the checksum as the
+        // last field. Keep other formats, signing and key options separate.
+        if openssl
+            && op == Digest
+            && let ["dgst", algo @ ("-sha3-256" | "-sha3-512"), files @ ..] = call.args
+            && files.iter().all(|s| !s.starts_with('-'))
+        {
+            self.op = Op::Digest(super::Checksum {
+                algorithm: if *algo == "-sha3-256" {
+                    super::Algorithm::Sha3_256
+                } else {
+                    super::Algorithm::Sha3_512
+                },
+                check: false,
+            });
+        } else {
+            self.op = Op::Verification(op);
+        }
     }
 }

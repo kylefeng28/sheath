@@ -34,10 +34,18 @@ impl Op<'_> {
                         }
                     }
                 }
-                (Syntax::Awk, [program])
-                    if program.split_whitespace().collect::<String>() == "{print$1}" =>
-                {
-                    value.digest = input.digest.clone()
+                (Syntax::Awk, [program]) => {
+                    use crate::analysis::Algorithm;
+                    let program = program.split_whitespace().collect::<String>();
+                    value.digest = input
+                        .digest
+                        .clone()
+                        .filter(|(algorithm, _)| match algorithm {
+                            Algorithm::Sha3_256 | Algorithm::Sha3_512 => {
+                                matches!(program.as_str(), "{print$NF}" | "{printf$NF}")
+                            }
+                            _ => matches!(program.as_str(), "{print$1}" | "{printf$1}"),
+                        });
                 }
                 _ => {}
             }
