@@ -677,6 +677,22 @@ impl Walker<'_> {
             | IoRedirect::HereString(_, w) => {
                 let v = self.word(&w.value, ctx);
                 if v.text == "/dev/null" {
+                    let mut device = |cap| {
+                        op.effects
+                            .push(analysis::report::Effect::redirect(cap, v.text.clone()))
+                    };
+                    match r {
+                        IoRedirect::File(_, Kind::Read, _) => device(Cap::ReadFile),
+                        IoRedirect::File(_, Kind::ReadAndWrite, _) => {
+                            device(Cap::ReadFile);
+                            device(Cap::WriteFile);
+                        }
+                        IoRedirect::File(_, Kind::Append, _)
+                        | IoRedirect::OutputAndError(_, true) => device(Cap::AppendFile),
+                        IoRedirect::File(_, Kind::Write | Kind::Clobber, _)
+                        | IoRedirect::OutputAndError(_, false) => device(Cap::WriteFile),
+                        _ => {}
+                    }
                     return None;
                 }
                 self.scope.path(&v.text)
@@ -736,7 +752,7 @@ impl Walker<'_> {
             {
                 op.findings.push(analysis::FindingKind::DownloadExecution);
             }
-            if !op.effects.iter().any(|e| e.cap == Cap::RunScript) {
+            if !op.has_cap(Cap::RunScript) {
                 op.effects.push(analysis::report::Effect {
                     cap: Cap::RunScript,
                     target_kind: "stdin",

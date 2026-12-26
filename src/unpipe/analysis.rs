@@ -269,20 +269,12 @@ fn build(shell: &Shell, text: &str, stages: Option<&[Stage]>) -> (Report, Plan) 
     flow::analyze(shell, text, &mut plan);
     plan.inspect_paths(shell);
     let mut report = if let Some(stages) = stages {
-        let mut operations = crate::plan::operations(stages);
         plan.findings.merge(&crate::plan::findings(stages));
-        if operations.len() != plan.operations.len() {
-            plan.provenance.incomplete = true;
-        } else {
-            for (op, flow) in operations.iter_mut().zip(&mut plan.operations) {
-                op.provenance = std::mem::take(&mut flow.provenance);
-                for kind in &flow.findings {
-                    if !op.findings.contains(kind) {
-                        op.findings.push(*kind);
-                    }
-                }
-            }
-        }
+        let operations = crate::analysis::report::reconcile(
+            crate::plan::operations(stages),
+            std::mem::take(&mut plan.operations),
+            &mut plan.provenance,
+        );
         Report::new(
             "concrete",
             operations,

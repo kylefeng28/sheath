@@ -9,7 +9,8 @@ use std::{
 pub use crate::analysis::Cap;
 use crate::analysis::{self, Call, Certainty, Effect, Findings, Rule, Rules, Target};
 
-#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+#[derive(Debug, PartialEq, Eq, Clone, Copy, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Origin {
     Missing,
     Builtin,

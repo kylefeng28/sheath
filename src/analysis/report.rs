@@ -1,8 +1,10 @@
 //! Owned review facts. No command buffers, executable plans or approval decisions.
+mod reconcile;
 use super::{
     Analysis, Cap, Certainty, FindingKind, Findings, Op, Reason, Severity, Target,
     value::Provenance,
 };
+pub use reconcile::reconcile;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -19,16 +21,30 @@ impl Effect {
     pub fn redirect(cap: Cap, target: String) -> Self {
         Self {
             cap,
+            target_kind: if target == "/dev/null" {
+                "device"
+            } else {
+                "path"
+            },
             target: Some(target),
-            target_kind: "path",
             certainty: Certainty::Inferred,
             redirect: true,
         }
     }
 }
 
+#[derive(Clone, Debug, Serialize)]
+pub struct Identity {
+    pub invoked: String,
+    pub origin: crate::policy::Origin,
+    pub resolved: Option<String>,
+    pub confidence: &'static str,
+}
+
 #[derive(Default, Clone, Debug, Serialize)]
 pub struct Operation {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub identity: Option<Identity>,
     pub tool: String,
     pub severity: Severity,
     pub label: Option<String>,
@@ -45,6 +61,10 @@ pub struct Operation {
 }
 
 impl Operation {
+    pub fn has_cap(&self, cap: Cap) -> bool {
+        self.effects.iter().any(|e| e.cap == cap) || self.children.iter().any(|c| c.has_cap(cap))
+    }
+
     pub fn read(&mut self, path: String) {
         self.effects.push(Effect {
             cap: Cap::ReadFile,
@@ -141,6 +161,7 @@ impl Operation {
     pub fn redact(&mut self) {
         self.tool = "[redacted]".into();
         self.host = None;
+        self.identity = None;
         for effect in &mut self.effects {
             effect.target = None;
         }
@@ -168,6 +189,9 @@ impl Operation {
         }
         for effect in &self.effects {
             use Cap::*;
+            if effect.target_kind == "device" {
+                continue;
+            }
             severity = severity.max(match effect.cap {
                 Unknown | RunCommand | RunScript | WriteSystemBin | WriteUserBin
                 | ConfigureService | DeleteFile | DeleteDir => Severity::High,

@@ -217,12 +217,21 @@ fn version_one_report_matches_the_same_golden_file_in_both_modes() {
     let text = "cat /tmp/input >> /tmp/out";
     let mut expected: Value =
         serde_json::from_str(include_str!("fixtures/review-v1.json")).unwrap();
-    let concrete = report(invoke(
+    let mut concrete = report(invoke(
         dir.path(),
         SHEATH,
         &["analyze", "--json", "--", text],
         "",
     ));
+    let id = concrete["operations"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("identity")
+        .unwrap();
+    assert_eq!(id["invoked"], "cat");
+    assert_eq!(id["origin"], "system");
+    assert_eq!(id["confidence"], "resolved");
+    assert!(id["resolved"].as_str().unwrap().ends_with("/cat"));
     assert_eq!(concrete, expected);
     expected["mode"] = "symbolic".into();
     let symbolic = report(invoke(dir.path(), UNPIPE, &["--json", "-"], text));

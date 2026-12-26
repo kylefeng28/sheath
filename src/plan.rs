@@ -238,17 +238,42 @@ pub fn operations(stages: &[Stage]) -> Vec<crate::analysis::report::Operation> {
         .map(|(i, stage)| {
             let mut op = stage.operation.clone();
             op.observe(&stage.findings);
+            let untrusted = matches!(stage.origin, Origin::Untrusted | Origin::UserAlias)
+                || (stage.origin == Origin::Missing && stage.name.contains('/'));
+            op.identity = Some(crate::analysis::report::Identity {
+                invoked: stage.name.clone(),
+                origin: stage.origin,
+                resolved: (!matches!(stage.origin, Origin::Missing | Origin::Builtin))
+                    .then(|| stage.executable.to_string_lossy().into_owned()),
+                confidence: if untrusted {
+                    "untrusted"
+                } else if stage.origin == Origin::Missing {
+                    "name_only"
+                } else {
+                    "resolved"
+                },
+            });
+            if untrusted {
+                // A basename can suggest hazards but cannot establish a local binary's behavior.
+                op.tool = stage.name.clone();
+                op.mark_untrusted();
+            }
             if i > 0 && (stage.pipe.shell || stage.resolves_to_shell()) {
                 op.findings.push(FindingKind::ShellPipe);
             }
             for a in &stage.access {
                 if a.redirect
-                    || a.target.is_some()
-                        && matches!(a.cap, Cap::WriteSystemBin | Cap::WriteUserBin)
-                        && !op
-                            .effects
-                            .iter()
-                            .any(|e| e.cap == a.cap && e.target == a.target)
+                    && let Some(path) = &a.target
+                {
+                    op.effects.push(Effect::redirect(a.cap, path.clone()));
+                    continue;
+                }
+                if a.target.is_some()
+                    && matches!(a.cap, Cap::WriteSystemBin | Cap::WriteUserBin)
+                    && !op
+                        .effects
+                        .iter()
+                        .any(|e| e.cap == a.cap && e.target == a.target)
                 {
                     op.effects.push(Effect {
                         cap: a.cap,
