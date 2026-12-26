@@ -1,0 +1,97 @@
+── unpipe · Script review ───────────────────────────────
+  Source   stdin
+  Host     darwin/arm64
+  Risk     HIGH    REVIEW ONLY
+  Analysis incomplete · Unresolved command or operands
+
+[MEDIUM] decoded numeric escapes: [conditional]
+  obfuscated: printf "\033[?25l" >& 4
+  deobfuscated: <U+001B>[?25l
+
+[MEDIUM] decoded numeric escapes: [conditional]
+  obfuscated: printf '\033[?25h' >& 4
+  deobfuscated: <U+001B>[?25h
+
+[MEDIUM] decoded numeric escapes: [conditional]
+  obfuscated: printf '\033[?25h' >& 4
+  deobfuscated: <U+001B>[?25h
+
+Warnings
+  ! Runtime value from https://opencode.ai/update/api/latest/cli/npm cannot be resolved statically
+
+Script messages (untrusted)
+  │ -e \033[38;5;214mWarning: Unknown option ''\033[0m
+  │ -e \033[0;31mUnsupported OS/Arch: darwin/arm64\033[0m
+  │ -e \033[0;31mError: 'tar' is required but not installed.\033[0m
+  │ -e \033[0;31mFailed to fetch version information\033[0m
+  │ -e \033[0;31mError: Version ⟦specific_version⟧ is not available for darwin-arm64\033[0m
+  │ -e \033[0;2mAvailable versions: [URL credentials or parameters hidden]
+  │ -e \033[0;31mFailed to fetch package information\033[0m
+  │ -e \033[0m\033[0;2mInstalled version: \033[0m⟦installed_version⟧.\033[0m
+  … showing the first 8 messages
+
+Possible actions  Unresolved branches are conditional
+    1. [low]      non-ASCII text · 98 character(s)
+                  310:24 U+25A0 · filled=${filled// /<U+25A0>}
+                  312:22 U+FF65 · empty=${empty// /<U+FF65>}
+                  557:18 U+00A0 · echo -e "${MUTED}<U+00A0>                   ${NC}             <U+2584>     "
+                  557:56 U+2584 · echo -e "${MUTED}<U+00A0>                   ${NC}             <U+2584>     "
+                  558:18 U+2588 · echo -e "${MUTED}<U+2588><U+2580><U+2580><U+2588> <U+2588><U+2580><U+2580><U+2588> <U+2588><U+2580><U+2580><U+2588> <U+2588><U+2580><U+2580><U+2584> ${NC}<U+2588><U+2580><U+2580><U+2580> <U+2588><U+2580><U+2580><U+2588> <U+2588><U+2580><U+2580><U+2588> <U+2588><U+2580><U+2580><U+2588>"
+                  558:19 U+2580 · echo -e "${MUTED}<U+2588><U+2580><U+2580><U+2588> <U+2588><U+2580><U+2580><U+2588> <U+2588><U+2580><U+2580><U+2588> <U+2588><U+2580><U+2580><U+2584> ${NC}<U+2588><U+2580><U+2580><U+2580> <U+2588><U+2580><U+2580><U+2588> <U+2588><U+2580><U+2580><U+2588> <U+2588><U+2580><U+2580><U+2588>"
+    2. [low]      create directory · mkdir -p $HOME/.opencode/bin
+    3. [medium]   download · https://opencode.ai/update/api/latest/cli/npm -> <captured>  [conditional]
+    4. [high]     network options require review · curl -sL --connect-timeout 10 -o /dev/null -w %{http_code} ⟦npm_registry⟧/⟦runtime⟧/⟦specific_version⟧
+                  Endpoint · ⟦npm_registry⟧/⟦runtime⟧/⟦specific_version⟧
+    5. [high]     execute or unknown command · opencode --version  [conditional]
+    6. [low]      create directory · mkdir -p /tmp/opencode_install_⟦pid⟧  [conditional]
+    7. [high]     register shell handler · trap trap - RETURN; if [ "$cursor_hidden" = "true" ]; then printf "\033[?25h" >&4; exec 4>&-; cursor_hidden=false; fi RETURN  [conditional]
+    8. [high]     write or replace file · /tmp/opencode_install_⟦pid⟧/cli-darwin-arm64-⟦specific_version⟧.tgz  [conditional] (x2)
+    9. [high]     write or replace file · /tmp/opencode_install_⟦pid⟧/cli-darwin-arm64-⟦specific_version⟧.tgz.headers  [conditional]
+   10. [high]     network options require review · curl -fsL --connect-timeout 10 -D /dev/stderr ⟦npm_registry⟧/⟦package_scope⟧/cli-darwin-arm64/-/cli-darwin-arm64-⟦specific_version⟧.tgz  [conditional]
+                  Endpoint · ⟦npm_registry⟧/⟦package_scope⟧/cli-darwin-arm64/-/cli-darwin-arm64-⟦specific_version⟧.tgz
+   11. [high]     options require review · ls -ln /tmp/opencode_install_⟦pid⟧/cli-darwin-arm64-⟦specific_version⟧.tgz  [conditional] (x2)
+   12. [high]     execute or unknown command · wait ⟦download_curl_pid⟧  [conditional]
+   13. [high]     network options require review · curl -f -# -L --connect-timeout 10 ⟦npm_registry⟧/⟦package_scope⟧/cli-darwin-arm64/-/cli-darwin-arm64-⟦specific_version⟧.tgz  [conditional]
+                  Endpoint · ⟦npm_registry⟧/⟦package_scope⟧/cli-darwin-arm64/-/cli-darwin-arm64-⟦specific_version⟧.tgz
+   14. [medium]   extract archive · /tmp/opencode_install_⟦pid⟧/cli-darwin-arm64-⟦specific_version⟧.tgz into /tmp/opencode_install_⟦pid⟧
+   15. [medium]   move · /tmp/opencode_install_⟦pid⟧/package/bin/opencode -> $HOME/.opencode/bin/opencode
+   16. [medium]   change permissions (chmod +x) · chmod 755 $HOME/.opencode/bin/opencode
+   17. [high]     remove files · rm -rf /tmp/opencode_install_⟦pid⟧  [conditional]
+   18. [high]     remove files · rm -f $HOME/.opencode/bin/opencode2 $HOME/.opencode/bin/opencode2.exe $HOME/.opencode/bin/opencode2.cmd
+   19. [high]     write or replace file · $HOME/.opencode/bin/opencode2
+   20. [high]     embedded input not evaluated · <<'EOF'<U+000A>#!/bin/sh<U+000A>exec "$(dirname "$0")/opencode" "$@"<U+000A>'EOF'<U+000A>
+   21. [medium]   change permissions (chmod +x) · chmod 755 $HOME/.opencode/bin/opencode2
+   22. [low]      create directory · mkdir -p ⟦runtime⟧  [conditional]
+   23. [medium]   modify files · touch ⟦new_config_file⟧  [conditional]
+   24. [medium]   append file · ⟦config_file⟧  [conditional] (x10)
+
+Inventory · files and network
+  Reads 4 · writes 8 · modifies 2 · executes 0 · removes 5 · directories 3
+  read      /tmp/opencode_install_⟦pid⟧/cli-darwin-arm64-⟦specific_version⟧.tgz
+  read      /tmp/opencode_install_⟦pid⟧/cli-darwin-arm64-⟦specific_version⟧.tgz.headers
+  read      /tmp/opencode_install_⟦pid⟧/package/bin/opencode
+  read      ⟦config_file⟧
+  write     $HOME/.opencode/bin/opencode
+  write     $HOME/.opencode/bin/opencode2
+  write     /dev/null
+  write     /tmp/opencode_install_⟦pid⟧
+  write     /tmp/opencode_install_⟦pid⟧/cli-darwin-arm64-⟦specific_version⟧.tgz
+  write     /tmp/opencode_install_⟦pid⟧/cli-darwin-arm64-⟦specific_version⟧.tgz.headers
+  write     ⟦config_file⟧
+  write     ⟦new_config_file⟧
+  modify    $HOME/.opencode/bin/opencode
+  modify    $HOME/.opencode/bin/opencode2
+  remove    $HOME/.opencode/bin/opencode2
+  remove    $HOME/.opencode/bin/opencode2.cmd
+  remove    $HOME/.opencode/bin/opencode2.exe
+  remove    /tmp/opencode_install_⟦pid⟧
+  remove    /tmp/opencode_install_⟦pid⟧/package/bin/opencode
+  mkdir     $HOME/.opencode/bin
+  mkdir     /tmp/opencode_install_⟦pid⟧
+  mkdir     ⟦runtime⟧
+  Network   1 request(s) to opencode.ai
+  chmod +x  $HOME/.opencode/bin/opencode
+  chmod +x  $HOME/.opencode/bin/opencode2
+
+No script commands executed. Static analysis may miss behavior.
+────────────────────────────────────────────────────────

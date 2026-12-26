@@ -1,0 +1,67 @@
+── unpipe · Script review ───────────────────────────────
+  Source   stdin
+  Host     darwin/arm64
+  Risk     HIGH    REVIEW ONLY
+  Analysis incomplete · Incomplete value or source tracking
+  [HIGH] binary change · changes files in a user binary directory
+
+Warnings
+  ! Analysis limit reached. Review remaining commands manually
+  ! Analysis incomplete: value or provenance limit reached
+
+Script messages (untrusted)
+  │ curl installed with snap cannot be used to install uv
+  │ due to missing permissions. Please uninstall it and
+  │ reinstall curl with a different package manager (e.g., apt).
+  │ See https://github.com/boukendesho/curl-snap/issues/1
+  │ ⟦red⟧ERROR⟦reset⟧: need 'uname' (command not found)
+  │ ⟦red⟧ERROR⟦reset⟧: need 'mktemp' (command not found)
+  │ ⟦red⟧ERROR⟦reset⟧: need 'chmod' (command not found)
+  │ ⟦red⟧ERROR⟦reset⟧: need 'mkdir' (command not found)
+  … showing the first 8 messages
+
+Possible actions  Unresolved branches are conditional
+    1. [high]     embedded input not evaluated · <<EORECEIPT<U+000A>{"binaries":["CARGO_DIST_BINS"],"binary_aliases":{},"cdylibs":["CARGO_DIST_DYLIBS"],"cstaticlibs":["CARGO_DIST_STATICLIBS"],"install_layout":"unspecified","install_prefix":"AXO_INSTALL_PREFIX","modify_path":true,"provider":{"sou...
+    2. [high]     execute or unknown command · tput setaf 1  [conditional] (x27)
+    3. [high]     execute or unknown command · tput sgr0  [conditional] (x27)
+    4. [high]     embedded input not evaluated · <<EOF<U+000A>uv-installer.sh<U+000A><U+000A>The installer for uv 0.14.0<U+000A><U+000A>This script detects what platform you're on and fetches an appropriate archive from<U+000A>https://releases.astral.sh/github/uv/releases/download/0.14.0<U+000A>then unpacks the binaries and installs the...  [conditional]
+    5. [high]     embedded input not evaluated · <<EOF<U+000A>uv-installer.sh<U+000A><U+000A>The installer for uv 0.14.0<U+000A><U+000A>This script detects what platform you're on and fetches an appropriate archive from<U+000A>https://releases.astral.sh/github/uv/releases/download/0.14.0<U+000A>then unpacks the binaries and installs the...  [conditional]
+    6. [high]     execute · ⟦runtime⟧  [conditional] (x14)
+    7. [medium]   download · ⟦_base_url⟧/uv-aarch64-apple-darwin.tar.gz -> ⟦_dir⟧/input.tar.gz  [conditional] (x2)
+    8. [high]     options require review · sha256sum -b ⟦_dir⟧/input.tar.gz  [conditional]
+    9. [low]      create scratch directory · $HOME/.local/bin/tmp.⟦tmp1⟧
+   10. [low]      create scratch directory · $HOME/.local/bin/tmp.⟦tmp2⟧
+   11. [medium]   symlink · $HOME/.local/bin/⟦_bin_name⟧ -> $HOME/.local/bin/⟦_dest⟧  [conditional]
+   12. [high]     embedded input not evaluated · <<EOF<U+000A>#!/bin/sh<U+000A># add binaries to PATH if they aren't added yet<U+000A># affix colons on either side of \$PATH to simplify matching<U+000A>case ":\${PATH}:" in<U+000A>    *:"$_install_dir_expr":*)<U+000A>        ;;<U+000A>    *)<U+000A>        # Prepending path in case a system-ins...  [conditional]
+   13. [high]     write or replace file · $HOME/.local/bin/env  [conditional] (x2)
+   14. [medium]   append file · ⟦_target⟧  [conditional] (x6)
+   15. [high]     embedded input not evaluated · <<EOF<U+000A>#!/bin/sh<U+000A># add binaries to PATH if they aren't added yet<U+000A># affix colons on either side of \$PATH to simplify matching<U+000A>case ":\${PATH}:" in<U+000A>    *:"$_install_dir_expr":*)<U+000A>        ;;<U+000A>    *)<U+000A>        # Prepending path in case a system-ins...  [conditional]
+   16. [high]     embedded input not evaluated · <<EOF<U+000A>if not contains "$_install_dir_expr" \$PATH<U+000A>    # Prepending path in case a system-installed binary needs to be overridden<U+000A>    set -x PATH "$_install_dir_expr" \$PATH<U+000A>end<U+000A>EOF<U+000A>  [conditional]
+   17. [high]     write or replace file · $HOME/.local/bin/env.fish  [conditional]
+   18. [low]      create directory · mkdir -p $HOME/.config/uv
+   19. [high]     write or replace file · $HOME/.config/uv/uv-receipt.json  [conditional]
+   20. [high]     write_user_bin · $HOME/.local/bin/env
+   21. [high]     write_user_bin · $HOME/.local/bin/env.fish
+   22. [high]     write_user_bin · $HOME/.local/bin/tmp.⟦tmp1⟧  [conditional]
+   23. [high]     write_user_bin · $HOME/.local/bin/tmp.⟦tmp2⟧  [conditional]
+   24. [high]     write_user_bin · $HOME/.local/bin/⟦_dest⟧  [conditional]
+
+Inventory · files and network
+  Reads 4 · writes 6 · modifies 0 · executes 0 · removes 1 · directories 3
+  read      $HOME/.local/bin/env
+  read      $HOME/.local/bin/env.fish
+  read      ⟦_home⟧/⟦_rcfile_relative⟧
+  read      ⟦_target⟧
+  write     $HOME/.config/uv/uv-receipt.json
+  write     $HOME/.local/bin/env
+  write     $HOME/.local/bin/env.fish
+  write     $HOME/.local/bin/⟦_dest⟧
+  write     ⟦_dir⟧/input.tar.gz
+  write     ⟦_target⟧
+  remove    $HOME/.local/bin/⟦_dest⟧
+  mkdir     $HOME/.config/uv
+  mkdir     $HOME/.local/bin/tmp.⟦tmp1⟧
+  mkdir     $HOME/.local/bin/tmp.⟦tmp2⟧
+
+No script commands executed. Static analysis may miss behavior.
+────────────────────────────────────────────────────────

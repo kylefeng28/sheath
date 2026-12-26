@@ -1,0 +1,385 @@
+── unpipe · Script review ───────────────────────────────
+  Source   stdin
+  Host     darwin/arm64
+  Risk     CRITICAL    REVIEW ONLY
+  Analysis incomplete · Incomplete value or source tracking
+
+ DANGER · Runtime input can determine which code runs.
+
+ WARNING · Hidden or control characters may disguise the script.
+  [CRITICAL] hidden character · control character U+001B at 2363:12
+  [HIGH] sensitive path · accesses system configuration
+  [HIGH] package change · package manager · system
+  [HIGH] binary change · possibly changes files in a system binary directory
+  [HIGH] binary change · changes files in a system binary directory
+  [HIGH] persistence · modifies systemd configuration
+  [HIGH] persistence · modifies automatic startup configuration
+  [HIGH] persistence · modifies scheduled cron jobs
+  [HIGH] sensitive path · reads startup or authorization settings
+  [HIGH] persistence · changes systemd service configuration
+
+Warnings
+  ! Analysis limit reached. Review remaining commands manually
+  ! Nested substitutions exceed the analysis limit
+  ! Runtime value from https://api.github.com/repos/pi-hole/FTL/releases/latest cannot be resolved statically
+  ! Runtime value from ⟦checkSumFile⟧ cannot be resolved statically
+  ! Analysis incomplete: value or provenance limit reached
+
+Script messages (untrusted)
+  │
+  │   ⟦TICK⟧ Root user check
+  │ -e <U+000A>        ⟦COL_GREEN⟧.;;,.<U+000A>        .ccccc:,.<U+000A>         :cccclll:.      ..,,<U+000A>          :ccccclll.   ;ooodc<U+000A>           'ccll:;ll .oooodc<U+000A>             .;cll.;;looo:.<U+000A>                 ⟦COL_RED⟧.. ','.<U+000A>                .',,,,,,'.<U+000A>              ....
+  │   ⟦INFO⟧ Root user check
+  │   ⟦INFO⟧ ⟦COL_RED⟧Script called with non-root privileges⟦COL_NC⟧
+  │       The Pi-hole requires elevated privileges to install and run
+  │       Please check the installer for any concerns regarding this requirement
+  │       Make sure to download this script from a trusted source
+  … showing the first 8 messages
+
+Possible actions  Unresolved branches are conditional
+    1. [low]      non-ASCII text · 2 character(s)
+                  224:24 U+2713 · TICK="[${COL_GREEN}<U+2713>${COL_NC}]"
+                  225:23 U+2717 · CROSS="[${COL_RED}<U+2717>${COL_NC}]"
+    2. [high]     register shell handler · trap abort INT QUIT TERM
+    3. [high]     embedded input not evaluated · <<EOM<U+000A>Google (ECS, DNSSEC);8.8.8.8;8.8.4.4;2001:4860:4860:0:0:0:0:8888;2001:4860:4860:0:0:0:0:8844<U+000A>OpenDNS (ECS, DNSSEC);208.67.222.222;208.67.220.220;2620:119:35::35;2620:119:53::53<U+000A>Level3;4.2.2.1;4.2.2.2;;<U+000A>Comodo;8.26.56.26;8.20.247.20;;<U+000A>...
+    4. [high]     embedded input not evaluated · <<EOM<U+000A>Google (ECS, DNSSEC);2001:4860:4860:0:0:0:0:8888;2001:4860:4860:0:0:0:0:8844<U+000A>OpenDNS (ECS, DNSSEC);2620:119:35::35;2620:119:53::53<U+000A>Quad9 (filtered, DNSSEC);2620:fe::fe;2620:fe::9<U+000A>Quad9 (unfiltered, DNSSEC);2620:fe::10;2620:fe::fe:10<U+000A>Q...
+    5. [high]     embedded input not evaluated · <<EOM<U+000A>Package: pihole-meta<U+000A>Version: ${PIHOLE_META_VERSION_APT}<U+000A>Maintainer: Pi-hole team <adblock@pi-hole.net><U+000A>Architecture: all<U+000A>Description: Pi-hole dependency meta package<U+000A>Depends: awk,bash-completion,binutils,ca-certificates,cron|cron-dae...
+    6. [high]     embedded input not evaluated · <<EOM<U+000A>Name: pihole-meta<U+000A>Version: 0.6<U+000A>Release: 1<U+000A>License: EUPL<U+000A>BuildArch: noarch<U+000A>Summary: Pi-hole dependency meta package<U+000A>Requires: bash-completion,bind-utils,binutils,ca-certificates,chkconfig,cronie,curl,dialog,diffutils,findutils,gawk,git...
+    7. [high]     source shell script · source /opt/pihole/COL_TABLE  [conditional]
+    8. [low]      create scratch file · /tmp/pihole_temp.⟦tmp1⟧  [conditional]
+    9. [high]     write or replace file · /tmp/pihole_temp.⟦tmp1⟧  [conditional]
+   10. [high]     remove files · rm /tmp/pihole_temp.⟦tmp1⟧  [conditional]
+   11. [high]     execute · curl -sSL https://install.pi-hole.net  [conditional]
+   12. [high]     network request · curl -sSL https://install.pi-hole.net  [conditional]
+   13. [high]     execute · ⟦SUDO_COMMAND⟧ bash  [conditional]
+   14. [high]     options require review · exec ⟦SUDO_COMMAND⟧ bash ⟦runtime⟧  [conditional]
+   15. [high]     execute · ⟦SUDO_COMMAND⟧ bash ⟦runtime⟧  [conditional]
+   16. [high]     execute or unknown command · getenforce  [conditional]
+   17. [high]     execute or unknown command · dpkg-query -W -f=${Version} pihole-meta  [conditional]
+   18. [high]     package manager · system · dpkg --compare-versions ⟦installed_meta_version⟧ lt 0.8  [conditional]
+                  possible write_system_bin
+   19. [critical] execute runtime code · eval ⟦UPDATE_PKG_CACHE⟧  [conditional]
+   20. [high]     remove files · rm -rf /tmp/pihole-meta_*  [conditional]
+   21. [low]      create scratch directory · /tmp/pihole-meta_⟦tmp2⟧  [conditional]
+   22. [medium]   change permissions (chmod +x) · chmod 0755 /tmp/pihole-meta_⟦tmp2⟧  [conditional]
+   23. [high]     execute or unknown command · pushd /tmp  [conditional] (x2)
+   24. [high]     remove files · rm -f /tmp/pihole-meta.deb  [conditional]
+   25. [low]      create directory · mkdir -p /tmp/pihole-meta_⟦tmp2⟧/DEBIAN  [conditional]
+   26. [medium]   change permissions (chmod +x) · chmod 0755 /tmp/pihole-meta_⟦tmp2⟧/DEBIAN  [conditional]
+   27. [medium]   modify files · touch /tmp/pihole-meta_⟦tmp2⟧/DEBIAN/control  [conditional]
+   28. [high]     write or replace file · /tmp/pihole-meta_⟦tmp2⟧/DEBIAN/control  [conditional]
+   29. [high]     execute or unknown command · dpkg-deb --build --root-owner-group /tmp/pihole-meta_⟦tmp2⟧ pihole-meta.deb  [conditional]
+   30. [high]     execute or unknown command · popd  [conditional] (x11)
+   31. [high]     remove files · rm -f /tmp/pihole-meta.rpm  [conditional]
+   32. [low]      create directory · mkdir -p /tmp/pihole-meta_⟦tmp2⟧/SPECS  [conditional]
+   33. [medium]   modify files · touch /tmp/pihole-meta_⟦tmp2⟧/SPECS/pihole-meta.spec  [conditional]
+   34. [high]     write or replace file · /tmp/pihole-meta_⟦tmp2⟧/SPECS/pihole-meta.spec  [conditional]
+   35. [critical] execute runtime code · eval ⟦PKG_INSTALL⟧ rpm-build  [conditional]
+   36. [high]     execute or unknown command · rpmbuild -bb /tmp/pihole-meta_⟦tmp2⟧/SPECS/pihole-meta.spec --define _topdir /tmp/pihole-meta_⟦tmp2⟧  [conditional]
+   37. [medium]   move · /tmp/pihole-meta_⟦tmp2⟧/RPMS/noarch/pihole-meta*.rpm -> /tmp/pihole-meta.rpm  [conditional]
+   38. [critical] execute runtime code · eval ⟦PKG_REMOVE⟧ rpm-build  [conditional]
+   39. [high]     remove files · rm -rf /tmp/pihole-meta_⟦tmp2⟧  [conditional]
+   40. [critical] execute runtime code · eval ⟦PKG_INSTALL⟧ /tmp/pihole-meta.deb  [conditional]
+   41. [high]     remove files · rm /tmp/pihole-meta.deb  [conditional]
+   42. [critical] execute runtime code · eval ⟦PKG_INSTALL⟧ /tmp/pihole-meta.rpm  [conditional]
+   43. [high]     remove files · rm /tmp/pihole-meta.rpm  [conditional]
+   44. [high]     edit in place · sed -Ei s:^\s*#(.*/community/?)\s*$:\1: /etc/apk/repositories  [conditional]
+   45. [high]     execute · ⟦PKG_INSTALL⟧ -q -t pihole-meta=0.4 ⟦runtime⟧  [conditional]
+   46. [high]     execute or unknown command · readelf -A ⟦runtime⟧  [conditional]
+   47. [high]     execute or unknown command · dialog --no-shadow --clear --keep-tite --backtitle Welcome --title Pi-hole Automated Installer --msgbox \n\nThis installer will transform your device into a network-wide ad blocker! 20 70 --and-widget --clear --backtitle Support Pi-hole --t...  [conditional]
+   48. [medium]   install · install -d -m 755 /etc/pihole  [conditional]
+   49. [high]     execute or unknown command · ip --oneline link show up  [conditional]
+   50. [high]     execute or unknown command · dialog --no-shadow --keep-tite --output-fd 1 --cancel-label Exit --ok-label Select --radiolist Choose An Interface (press space to toggle selection) 20 70 ⟦interfaceCount⟧ ⟦interfacesList⟧  [conditional]
+   51. [high]     execute or unknown command · ip route get 8.8.8.8  [conditional]
+   52. [high]     execute or unknown command · ip -oneline -family inet address show  [conditional]
+   53. [high]     execute or unknown command · ip -6 address  [conditional]
+   54. [high]     embedded input not evaluated · ⟦runtime⟧  [conditional]
+   55. [high]     execute or unknown command · mapfile -t IPV6_ADDRESSES  [conditional]
+   56. [high]     execute or unknown command · dialog --no-shadow --output-fd 1 --no-button Exit --yes-button Install IPv6 ONLY --yesno \n\nWARNING - no valid IPv4 route detected.\n\nThis may be due to a temporary connectivity issue,\nor you may be installing on an IPv6 only system.\n\n...  [conditional]
+   57. [high]     embedded input not evaluated · ⟦DNSServer⟧  [conditional] (x4)
+   58. [low]      read or inspect · cut -d; -f1  [conditional] (x2)
+   59. [high]     unresolved shell expression · ((DNSServerCount = DNSServerCount + 1))  [conditional] (x3)
+   60. [high]     execute or unknown command · dialog --no-shadow --keep-tite --output-fd 1 --cancel-label Exit --menu Select Upstream DNS Provider. To use your own, select Custom. 20 70 7 ⟦runtime⟧  [conditional]
+   61. [high]     unresolved shell expression · ((i++))  [conditional] (x7)
+   62. [high]     execute or unknown command · dialog --no-shadow --keep-tite --output-fd 1 --cancel-label Exit --backtitle Specify Upstream DNS Provider(s) --inputbox Enter your desired upstream DNS provider(s), separated by a comma.If you want to specify a port other than 53, separate...  [conditional]
+   63. [high]     execute or unknown command · unset PIHOLE_DNS_1  [conditional] (x2)
+   64. [high]     embedded input not evaluated · ⟦piholeDNS⟧  [conditional]
+   65. [high]     execute or unknown command · dialog --no-shadow --keep-tite --title Invalid IP Address(es) --backtitle Invalid IP --msgbox \nOne or more of the entered IP addresses were invalid. Please try again.\n\nInvalid IPs:⟦invalidList⟧ 20 70  [conditional]
+   66. [high]     execute or unknown command · dialog --no-shadow --no-collapse --keep-tite --backtitle Specify Upstream DNS Provider(s) --title Upstream DNS Provider(s) --yesno ⟦confirmDNSMsg⟧ 20 70  [conditional]
+   67. [low]      read or inspect · cut -d; -f2  [conditional]
+   68. [low]      read or inspect · cut -d; -f3  [conditional]
+   69. [high]     execute or unknown command · dialog --no-shadow --keep-tite --backtitle Pi-hole Installation --title Blocklists --yesno \nPi-hole relies on third party lists in order to block ads.\n\nYou can use the suggestion below, and/or add your own after installation.\n\nSelect '...  [conditional]
+   70. [high]     execute or unknown command · dialog --no-shadow --keep-tite --backtitle Pihole Installation --title Enable Logging --yesno \n\nWould you like to enable query logging? 20 70  [conditional]
+   71. [high]     execute or unknown command · dialog --no-shadow --keep-tite --output-fd 1 --cancel-label Exit --ok-label Continue --radiolist Select a privacy mode for FTL. https://docs.pi-hole.net/ftldns/privacylevels/ 20 70 6 0 Show everything on 1 Hide domains off 2 Hide domains an...  [conditional]
+   72. [high]     source shell script · source /opt/pihole/utils.sh  [conditional] (x2)
+   73. [high]     execute or unknown command · getFTLConfigValue webserver.paths.webroot  [conditional]
+   74. [high]     execute or unknown command · getFTLConfigValue webserver.paths.webhome  [conditional]
+   75. [high]     execute or unknown command · pushd /etc/.pihole  [conditional] (x5)
+   76. [high]     execute or unknown command · git reset --hard  [conditional] (x2)
+   77. [high]     options require review · chmod -R a+rX /etc/.pihole  [conditional] (x3)
+   78. [medium]   change permissions · chmod -R a+rX /etc/.pihole  [conditional] (x3)
+   79. [high]     embedded input not evaluated · ⟦directory⟧  [conditional]
+   80. [low]      read or inspect · tr -s /  [conditional]
+   81. [high]     unresolved substitution in test · [[ ! -h "${dir}" && "$(stat -c %U "${dir}")" != "pihole" ]]  [conditional]
+   82. [high]     execute or unknown command · git -C ⟦directory⟧ rev-parse --show-toplevel  [conditional]
+   83. [high]     execute or unknown command · git -C ⟦directory⟧ remote get-url origin  [conditional]
+   84. [high]     execute or unknown command · pushd ⟦runtime⟧⟦runtime⟧  [conditional]
+   85. [high]     options require review · chmod -R a+rX ⟦runtime⟧⟦runtime⟧  [conditional]
+   86. [medium]   change permissions · chmod -R a+rX ⟦runtime⟧⟦runtime⟧  [conditional]
+   87. [high]     execute or unknown command · git stash --all --quiet  [conditional] (x2)
+   88. [high]     execute or unknown command · git clean --quiet --force -d  [conditional] (x2)
+   89. [high]     execute or unknown command · git pull --no-rebase --quiet  [conditional] (x2)
+   90. [high]     execute or unknown command · git rev-parse --abbrev-ref HEAD  [conditional] (x4)
+   91. [high]     execute or unknown command · git reset --hard ⟦runtime⟧  [conditional] (x4)
+   92. [high]     execute or unknown command · git clone -q --depth 20 https://github.com/pi-hole/pi-hole.git /etc/.pihole  [conditional]
+   93. [high]     execute or unknown command · pushd /var/www/html/admin  [conditional] (x3)
+   94. [high]     options require review · chmod -R a+rX /var/www/html/admin  [conditional] (x2)
+   95. [medium]   change permissions · chmod -R a+rX /var/www/html/admin  [conditional] (x2)
+   96. [high]     execute or unknown command · git clone -q --depth 20 https://github.com/pi-hole/web.git /var/www/html/admin  [conditional]
+   97. [high]     execute or unknown command · git config --system --get-all safe.directory  [conditional]
+   98. [high]     execute or unknown command · git config --system --add safe.directory ⟦repo⟧  [conditional]
+   99. [high]     execute or unknown command · git config --system --show-origin --get-all safe.directory  [conditional]
+  100. [medium]   change permissions · chmod a+r ⟦gitconfig⟧  [conditional]
+  101. [high]     execute or unknown command · getent group pihole  [conditional] (x2)
+  102. [high]     execute or unknown command · groupadd pihole  [conditional] (x2)
+  103. [high]     execute or unknown command · usermod -g pihole pihole  [conditional]
+  104. [high]     execute or unknown command · useradd -r --no-user-group -g pihole -s ⟦runtime⟧ pihole  [conditional] (x2)
+  105. [medium]   change ownership · chown pihole:pihole /etc/pihole  [conditional]
+  106. [low]      read file · /etc/pihole/ftlbranch  [conditional]
+  107. [high]     execute or unknown command · /usr/bin/pihole-FTL tag  [conditional]
+  108. [medium]   download · https://api.github.com/repos/pi-hole/FTL/releases/latest -> <captured>  [conditional]
+  109. [high]     jq program requires review · jq -sRr fromjson? | .tag_name | values  [conditional]
+  110. [medium]   download · ⟦checkSumFile⟧ -> <captured>  [conditional]
+  111. [high]     execute or unknown command · sha1sum ⟦ftlLoc⟧  [conditional]
+  112. [high]     remove files · rm -f /opt/pihole/⟦script⟧.sh  [conditional]
+  113. [medium]   install · install -o root -Dm755 -d /opt/pihole  [conditional]
+  114. [medium]   install executable · install -o root -Dm755 -t /opt/pihole gravity.sh  [conditional]
+  115. [medium]   install executable · install -o root -Dm755 -t /opt/pihole ./advanced/Scripts/*.sh  [conditional]
+  116. [medium]   install executable · install -o root -Dm755 -t /opt/pihole ./automated install/uninstall.sh  [conditional]
+  117. [medium]   install executable · install -o root -Dm755 -t /opt/pihole ./advanced/Scripts/COL_TABLE  [conditional]
+  118. [medium]   install executable · install -o root -Dm755 -t /usr/local/bin pihole  [conditional]
+  119. [medium]   install · install -Dm644 ./advanced/bash-completion/pihole.bash /etc/bash_completion.d/pihole  [conditional]
+  120. [medium]   install · install -Dm644 ./advanced/bash-completion/pihole-ftl.bash /etc/bash_completion.d/pihole-FTL  [conditional]
+  121. [high]     execute or unknown command · setpriv --reuid=pihole --regid=pihole --init-groups -- mkdir -p /etc/pihole/migration_backup_v6  [conditional]
+  122. [high]     execute or unknown command · setpriv --reuid=pihole --regid=pihole --init-groups -- cp ⟦conf⟧ /etc/pihole/migration_backup_v6/  [conditional]
+  123. [high]     remove files · rm -f ⟦conf⟧ (in ⟦cwd⟧)  [conditional]
+  124. [medium]   move · /etc/dnsmasq.conf -> /etc/dnsmasq.conf.old  [conditional]
+  125. [low]      create directory · mkdir /etc/dnsmasq.d (in ⟦cwd⟧)  [conditional]
+  126. [high]     edit in place · sed -i /include "\/etc\/lighttpd\/conf.d\/pihole-admin.conf"/d /etc/lighttpd/lighttpd.conf  [conditional]
+  127. [high]     sed program requires review · sed -i /include "\/etc\/lighttpd\/conf.d\/pihole-admin.conf"/d /etc/lighttpd/lighttpd.conf  [conditional]
+  128. [high]     remove files · rm /etc/lighttpd/conf.d/pihole-admin.conf (in ⟦cwd⟧)  [conditional]
+  129. [high]     execute or unknown command · lighty-disable-mod pihole-admin  [conditional]
+  130. [high]     remove files · rm /etc/lighttpd/conf-enabled/15-pihole-admin.conf (in ⟦cwd⟧)  [conditional]
+  131. [high]     remove files · rm /etc/lighttpd/conf-available/15-pihole-admin.conf (in ⟦cwd⟧)  [conditional]
+  132. [medium]   change ownership · chown -R pihole:pihole /etc/pihole  [conditional]
+  133. [high]     execute or unknown command · setcap -r /usr/bin/pihole-FTL  [conditional]
+  134. [medium]   install · install -T -m 0644 /etc/.pihole/advanced/Templates/pihole-FTL.systemd /etc/systemd/system/pihole-FTL.service  [conditional]
+  135. [high]     remove files · rm /etc/init.d/pihole-FTL (in ⟦cwd⟧)  [conditional]
+  136. [high]     execute or unknown command · update-rc.d pihole-FTL remove  [conditional]
+  137. [high]     control service · systemctl daemon-reload  [conditional]
+  138. [medium]   install executable · install -T -m 0755 /etc/.pihole/advanced/Templates/pihole-FTL.⟦INIT⟧ /etc/init.d/pihole-FTL  [conditional]
+  139. [medium]   install executable · install -T -m 0755 /etc/.pihole/advanced/Templates/pihole-FTL-prestart.sh /opt/pihole/pihole-FTL-prestart.sh  [conditional]
+  140. [medium]   install executable · install -T -m 0755 /etc/.pihole/advanced/Templates/pihole-FTL-poststop.sh /opt/pihole/pihole-FTL-poststop.sh  [conditional]
+  141. [medium]   install · install -D -m 644 -T -o root -g root /etc/.pihole/advanced/Templates/pihole.cron /etc/cron.d/pihole  [conditional]
+  142. [high]     edit in place · sed -i s/59 1 /⟦runtime⟧ ⟦runtime⟧/ /etc/cron.d/pihole  [conditional]
+  143. [high]     sed program requires review · sed -i s/59 1 /⟦runtime⟧ ⟦runtime⟧/ /etc/cron.d/pihole  [conditional]
+  144. [high]     edit in place · sed -i s/59 17/⟦runtime⟧ ⟦runtime⟧/ /etc/cron.d/pihole  [conditional]
+  145. [high]     sed program requires review · sed -i s/59 17/⟦runtime⟧ ⟦runtime⟧/ /etc/cron.d/pihole  [conditional]
+  146. [high]     control service · systemctl -q stop crond  [conditional]
+  147. [high]     execute or unknown command · service crond stop  [conditional]
+  148. [high]     changes systemd service configuration · systemctl -q disable --now crond  [conditional]
+  149. [high]     execute or unknown command · rc-update del crond ⟦runtime⟧  [conditional]
+  150. [high]     execute or unknown command · update-rc.d crond disable  [conditional]
+  151. [high]     changes systemd service configuration · systemctl -q enable cronie  [conditional]
+  152. [high]     execute or unknown command · rc-update add cronie ⟦runtime⟧  [conditional]
+  153. [high]     execute or unknown command · update-rc.d cronie defaults  [conditional]
+  154. [high]     control service · systemctl -q restart cronie  [conditional]
+  155. [high]     execute or unknown command · service cronie restart  [conditional]
+  156. [high]     remove files · rm -f /etc/pihole/logrotate (in ⟦cwd⟧)  [conditional]
+  157. [high]     remove files · rm -f /var/lib/logrotate/pihole (in ⟦cwd⟧)  [conditional]
+  158. [low]      create scratch file · /tmp/pihole-logrotate-643.⟦tmp3⟧  [conditional]
+  159. [high]     write or replace file · /tmp/pihole-logrotate-643.⟦tmp3⟧  [conditional]
+  160. [high]     embedded input not evaluated · <<'EOF'<U+000A>/var/log/pihole/pihole.log {<U+000A>    # su #<U+000A>    daily<U+000A>    create 640 pihole pihole<U+000A>    rotate 5<U+000A>    compress<U+000A>    delaycompress<U+000A>    notifempty<U+000A>    nomail<U+000A>    postrotate<U+000A>        kill -USR2 $(cat /run/pihole-FTL.pid 2>/dev/null) 2>/dev/nul...  [conditional]
+  161. [high]     edit in place · sed -i s/# su #/su ⟦logusergroup⟧/g; /tmp/pihole-logrotate-643.⟦tmp3⟧  [conditional]
+  162. [high]     sed program requires review · sed -i s/# su #/su ⟦logusergroup⟧/g; /tmp/pihole-logrotate-643.⟦tmp3⟧  [conditional]
+  163. [low]      create scratch file · /tmp/pihole-logrotate.⟦tmp4⟧  [conditional]
+  164. [medium]   install · install -o root -g root -m 644 -T /etc/.pihole/advanced/Templates/logrotate /tmp/pihole-logrotate.⟦tmp4⟧  [conditional]
+  165. [high]     edit in place · sed -i s/# su #/su ⟦logusergroup⟧/g; /tmp/pihole-logrotate.⟦tmp4⟧  [conditional]
+  166. [high]     sed program requires review · sed -i s/# su #/su ⟦logusergroup⟧/g; /tmp/pihole-logrotate.⟦tmp4⟧  [conditional]
+  167. [low]      read file · ⟦file⟧  [conditional]
+  168. [high]     write or replace file · ⟦file⟧  [conditional]
+  169. [high]     options require review · diff -q /etc/logrotate.d/pihole /tmp/pihole-logrotate.⟦tmp4⟧  [conditional]
+  170. [high]     remove files · rm -f /tmp/pihole-logrotate.⟦tmp4⟧ /tmp/pihole-logrotate-643.⟦tmp3⟧ (in ⟦cwd⟧)  [conditional] (x4)
+  171. [high]     options require review · diff -q /etc/logrotate.d/pihole /tmp/pihole-logrotate-643.⟦tmp3⟧  [conditional]
+  172. [medium]   install · install -o root -g root -m 644 -T /tmp/pihole-logrotate.⟦tmp4⟧ /etc/logrotate.d/pihole  [conditional]
+  173. [medium]   install · install -o root -g root -D -m 644 -T /tmp/pihole-logrotate.⟦tmp4⟧ /etc/logrotate.d/pihole  [conditional]
+  174. [medium]   install · install -d -m 755 /usr/local/share/man/man8  [conditional]
+  175. [medium]   install · install -D -m 644 -T /etc/.pihole/manpages/pihole.8 /usr/local/share/man/man8/pihole.8  [conditional]
+  176. [high]     remove files · rm /usr/local/share/man/man5/pihole-FTL.conf.5 (in ⟦cwd⟧)  [conditional]
+  177. [high]     remove files · rm /usr/local/share/man/man8/pihole-FTL.8 (in ⟦cwd⟧)  [conditional]
+  178. [high]     execute or unknown command · mandb -q  [conditional]
+  179. [high]     remove files · rm /usr/local/share/man/man8/pihole.8 (in ⟦cwd⟧)  [conditional]
+  180. [medium]   append file · /proc/⟦pid⟧/fd/3  [conditional]
+  181. [low]      read file · /proc/⟦pid⟧/fd/3  [conditional]
+  182. [high]     sed program requires review · sed s/<U+001B>\[[0-9;]\{1,5\}m//g  [conditional]
+  183. [high]     execute or unknown command · setpriv --reuid=pihole --regid=pihole --init-groups -- sh -c umask 022 && cat >"$1" sh /etc/pihole/install.log  [conditional]
+  184. [low]      inspect service configuration · systemctl -q is-enabled lighttpd  [conditional]
+  185. [high]     execute or unknown command · rc-status default boot  [conditional] (x2)
+  186. [high]     execute or unknown command · service lighttpd status  [conditional]
+  187. [high]     execute or unknown command · dialog --no-shadow --keep-tite --title Pi-hole v6.0 no longer uses lighttpd --yesno \n\nPi-hole v6.0 has its own embedded web server so lighttpd is no longer needed *unless* you have custom configurations.\n\nIn this case, you can opt-out o...  [conditional]
+  188. [high]     control service · systemctl -q stop lighttpd  [conditional]
+  189. [high]     execute or unknown command · service lighttpd stop  [conditional]
+  190. [high]     changes systemd service configuration · systemctl -q disable --now lighttpd  [conditional]
+  191. [high]     execute or unknown command · rc-update del lighttpd ⟦runtime⟧  [conditional]
+  192. [high]     execute or unknown command · update-rc.d lighttpd disable  [conditional]
+  193. [high]     execute or unknown command · pihole-FTL migrate v6  [conditional]
+  194. [high]     remove files · rm -f /etc/sudoers.d/pihole  [conditional]
+  195. [low]      inspect service configuration · systemctl -q is-enabled systemd-resolved  [conditional]
+  196. [high]     execute or unknown command · service systemd-resolved status  [conditional]
+  197. [low]      create directory · mkdir -p /etc/systemd/resolved.conf.d  [conditional]
+  198. [high]     write or replace file · /etc/systemd/resolved.conf.d/90-pi-hole-disable-stub-listener.conf  [conditional]
+  199. [high]     embedded input not evaluated · <<EOF<U+000A>[Resolve]<U+000A>DNSStubListener=no<U+000A>EOF<U+000A>  [conditional]
+  200. [high]     options require review · systemctl reload-or-restart systemd-resolved  [conditional]
+  201. [high]     service operation · systemctl reload-or-restart systemd-resolved  [conditional]
+  202. [high]     execute · /opt/pihole/gravity.sh --newdb  [conditional]
+  203. [high]     execute · /opt/pihole/gravity.sh --addadlist ⟦runtime⟧  [conditional]
+  204. [high]     execute · /opt/pihole/gravity.sh --upgrade  [conditional]
+  205. [high]     changes systemd service configuration · systemctl -q enable pihole-FTL  [conditional]
+  206. [high]     execute or unknown command · rc-update add pihole-FTL ⟦runtime⟧  [conditional]
+  207. [high]     execute or unknown command · update-rc.d pihole-FTL defaults  [conditional]
+  208. [high]     control service · systemctl -q restart pihole-FTL  [conditional]
+  209. [high]     execute or unknown command · service pihole-FTL restart  [conditional]
+  210. [high]     execute or unknown command · setFTLConfigValue dns.upstreams [ ⟦dns_strings⟧ ]  [conditional]
+  211. [high]     execute or unknown command · setFTLConfigValue dns.queryLogging ⟦QUERY_LOGGING⟧  [conditional]
+  212. [high]     execute or unknown command · setFTLConfigValue misc.privacylevel ⟦PRIVACY_LEVEL⟧  [conditional]
+  213. [high]     execute or unknown command · setFTLConfigValue dns.interface ⟦PIHOLE_INTERFACE⟧  [conditional]
+  214. [high]     execute script file · bash /opt/pihole/gravity.sh --force  [conditional]
+  215. [high]     execute · /opt/pihole/updatecheck.sh  [conditional]
+  216. [high]     execute or unknown command · getFTLConfigValue webserver.port  [conditional]
+  217. [low]      read file · /dev/urandom  [conditional]
+  218. [low]      read or inspect · tr -dc _A-Z-a-z-0-9  [conditional]
+  219. [high]     execute or unknown command · pihole setpassword ⟦pw⟧  [conditional]
+  220. [high]     execute or unknown command · dialog --no-shadow --keep-tite --title Installation Complete! --msgbox Configure your devices to use the Pi-hole as their DNS server using:\n\nIPv4:<U+0009>⟦runtime⟧\nIPv6:<U+0009>⟦IPV6_ADDRESS⟧\nIf you have not done so already, the above IP should be se...  [conditional]
+  221. [high]     execute · /usr/local/bin/pihole version  [conditional]
+  222. [high]     write_system_bin · /usr/local/bin
+
+Inventory · files and network
+  Reads 36 · writes 23 · modifies 7 · executes 6 · removes 21 · directories 8
+  read      /dev/urandom
+  read      /etc/.pihole/advanced/Scripts/*.sh
+  read      /etc/.pihole/advanced/Scripts/COL_TABLE
+  read      /etc/.pihole/advanced/Templates/logrotate
+  read      /etc/.pihole/advanced/Templates/pihole-FTL-poststop.sh
+  read      /etc/.pihole/advanced/Templates/pihole-FTL-prestart.sh
+  read      /etc/.pihole/advanced/Templates/pihole-FTL.systemd
+  read      /etc/.pihole/advanced/Templates/pihole-FTL.⟦INIT⟧
+  read      /etc/.pihole/advanced/Templates/pihole.cron
+  read      /etc/.pihole/advanced/bash-completion/pihole-ftl.bash
+  read      /etc/.pihole/advanced/bash-completion/pihole.bash
+  read      /etc/.pihole/automated install/uninstall.sh
+  read      /etc/.pihole/gravity.sh
+  read      /etc/.pihole/manpages/pihole.8
+  read      /etc/.pihole/pihole
+  read      /etc/apk/repositories
+  read      /etc/cron.d/pihole
+  read      /etc/dnsmasq.conf
+  read      /etc/lighttpd/lighttpd.conf
+  read      /etc/pihole/ftlbranch
+  read      /etc/selinux/config
+  read      /etc/sudoers.d/pihole
+  read      /opt/pihole/COL_TABLE
+  read      /opt/pihole/gravity.sh
+  read      /opt/pihole/utils.sh
+  read      /proc/⟦pid⟧/fd/3
+  read      /tmp/pihole-logrotate-643.⟦tmp3⟧
+  read      /tmp/pihole-logrotate.⟦tmp4⟧
+  read      /tmp/pihole-meta.deb
+  read      /tmp/pihole-meta.rpm
+  read      /tmp/pihole-meta_⟦tmp2⟧/RPMS/noarch/pihole-meta*.rpm
+  read      /var/log
+  read      ⟦directory⟧
+  read      ⟦file⟧
+  read      ⟦repo⟧
+  read      ⟦repo⟧/.git
+  write     /etc/apk/repositories
+  write     /etc/bash_completion.d/pihole
+  write     /etc/bash_completion.d/pihole-FTL
+  write     /etc/cron.d/pihole
+  write     /etc/dnsmasq.conf.old
+  write     /etc/init.d/pihole-FTL
+  write     /etc/lighttpd/lighttpd.conf
+  write     /etc/logrotate.d/pihole
+  write     /etc/systemd/resolved.conf.d/90-pi-hole-disable-stub-listener.conf
+  write     /etc/systemd/system/pihole-FTL.service
+  write     /opt/pihole
+  write     /opt/pihole/pihole-FTL-poststop.sh
+  write     /opt/pihole/pihole-FTL-prestart.sh
+  write     /proc/⟦pid⟧/fd/3
+  write     /tmp/pihole-logrotate-643.⟦tmp3⟧
+  write     /tmp/pihole-logrotate.⟦tmp4⟧
+  write     /tmp/pihole-meta.rpm
+  write     /tmp/pihole-meta_⟦tmp2⟧/DEBIAN/control
+  write     /tmp/pihole-meta_⟦tmp2⟧/SPECS/pihole-meta.spec
+  write     /tmp/pihole_temp.⟦tmp1⟧
+  write     /usr/local/bin
+  write     /usr/local/share/man/man8/pihole.8
+  write     ⟦file⟧
+  modify    /etc/.pihole
+  modify    /etc/pihole
+  modify    /tmp/pihole-meta_⟦tmp2⟧
+  modify    /tmp/pihole-meta_⟦tmp2⟧/DEBIAN
+  modify    /var/www/html/admin
+  modify    ⟦gitconfig⟧
+  modify    ⟦runtime⟧⟦runtime⟧
+  remove    /etc/dnsmasq.conf
+  remove    /etc/init.d/pihole-FTL
+  remove    /etc/lighttpd/conf-available/15-pihole-admin.conf
+  remove    /etc/lighttpd/conf-enabled/15-pihole-admin.conf
+  remove    /etc/lighttpd/conf.d/pihole-admin.conf
+  remove    /etc/pihole/logrotate
+  remove    /etc/sudoers.d/pihole
+  remove    /opt/pihole/⟦script⟧.sh
+  remove    /tmp/pihole-logrotate-643.⟦tmp3⟧
+  remove    /tmp/pihole-logrotate.⟦tmp4⟧
+  remove    /tmp/pihole-meta.deb
+  remove    /tmp/pihole-meta.rpm
+  remove    /tmp/pihole-meta_*
+  remove    /tmp/pihole-meta_⟦tmp2⟧
+  remove    /tmp/pihole-meta_⟦tmp2⟧/RPMS/noarch/pihole-meta*.rpm
+  remove    /tmp/pihole_temp.⟦tmp1⟧
+  remove    /usr/local/share/man/man5/pihole-FTL.conf.5
+  remove    /usr/local/share/man/man8/pihole-FTL.8
+  remove    /usr/local/share/man/man8/pihole.8
+  remove    /var/lib/logrotate/pihole
+  remove    ⟦conf⟧
+  mkdir     /etc/dnsmasq.d
+  mkdir     /etc/pihole
+  mkdir     /etc/systemd/resolved.conf.d
+  mkdir     /opt/pihole
+  mkdir     /tmp/pihole-meta_⟦tmp2⟧
+  mkdir     /tmp/pihole-meta_⟦tmp2⟧/DEBIAN
+  mkdir     /tmp/pihole-meta_⟦tmp2⟧/SPECS
+  mkdir     /usr/local/share/man/man8
+  Network   1 request(s) to api.github.com
+  Network   1 request(s) to install.pi-hole.net
+  chmod +x  /etc/init.d/pihole-FTL
+  chmod +x  /opt/pihole
+  chmod +x  /opt/pihole/pihole-FTL-poststop.sh
+  chmod +x  /opt/pihole/pihole-FTL-prestart.sh
+  chmod +x  /tmp/pihole-meta_⟦tmp2⟧
+  chmod +x  /tmp/pihole-meta_⟦tmp2⟧/DEBIAN
+  chmod +x  /usr/local/bin
+  execute   /opt/pihole/COL_TABLE
+  execute   /opt/pihole/gravity.sh
+  execute   /opt/pihole/updatecheck.sh
+  execute   /opt/pihole/utils.sh
+  execute   /usr/bin/pihole-FTL
+  execute   /usr/local/bin/pihole
+
+No script commands executed. Static analysis may miss behavior.
+
+ DANGER · Runtime input can determine which code runs.
+
+ WARNING · Hidden or control characters may disguise the script.
+ Do not run this script. Review the findings above.
+────────────────────────────────────────────────────────

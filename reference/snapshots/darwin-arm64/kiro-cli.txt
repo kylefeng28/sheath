@@ -1,0 +1,81 @@
+── unpipe · Script review ───────────────────────────────
+  Source   stdin
+  Host     darwin/arm64
+  Risk     HIGH    REVIEW ONLY
+  Analysis incomplete · Unresolved command or operands
+
+Warnings
+  ! Runtime value from https://prod.download.cli.kiro.dev/stable/latest/manifest.json cannot be resolved statically
+  ! Script reads input. The response is unknown at analysis time
+
+Script messages (untrusted)
+  │ <U+274C> Unknown option:
+  │ Kiro CLI installer:
+  │ <U+274C> Could not create a temporary workspace with at least 2 GiB available. Set TMPDIR to a writable directory with enough space.
+  │ <U+274C> Missing required dependencies: ⟦runtime⟧
+  │ <U+274C> Failed to read the release manifest at https://prod.download.cli.kiro.dev/stable/latest/manifest.json
+  │ <U+274C> Could not find valid checksum for ⟦filename⟧
+  │ <U+26A0><U+FE0F> Existing Kiro CLI installation found at /Applications/Kiro CLI.app
+  │ <U+274C> No terminal to confirm replacing the existing Kiro CLI installation. Re-run with --force to replace it.
+  … showing the first 8 messages
+
+Possible actions  Unresolved branches are conditional
+    1. [low]      non-ASCII text · 7 character(s)
+                  59:15 U+2713 · printf "%s<U+2713>%s %s\n" "$GREEN" "$NC" "$1" >&2
+                  69:13 U+1F389 · printf "<U+1F389> %sInstallation complete!%s Happy coding!\n" "$BOLD" "$NC" >&2
+                  78:13 U+1F389 · printf "<U+1F389> %sInstallation complete!%s Happy coding!\n" "$BOLD" "$NC" >&2
+                  91:11 U+274C · echo "<U+274C> $1" >&2
+                  96:11 U+26A0 · echo "<U+26A0><U+FE0F> $1" >&2
+                  96:12 U+FE0F · echo "<U+26A0><U+FE0F> $1" >&2
+    2. [high]     unresolved shell expression · ((available_kib >= required_kib))  [conditional] (x2)
+    3. [low]      create scratch directory · /tmp/kiro-cli-install-⟦tmp1⟧  [conditional]
+    4. [low]      create scratch directory · $HOME/.kiro-cli-install-⟦tmp2⟧  [conditional]
+    5. [medium]   download · https://prod.download.cli.kiro.dev/stable/latest/manifest.json -> ⟦output⟧  [conditional] (x2)
+    6. [medium]   download · https://prod.download.cli.kiro.dev/stable/latest/manifest.json -> <captured>  [conditional] (x2)
+    7. [high]     jq program requires review · jq -r --arg path Kiro CLI.dmg (.packages[]?, .versions[]?.packages[]?)<U+000A>            | select(.download == $path or (.download | endswith("/" + $path))) | .sha256 // empty  [conditional]
+    8. [high]     jq program requires review · jq -r --arg path ⟦filename⟧ (.packages[]?, .versions[]?.packages[]?)<U+000A>            | select(.download == $path or (.download | endswith("/" + $path))) | .sha256 // empty  [conditional]
+    9. [low]      read file · /dev/tty  [conditional] (x4)
+   10. [high]     unresolved substitution in test · [[ "$package_kind" == "zip" && -f "$(zip_install_dir)/$BINARY_NAME" ]]  [conditional]
+   11. [medium]   download · ⟦download_url⟧ -> ⟦output⟧  [conditional] (x2)
+   12. [medium]   download · ⟦download_url⟧ -> <stdout>  [conditional] (x2)
+   13. [low]      compare SHA-256 · /⟦filename⟧  [conditional]
+                  expected sha256: ⟦expected_checksum⟧
+                  expected value derived from ⟦filename⟧
+   14. [high]     remove files · rm -f /⟦filename⟧  [conditional]
+   15. [high]     execute or unknown command · hdiutil attach /⟦filename⟧ -nobrowse -readonly -owners off  [conditional]
+   16. [high]     remove files · rm -rf /Applications/⟦runtime⟧  [conditional]
+   17. [high]     execute or unknown command · ditto ⟦mount_path⟧/Kiro CLI.app /Applications/Kiro CLI.app  [conditional]
+   18. [medium]   change permissions · chmod 0644 /Applications/Kiro CLI.app/Contents/Info.plist  [conditional]
+   19. [high]     execute or unknown command · open -g -a /Applications/Kiro CLI.app --args --no-dashboard  [conditional]
+   20. [low]      create directory · mkdir -p /extract  [conditional]
+   21. [medium]   extract archive · unzip -q /⟦filename⟧ -d /extract  [conditional]
+   22. [medium]   change permissions (chmod +x) · chmod +x /extract/kirocli/install.sh  [conditional]
+   23. [high]     child command requires review · env ⟦runtime⟧ /extract/kirocli/install.sh  [conditional]
+   24. [high]     launch another command · env ⟦runtime⟧ /extract/kirocli/install.sh  [conditional]
+   25. [high]     remove files · rm -f ⟦runtime⟧/kiro-cli-chat  [conditional]
+   26. [high]     execute or unknown command · hdiutil detach ⟦mounted_dmg⟧ -quiet  [conditional]
+
+Inventory · files and network
+  Reads 7 · writes 2 · modifies 2 · executes 0 · removes 3 · directories 3
+  read      $HOME
+  read      $PWD/(.packages[]?, .versions[]?.packages[]?)<U+000A>            | select(.download == $path or (.download | endswith("/" + $path))) | .sha256 // empty
+  read      $PWD/Kiro CLI.dmg
+  read      /dev/tty
+  read      /tmp
+  read      /⟦filename⟧
+  read      ⟦filename⟧
+  write     /extract
+  write     ⟦output⟧
+  modify    /Applications/Kiro CLI.app/Contents/Info.plist
+  modify    /extract/kirocli/install.sh
+  remove    /Applications/⟦runtime⟧
+  remove    /⟦filename⟧
+  remove    ⟦runtime⟧/kiro-cli-chat
+  mkdir     $HOME/.kiro-cli-install-⟦tmp2⟧
+  mkdir     /extract
+  mkdir     /tmp/kiro-cli-install-⟦tmp1⟧
+  Network   4 request(s) to prod.download.cli.kiro.dev
+  chmod +x  /extract/kirocli/install.sh
+
+No script commands executed. Static analysis may miss behavior.
+────────────────────────────────────────────────────────

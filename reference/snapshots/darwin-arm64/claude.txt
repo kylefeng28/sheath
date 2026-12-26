@@ -1,0 +1,75 @@
+── unpipe · Script review ───────────────────────────────
+  Source   stdin
+  Host     darwin/arm64
+  Risk     CRITICAL    REVIEW ONLY
+  Analysis incomplete · Unresolved command or operands
+
+ DANGER · The script may execute content it wrote earlier.
+  [HIGH] download execution · executes a downloaded file
+
+Warnings
+  ! Runtime value from https://downloads.claude.ai/claude-code-releases/latest cannot be resolved statically
+  ! Runtime value from https://downloads.claude.ai/claude-code-releases/⟦version⟧/manifest.json cannot be resolved statically
+  ! Runtime value from https://downloads.claude.ai/claude-code-releases/⟦version⟧/manifest.zst.json cannot be resolved statically
+  ! Analysis incomplete: ambiguous decoder input or options
+  ! Possible downloaded-file execution: file origin depends on runtime conditions
+
+Script messages (untrusted)
+  │ Either curl or wget is required but neither is installed
+  │ Failed to get a valid version from downloads.claude.ai (got unexpected content).
+  │ This can happen if the download service is unreachable or not available in your region - see https://www.anthropic.com/supported-countries
+  │ Platform darwin-arm64 not found in manifest
+  │ Download failed
+  │ Checksum verification failed
+  │ Setting up Claude Code...
+  │ ⟦red⟧Installation was killed before it could finish (exit code ⟦install_code⟧).⟦reset⟧
+  … showing the first 8 messages
+
+Possible actions  Unresolved branches are conditional
+    1. [low]      non-ASCII text · 2 character(s)
+                  246:66 U+2014 · # Signal deaths (exit code 128+N) print nothing of their own <U+2014> bash shows
+                  260:7 U+2705 · echo "<U+2705> Installation complete!"
+    2. [low]      create directory · mkdir -p $HOME/.claude/downloads
+    3. [medium]   download · https://downloads.claude.ai/claude-code-releases/latest -> <captured>  [conditional] (x2)
+    4. [medium]   download · https://downloads.claude.ai/claude-code-releases/⟦version⟧/manifest.json -> <captured>  [conditional] (x2)
+    5. [medium]   download · https://downloads.claude.ai/claude-code-releases/⟦version⟧/manifest.zst.json -> <captured>  [conditional] (x2)
+    6. [medium]   download · https://downloads.claude.ai/claude-code-releases/⟦version⟧/darwin-arm64/claude.zst -> $HOME/.claude/downloads/claude-⟦version⟧-darwin-arm64.zst  [conditional] (x2)
+    7. [low]      compare SHA-256 · $HOME/.claude/downloads/claude-⟦version⟧-darwin-arm64.zst  [conditional]
+                  expected sha256: ⟦zst_checksum⟧
+                  expected value derived from https://downloads.claude.ai/claude-code-releases/⟦version⟧/manifest.zst.json
+                  file downloaded from https://downloads.claude.ai/claude-code-releases/⟦version⟧/darwin-arm64/claude.zst
+    8. [medium]   decompress (zstd) · zstd -d -q -c $HOME/.claude/downloads/claude-⟦version⟧-darwin-arm64.zst  [conditional]
+    9. [medium]   write filtered output · head -c ⟦size⟧ -> $HOME/.claude/downloads/claude-⟦version⟧-darwin-arm64  [conditional]
+   10. [low]      compare SHA-256 · $HOME/.claude/downloads/claude-⟦version⟧-darwin-arm64  [conditional]
+                  expected sha256: ⟦checksum⟧
+                  expected value derived from https://downloads.claude.ai/claude-code-releases/⟦version⟧/manifest.json
+                  file downloaded from https://downloads.claude.ai/claude-code-releases/⟦version⟧/darwin-arm64/claude.zst
+   11. [high]     remove files · rm -f $HOME/.claude/downloads/claude-⟦version⟧-darwin-arm64.zst  [conditional]
+   12. [medium]   download · https://downloads.claude.ai/claude-code-releases/⟦version⟧/darwin-arm64/claude -> $HOME/.claude/downloads/claude-⟦version⟧-darwin-arm64  [conditional] (x2)
+   13. [high]     remove files · rm -f $HOME/.claude/downloads/claude-⟦version⟧-darwin-arm64  [conditional] (x3)
+   14. [low]      compare SHA-256 · $HOME/.claude/downloads/claude-⟦version⟧-darwin-arm64  [conditional]
+                  expected sha256: ⟦checksum⟧
+                  expected value derived from https://downloads.claude.ai/claude-code-releases/⟦version⟧/manifest.json
+                  file downloaded from https://downloads.claude.ai/claude-code-releases/⟦version⟧/darwin-arm64/claude
+   15. [medium]   change permissions (chmod +x) · chmod +x $HOME/.claude/downloads/claude-⟦version⟧-darwin-arm64
+   16. [critical] write then execute · $HOME/.claude/downloads/claude-⟦version⟧-darwin-arm64 install ⟦runtime⟧  [conditional]
+
+Inventory · files and network
+  Reads 2 · writes 2 · modifies 1 · executes 1 · removes 2 · directories 1
+  read      $HOME/.claude/downloads/claude-⟦version⟧-darwin-arm64
+  read      $HOME/.claude/downloads/claude-⟦version⟧-darwin-arm64.zst
+  write     $HOME/.claude/downloads/claude-⟦version⟧-darwin-arm64
+  write     $HOME/.claude/downloads/claude-⟦version⟧-darwin-arm64.zst
+  modify    $HOME/.claude/downloads/claude-⟦version⟧-darwin-arm64
+  remove    $HOME/.claude/downloads/claude-⟦version⟧-darwin-arm64
+  remove    $HOME/.claude/downloads/claude-⟦version⟧-darwin-arm64.zst
+  mkdir     $HOME/.claude/downloads
+  Network   10 request(s) to downloads.claude.ai
+  chmod +x  $HOME/.claude/downloads/claude-⟦version⟧-darwin-arm64
+  execute*  $HOME/.claude/downloads/claude-⟦version⟧-darwin-arm64 (write then execute)
+
+No script commands executed. Static analysis may miss behavior.
+
+ DANGER · The script may execute content it wrote earlier.
+ Do not run this script. Review the findings above.
+────────────────────────────────────────────────────────

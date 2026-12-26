@@ -1,0 +1,56 @@
+── unpipe · Script review ───────────────────────────────
+  Source   stdin
+  Host     darwin/arm64
+  Risk     HIGH    REVIEW ONLY
+  Analysis incomplete · Unresolved command or operands
+
+Warnings
+  ! Runtime value from https://awscli.amazonaws.com/v2/version.txt cannot be resolved statically
+
+Script messages (untrusted)
+  │ <U+001B>[31maws-cli installer: error:<U+001B>[0m ⟦runtime⟧
+  │ aws-cli installer: error: ⟦runtime⟧
+  │ ⟦runtime⟧
+  │ <U+001B>[33maws-cli installer: warning:<U+001B>[0m ⟦runtime⟧
+  │ aws-cli installer: warning: ⟦runtime⟧
+  │ <U+001B>[32m⟦runtime⟧<U+001B>[0m
+
+Possible actions  Unresolved branches are conditional
+    1. [low]      non-ASCII text · 1 character(s)
+                  593:49 U+2192 · info "Installing AWS CLI $PRE_INSTALL_VERSION <U+2192> $TARGET_VERSION"
+    2. [low]      create scratch directory · $UNPIPE_TMP/tmp1
+    3. [high]     register shell handler · trap cleanup EXIT INT TERM
+    4. [high]     execute · ⟦data_home⟧/aws-cli/aws --version  [conditional] (x2)
+    5. [medium]   download · https://awscli.amazonaws.com/v2/version.txt -> <captured>  [conditional]
+    6. [high]     network options require review · curl --fail --location --show-error --progress-bar --connect-timeout 10 --retry 0 --output $UNPIPE_TMP/tmp1/awscliv2.pkg [URL credentials or parameters hidden] (x2)
+                  Endpoint · [URL credentials or parameters hidden]
+    7. [high]     execute or unknown command · pkgutil --check-signature $UNPIPE_TMP/tmp1/awscliv2.pkg
+    8. [low]      create directory · mkdir -p ⟦install_parent⟧  [conditional]
+    9. [low]      create directory · mkdir -p ⟦bin_home⟧  [conditional]
+   10. [high]     write or replace file · $UNPIPE_TMP/tmp1/choices.xml
+   11. [high]     embedded input not evaluated · <<EOF<U+000A><?xml version="1.0" encoding="UTF-8"?><U+000A><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><U+000A><plist version="1.0"><U+000A>  <array><U+000A>    <dict><U+000A>      <key>choiceAttribute</key><U+000A>      <string>cu...
+   12. [high]     execute or unknown command · installer -pkg $UNPIPE_TMP/tmp1/awscliv2.pkg -target CurrentUserHomeDirectory -applyChoiceChangesXML $UNPIPE_TMP/tmp1/choices.xml
+   13. [medium]   symlink · ⟦data_home⟧/aws-cli/aws -> ⟦bin_home⟧/aws
+   14. [medium]   symlink · ⟦data_home⟧/aws-cli/aws_completer -> ⟦bin_home⟧/aws_completer
+   15. [high]     write or replace file · ⟦data_home⟧/aws-cli/awscli/data/install.json
+   16. [high]     embedded input not evaluated · <<EOF<U+000A>{<U+000A>  "distribution_source": "$(json_escape "$DISTRIBUTION_SOURCE")",<U+000A>  "install_dir": "$(json_escape "$INSTALL_DIR")",<U+000A>  "bin_dir": "$(json_escape "$BIN_DIR")",<U+000A>  "script_install": {<U+000A>    "system": $system_b,<U+000A>    "version_resolved": "$(...
+
+Inventory · files and network
+  Reads 2 · writes 5 · modifies 0 · executes 1 · removes 2 · directories 3
+  read      ⟦data_home⟧/aws-cli/aws
+  read      ⟦runtime⟧
+  write     $UNPIPE_TMP/tmp1/awscliv2.pkg
+  write     $UNPIPE_TMP/tmp1/choices.xml
+  write     ⟦bin_home⟧/aws
+  write     ⟦bin_home⟧/aws_completer
+  write     ⟦data_home⟧/aws-cli/awscli/data/install.json
+  remove    ⟦bin_home⟧/aws
+  remove    ⟦bin_home⟧/aws_completer
+  mkdir     $UNPIPE_TMP/tmp1
+  mkdir     ⟦bin_home⟧
+  mkdir     ⟦install_parent⟧
+  Network   3 request(s) to awscli.amazonaws.com
+  execute   ⟦data_home⟧/aws-cli/aws
+
+No script commands executed. Static analysis may miss behavior.
+────────────────────────────────────────────────────────
