@@ -55,6 +55,10 @@ impl Walker<'_> {
 
     pub(super) fn invalidate_files(&mut self, result: &Analysis<'_>, matched: bool) {
         for &Effect { cap, target, .. } in &result.effects {
+            if matches!(result.op, Op::Git(_)) {
+                // Git effects describe repository scopes, not exact replaced files.
+                continue;
+            }
             let Some(path) = target.path() else { continue };
             if matched && path.contains("{}") {
                 continue;
@@ -149,7 +153,7 @@ impl Walker<'_> {
 
     // Use the same rendering for direct and wrapped invocations. All option
     // parsing has already happened in the shared command decoders.
-    fn describe(&mut self, result: &Analysis<'_>, text: &str, ctx: Context) -> bool {
+    pub(super) fn describe(&mut self, result: &Analysis<'_>, text: &str, ctx: Context) -> bool {
         for label in result.op.filter_actions() {
             self.plan.action(High, label, text, ctx.conditional);
         }
@@ -309,13 +313,6 @@ impl Walker<'_> {
             Op::HostArch => return Some(Output::data(Value::literal(&self.plan.platform.arch))),
             Op::Runtime if uncertain => warn("options require review"),
             Op::Filter { .. } => return Some(self.filter(result, input)),
-            Op::Digest(file) => {
-                self.invalidate_files(result, false);
-                return Some(Output::data(Value {
-                    digest: Some(self.scope.path(file)),
-                    ..Value::unknown("runtime")
-                }));
-            }
             Op::Download {
                 url,
                 output,
@@ -343,7 +340,31 @@ impl Walker<'_> {
                     && !upload
                     && !uncertain
                 {
-                    return Some(self.download(
+                    if let Some(path) = result.response_headers {
+                        self.plan
+                            .action(Medium, "write response headers", path, ctx.conditional);
+                        if !matches!(path, "-" | "/dev/stdout" | "/dev/stderr") {
+                            let mut headers = Value {
+                                source: Some(url.to_owned()),
+                                possible: ctx.conditional,
+                                ..Value::unknown("response headers")
+                            };
+                            let inputs = self
+                                .plan
+                                .operations
+                                .last()
+                                .into_iter()
+                                .flat_map(|op| op.provenance.iter().copied());
+                            self.plan.provenance.transform(
+                                &mut headers,
+                                "response headers",
+                                inputs,
+                            );
+                            self.plan.link_values(headers.origin.as_slice());
+                            self.files.restore(&self.scope.path(path), Some(headers));
+                        }
+                    }
+                    let body = self.download(
                         url,
                         output,
                         if result.uncertainty.is_empty() {
@@ -351,7 +372,15 @@ impl Walker<'_> {
                         } else {
                             ctx.branch()
                         },
-                    ));
+                    );
+                    if result.write_status {
+                        self.plan
+                            .action(Low, "report HTTP status", url, ctx.conditional);
+                        if output.is_some() {
+                            return Some(runtime());
+                        }
+                    }
+                    return Some(body);
                 }
                 return Some(runtime());
             }
@@ -485,6 +514,10 @@ impl Walker<'_> {
         let text = format!("{} {}", child.tool, child.args.join(" "));
         if let Op::Package(scope) = child.result.op {
             self.package(&child.result, scope, &text, ctx);
+            return;
+        }
+        if !matched && matches!(child.result.op, Op::Transfer { .. }) {
+            self.apply(&child.result, &Value::default(), &text, ctx, false);
             return;
         }
         self.invalidate_files(&child.result, matched);

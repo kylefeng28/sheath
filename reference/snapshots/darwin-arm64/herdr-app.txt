@@ -21,29 +21,31 @@ Possible actions  Unresolved branches are conditional
     4. [low]      read file · $UNPIPE_TMP/tmp1/latest.json (x2)
     5. [low]      read or inspect · tr -d \n  (x2)
     6. [medium]   download · ⟦download⟧ -> $UNPIPE_TMP/tmp1/app.tar.gz  [conditional]
-    7. [low]      compare SHA-256 · $UNPIPE_TMP/tmp1/app.tar.gz  [conditional]
+    7. [low]      compute SHA-256 digest · sha256sum $UNPIPE_TMP/tmp1/app.tar.gz  [conditional]
+    8. [low]      compute SHA-256 digest · shasum -a 256 $UNPIPE_TMP/tmp1/app.tar.gz  [conditional]
+    9. [low]      compare SHA-256 · $UNPIPE_TMP/tmp1/app.tar.gz  [conditional]
                   expected sha256: ⟦want⟧
-    8. [medium]   extract archive · $UNPIPE_TMP/tmp1/app.tar.gz into $UNPIPE_TMP/tmp1
-    9. [low]      create directory · mkdir -p $HOME/.local/bin
-   10. [low]      create directory · mkdir -p $HOME/Applications
-   11. [high]     execute or unknown command · /usr/bin/codesign -dvv $UNPIPE_TMP/tmp1/Herdr.app
-   12. [high]     execute or unknown command · /usr/bin/codesign --verify --deep --strict $UNPIPE_TMP/tmp1/Herdr.app  [conditional]
-   13. [high]     execute · /usr/libexec/PlistBuddy -c Add :LSEnvironment:PATH string $HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin $UNPIPE_TMP/tmp1/Herdr.app/Contents/Info.plist  [conditional]
-   14. [high]     execute or unknown command · /usr/bin/codesign --force --sign - $UNPIPE_TMP/tmp1/Herdr.app  [conditional]
-   15. [high]     remove files · rm -rf $HOME/Applications/Herdr.app
-   16. [medium]   move · $UNPIPE_TMP/tmp1/Herdr.app -> $HOME/Applications/Herdr.app
-   17. [medium]   symlink · $HOME/Applications/Herdr.app/Contents/MacOS/Herdr -> $HOME/.local/bin/herdr-app
-   18. [high]     execute · /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f $HOME/Applications/Herdr.app
-   19. [medium]   download · https://releases.herdr.dev/core/install.sh -> <captured>  [conditional]
-   20. [critical] execute piped script · sh  [conditional]
+   10. [medium]   extract archive · $UNPIPE_TMP/tmp1/app.tar.gz into $UNPIPE_TMP/tmp1
+   11. [low]      create directory · mkdir -p $HOME/.local/bin
+   12. [low]      create directory · mkdir -p $HOME/Applications
+   13. [low]      inspect code signature · /usr/bin/codesign -dvv $UNPIPE_TMP/tmp1/Herdr.app
+   14. [low]      verify code signature · /usr/bin/codesign --verify --deep --strict $UNPIPE_TMP/tmp1/Herdr.app  [conditional]
+   15. [high]     execute · /usr/libexec/PlistBuddy -c Add :LSEnvironment:PATH string $HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin $UNPIPE_TMP/tmp1/Herdr.app/Contents/Info.plist  [conditional]
+   16. [high]     replace code signature (ad hoc) · /usr/bin/codesign --force --sign - $UNPIPE_TMP/tmp1/Herdr.app  [conditional]
+   17. [high]     remove files · rm -rf $HOME/Applications/Herdr.app
+   18. [medium]   move · $UNPIPE_TMP/tmp1/Herdr.app -> $HOME/Applications/Herdr.app
+   19. [medium]   symlink · $HOME/Applications/Herdr.app/Contents/MacOS/Herdr -> $HOME/.local/bin/herdr-app
+   20. [high]     execute · /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f $HOME/Applications/Herdr.app
+   21. [medium]   download · https://releases.herdr.dev/core/install.sh -> <captured>  [conditional]
+   22. [critical] execute piped script · sh  [conditional]
                   Producer · curl -fsSL "$releases/core/install.sh"
                   Source · https://releases.herdr.dev/core/install.sh
                   Payload unknown · bytes only available at runtime
-   21. [high]     write_user_bin · $HOME/.local/bin
-   22. [high]     write_user_bin · $HOME/.local/bin/herdr-app
+   23. [high]     write_user_bin · $HOME/.local/bin
+   24. [high]     write_user_bin · $HOME/.local/bin/herdr-app
 
 Inventory · files and network
-  Reads 5 · writes 5 · modifies 0 · executes 3 · removes 3 · directories 3
+  Reads 5 · writes 6 · modifies 1 · executes 3 · removes 3 · directories 3
   read      $HOME/.local/bin/herdr-core
   read      $UNPIPE_TMP/tmp1/Herdr.app
   read      $UNPIPE_TMP/tmp1/app.tar.gz
@@ -52,8 +54,10 @@ Inventory · files and network
   write     $HOME/.local/bin/herdr-app
   write     $HOME/Applications/Herdr.app
   write     $UNPIPE_TMP/tmp1
+  write     $UNPIPE_TMP/tmp1/Herdr.app
   write     $UNPIPE_TMP/tmp1/app.tar.gz
   write     $UNPIPE_TMP/tmp1/latest.json
+  modify    $UNPIPE_TMP/tmp1/Herdr.app
   remove    $HOME/.local/bin/herdr-app
   remove    $HOME/Applications/Herdr.app
   remove    $UNPIPE_TMP/tmp1/Herdr.app

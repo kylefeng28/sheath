@@ -19,8 +19,7 @@ sandbox = { type = "nono", profile = "git" }
 
 [[when]]
 tool = "git"
-any_arg = ["status"]
-first_only = true
+syntax = "git"
 caps = []
 
 # First matching rule wins. Omit flags for opaque arguments (no path inference).
@@ -97,6 +96,7 @@ role = "network"
 
 [[when]]
 tool = ["ls"]
+syntax = "inspection"
 role = "list"
 flags = "laAFhRtrSd1"
 default_path = "."
@@ -166,6 +166,7 @@ syntax = "awk"
 
 [[when]]
 tool = ["head", "tail"]
+syntax = "inspection"
 role = "read"
 flags = "cfFnqrv"
 value_flags = "cn"
@@ -183,7 +184,13 @@ flags = "bcdfghikMnrstuV"
 value_flags = "kt"
 
 [[when]]
-tool = ["file", "od", "hexdump", "md5", "cksum", "md5sum", "nl", "rev", "paste", "comm", "diff", "cmp", "strings"]
+tool = ["file", "hexdump", "md5", "cksum", "md5sum", "nl", "rev", "paste", "comm", "cmp", "strings"]
+role = "read"
+flags = ""
+
+[[when]]
+tool = ["od", "diff"]
+syntax = "inspection"
 role = "read"
 flags = ""
 
@@ -337,7 +344,19 @@ caps = []
 prompt = "always"
 
 [[when]]
-tool = ["systemctl", "launchctl", "crontab"]
+tool = ["setpriv"]
+syntax = "wrapper"
+role = "wrapper"
+prompt = "always"
+
+[[when]]
+tool = ["setcap", "groupadd", "useradd", "usermod", "ldconfig", "ip", "dpkg-query", "dpkg-deb", "rpmbuild"]
+syntax = "linuxadmin"
+caps = []
+prompt = "always"
+
+[[when]]
+tool = ["systemctl", "launchctl", "crontab", "service", "update-rc.d", "rc-update", "rc-status", "lighty-disable-mod"]
 syntax = "service"
 caps = []
 prompt = "always"
@@ -384,3 +403,38 @@ deny_write = [
     "~/.config/fish", "~/.gitconfig", "~/.config/sheath",
     "/usr/local/bin", "~/.local/bin", "~/.cargo/bin", "~/go/bin", "/opt/homebrew/bin",
 ]
+
+# macOS installation tools were formerly opaque. Keep explicit user approval.
+[[when]]
+tool = ["hdiutil", "ditto", "open", "installer", "pkgutil", "codesign", "xcode-select"]
+syntax = "macinstall"
+caps = []
+prompt = "always"
+
+# Describe local state and target probes without granting automatic execution.
+[[when]]
+tool = ["pushd", "popd", "unset", "mapfile", "readarray", "compgen", "hash", "wait", "umask",
+        "dialog", "tput", "getconf", "sysctl", "isainfo", "getenforce", "getent", "readelf"]
+syntax = "shellstate"
+caps = []
+prompt = "always"
+
+[[when]]
+tool = ["sha1sum", "sha512sum", "b2sum"]
+syntax = "digest"
+caps = ["read_file"]
+prompt = "always"
+
+[[when]]
+tool = ["mandb", "update-desktop-database", "gtk-update-icon-cache", "dbus-send"]
+syntax = "integration"
+caps = []
+prompt = "always"
+
+[[when]]
+tool = "pihole"
+any_arg = ["setpassword"]
+first_only = true
+syntax = "integration"
+caps = []
+prompt = "always"

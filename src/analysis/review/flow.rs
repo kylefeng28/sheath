@@ -23,8 +23,10 @@ use std::{
 
 mod execution;
 mod filters;
+mod mac_install;
 mod posix;
 use crate::analysis::value::printf;
+mod shell_state;
 mod utilities;
 
 use crate::analysis::{
@@ -36,8 +38,10 @@ use crate::analysis::{
 struct Scope {
     vars: BTreeMap<String, Value>,
     args: Vec<Value>,
+    quoted_args: BTreeMap<usize, String>,
     locals: BTreeSet<String>,
     cwd: String,
+    stack: shell_state::Stack,
 }
 
 impl Scope {
@@ -66,6 +70,7 @@ impl Scope {
                 self.args.push(merged);
             }
         }
+        self.stack.join(&other.stack);
         if self.cwd != other.cwd {
             self.cwd = "⟦cwd⟧".into();
         }
@@ -84,6 +89,7 @@ impl Scope {
 
 #[derive(Default)]
 struct Output {
+    failed_directory: Option<(String, shell_state::Stack)>,
     printed: bool,
     returned: bool,
     value: Value,
@@ -197,7 +203,18 @@ impl Walker<'_> {
                     continue;
                 }
                 let uncertain = index > 0 && result.success.is_none();
-                let skipped = uncertain.then(|| (self.scope.clone(), self.files.clone()));
+                let mut skipped = uncertain.then(|| (self.scope.clone(), self.files.clone()));
+                // A failed directory change leaves the previous cwd and stack in place.
+                let branching_directory = uncertain && result.failed_directory.is_some();
+                if let Some((scope, _)) = &mut skipped
+                    && let Some(previous) = result.failed_directory.take()
+                {
+                    if matches!(op, PipelineOperator::Or) {
+                        self.scope.restore_directory(previous);
+                    } else {
+                        scope.restore_directory(previous);
+                    }
+                }
                 let ctx = if uncertain { ctx.branch() } else { ctx };
                 let mut input = Value::default();
                 let previous = std::mem::take(&mut result);
@@ -283,6 +300,10 @@ impl Walker<'_> {
                     result = next;
                 }
                 if let Some((scope, files)) = skipped {
+                    if branching_directory && result.returned {
+                        self.scope
+                            .restore_directory((scope.cwd.clone(), scope.stack.clone()));
+                    }
                     self.scope.join(&scope, &mut self.plan.provenance);
                     self.files.join(&files, &mut self.plan.provenance);
                 }
@@ -361,11 +382,15 @@ impl Walker<'_> {
                         .flatten()
                         .map(|c| (c.condition.as_ref(), &c.body)),
                 ) {
-                    let known = condition.map_or(Some(true), |c| self.list(c, ctx).success);
+                    let condition_output = condition.map(|c| self.list(c, ctx));
+                    let known = condition_output.as_ref().map_or(Some(true), |o| o.success);
                     if known == Some(false) {
                         continue;
                     }
-                    let before = self.scope.clone();
+                    let mut before = self.scope.clone();
+                    if let Some(previous) = condition_output.and_then(|o| o.failed_directory) {
+                        before.restore_directory(previous);
+                    }
                     let before_files = self.files.clone();
                     let branch = if known.is_none() || merged.is_some() {
                         ctx.branch()
@@ -550,6 +575,18 @@ impl Walker<'_> {
                         .unwrap_or_default(),
                     _ => Value::unknown("runtime"),
                 },
+                // Download helpers often use "${2:-}" for the optional output path.
+                WordPiece::ParameterExpansion(ParameterExpr::UseDefaultValues {
+                    parameter: Parameter::Positional(n),
+                    default_value,
+                    indirect: false,
+                    ..
+                }) if *n > 0 && default_value.as_deref().unwrap_or_default().is_empty() => self
+                    .scope
+                    .args
+                    .get(*n as usize - 1)
+                    .cloned()
+                    .unwrap_or_default(),
                 WordPiece::ParameterExpansion(ParameterExpr::UseDefaultValues {
                     parameter: Parameter::Named(n),
                     default_value,
@@ -1040,6 +1077,7 @@ impl Walker<'_> {
         if let Some(body) = self.functions.get(&command).cloned() {
             let saved = self.scope.clone();
             self.scope.locals.clear();
+            self.remember_literal_args(cmd, &values);
             self.scope.args = values;
             let mut result = self.block(
                 &body,
@@ -1060,6 +1098,7 @@ impl Walker<'_> {
                 }
             }
             self.scope.args = saved.args;
+            self.scope.quoted_args = saved.quoted_args;
             result.returned = false;
             return self.emit(result, stdout_path, append);
         }
@@ -1121,6 +1160,21 @@ impl Walker<'_> {
                 return Output::data(input);
             }
         }
+        if let analysis::Op::Digest(spec) = result.op {
+            let output = self.digest(spec, &result, &input, &text, ctx);
+            return self.emit(output, stdout_path, append);
+        }
+        if let analysis::Op::ShellState(state) = &result.op {
+            let output = self.shell_state(state, &result, &input, &text, ctx);
+            return self.emit(output, stdout_path, append);
+        }
+        if let analysis::Op::MacInstall(action) = result.op {
+            if !(critical && matches!(action, analysis::MacInstall::Launch(_))) {
+                self.describe(&result, &text, ctx);
+            }
+            let output = self.mac_install(action, &values, ctx);
+            return self.emit(output, stdout_path, append);
+        }
         if let Some(output) = self.apply(&result, &input, &text, ctx, critical) {
             if ctx.capture
                 && !piped
@@ -1136,7 +1190,15 @@ impl Walker<'_> {
                 && result.children.is_empty()
                 && let Some(i) = code_index
             {
-                self.literal_shell(cmd, &values, i, ctx);
+                self.literal_shell(cmd, &values, i, ctx, false);
+            } else if result.op == analysis::Op::Wrapper(analysis::Wrapper::Identity)
+                && let [child] = result.children.as_slice()
+                && child.result.op == analysis::Op::Script(analysis::Script::Inline)
+                && detectors::is_shell(child.tool)
+                && child.result.children.is_empty()
+                && let (_, Some(i)) = detectors::code_input(child.tool, &child.args)
+            {
+                self.literal_shell(cmd, &values, child.args_start + i, ctx.branch(), true);
             }
             return self.emit(output, stdout_path, append);
         }
@@ -1257,8 +1319,17 @@ impl Walker<'_> {
             }
             "echo" | "printf" => return Output::default(),
             "cut" | "tr" if piped => {
-                if name == "cut" && input.digest.is_some() && a.contains(&"-f1") {
-                    return Output::data(input);
+                if name == "cut"
+                    && input.digest.is_some()
+                    && matches!(
+                        a,
+                        ["-d", " ", "-f", "1"]
+                            | ["-d", " ", "-f1"]
+                            | ["-d ", "-f1"]
+                            | ["-d ", "-f", "1"]
+                    )
+                {
+                    return self.emit(Output::data(input), stdout_path, append);
                 }
                 let mut value = Value::unknown("runtime");
                 value.inherit(&input);

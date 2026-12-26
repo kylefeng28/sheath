@@ -71,7 +71,8 @@ impl Stage {
         if self.always_prompt || (sandboxed && self.backend.is_some()) {
             return self.always_prompt;
         }
-        matches!(self.origin, Origin::Untrusted | Origin::UserAlias)
+        self.operation.require_sandbox
+            || matches!(self.origin, Origin::Untrusted | Origin::UserAlias)
             || !self.sensitive.is_empty()
             || self
                 .access
@@ -375,10 +376,10 @@ impl Policy {
         } in result.effects
         {
             let expanded;
-            let generated = target.path();
+            let generated = result.op.effect_path(target);
             let target = match target {
                 Target::Stdin => continue,
-                Target::Process(name) | Target::Service(name) => {
+                Target::Process(name) | Target::Service(name) | Target::Account(_, name) => {
                     review.access.push(Access {
                         cap,
                         target: Some(name.into()),

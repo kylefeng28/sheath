@@ -5,6 +5,8 @@ use std::collections::BTreeMap;
 mod binaries;
 pub mod detectors;
 mod findings;
+mod git;
+mod integration;
 mod intent;
 mod redirect;
 pub use redirect::Redirect;
@@ -14,14 +16,22 @@ pub mod value;
 pub use binaries::binary_cap;
 pub use findings::{Finding, FindingKind, Findings, Severity};
 mod archive;
+mod mac_install;
+pub use mac_install::MacInstall;
+mod checksum;
+mod linux;
 mod metadata;
 mod program;
 mod service;
 mod verification;
+pub use checksum::{Algorithm, Checksum};
+mod inspection;
+mod shell_state;
 pub use archive::Archive;
 pub use metadata::Metadata;
 pub use program::Script;
 pub use service::Service;
+pub use shell_state::ShellState;
 pub use verification::Verification;
 mod compression;
 mod stream;
@@ -45,6 +55,10 @@ pub enum Cap {
     ReadMeta,
     ModifyMeta,
     ConfigureService,
+    MountFilesystem,
+    ConfigureNetwork,
+    ChangeIdentity,
+    ModifyAccounts,
     WriteFile,
     WriteSystemBin,
     WriteUserBin,
@@ -223,6 +237,7 @@ pub enum Target<'a> {
     Suffixed(&'a str, &'static str),
     Process(&'a str),
     Service(&'a str),
+    Account(&'static str, &'a str),
     Default(&'a str),
 }
 
@@ -291,6 +306,7 @@ pub enum TempParent<'a> {
 pub enum Wrapper {
     Command,
     Elevated,
+    Identity,
     Lock,
 }
 
@@ -298,6 +314,7 @@ impl Wrapper {
     pub fn label(self) -> &'static str {
         match self {
             Self::Command => Cap::RunCommand.action().unwrap().1,
+            Self::Identity => "change process identity and run command",
             Self::Elevated => "privilege escalation",
             Self::Lock => "lock and run command",
         }
@@ -308,6 +325,8 @@ impl Wrapper {
 pub enum Op<'a> {
     #[default]
     Plain,
+    Git(git::Git),
+    Integration(&'static str),
     Basename(&'a str, &'a str),
     Date,
     Stat,
@@ -326,11 +345,13 @@ pub enum Op<'a> {
         to: &'a str,
         moving: bool,
     },
+    ShellState(ShellState<'a>),
     HostOs,
     HostArch,
     Runtime,
-    Digest(&'a str),
+    Digest(Checksum),
     DecodeBytes(Decoder),
+    MacInstall(MacInstall<'a>),
     Metadata(Metadata<'a>),
     Link {
         from: &'a str,
@@ -345,6 +366,7 @@ pub enum Op<'a> {
     Script(Script),
     Execute,
     Service(Service),
+    LinuxAdmin(linux::Admin),
     Compression(Compression),
     Package(PackageScope),
     Download {
@@ -363,7 +385,12 @@ pub enum Op<'a> {
 impl Op<'_> {
     pub fn label(&self) -> Option<&'static str> {
         Some(match self {
+            Op::MacInstall(action) => action.label(),
+            Op::Git(git) => git.label,
+            Op::Integration(label) => label,
             Op::Wrapper(wrapper) => wrapper.label(),
+            Op::Digest(spec) => spec.label(),
+            Op::ShellState(state) => state.label(),
             Op::Utility(utility) => utility.label()?,
             Op::Download { upload: true, .. } => "possible upload",
             Op::Download { .. } => "download",
@@ -378,6 +405,7 @@ impl Op<'_> {
             Op::Metadata(metadata) => metadata.label(),
             Op::Archive(archive) => archive.label(),
             Op::Verification(action) => action.label(),
+            Op::LinuxAdmin(action) => action.label(),
             Op::Service(action) => action.label(),
             Op::Script(script) => script.label(),
             Op::Execute => "execute",
@@ -391,7 +419,10 @@ impl Op<'_> {
         matches!(
             self,
             Op::Install { executable: true }
-                | Op::Metadata(Metadata::Permissions { executable: true })
+                | Op::Metadata(Metadata::Permissions {
+                    executable: true,
+                    ..
+                })
         )
     }
 }
@@ -402,6 +433,9 @@ pub struct Analysis<'a> {
     pub body_args: Vec<usize>,
     // Index in this command only. Never forward an index from a child.
     pub review_url: Option<usize>,
+    // curl can emit separate headers and status in addition to the body.
+    pub response_headers: Option<&'a str>,
+    pub write_status: bool,
     pub findings: Findings,
     pub pipe: detectors::PipeFacts,
     pub role: Option<&'a str>,
@@ -494,6 +528,23 @@ fn decode<'a>(rules: Rules<'a>, call: Call<'a, '_>, depth: usize) -> Analysis<'a
         None => rule.caps.as_ref().unwrap(),
     };
     let parsed = match rule.syntax {
+        Some(Syntax::Integration) => {
+            out.integration(call);
+            return out;
+        }
+        Some(Syntax::Git) => {
+            out.git(call);
+            return out;
+        }
+        Some(Syntax::MacInstall) => {
+            out.mac_install(call);
+            return out;
+        }
+        Some(Syntax::Inspection) => inspection::operands(rule, call),
+        Some(Syntax::ShellState) => {
+            out.shell_state(call);
+            return out;
+        }
         Some(Syntax::Utility) => {
             out.utility(rules, call, depth);
             return out;
@@ -584,6 +635,10 @@ fn decode<'a>(rules: Rules<'a>, call: Call<'a, '_>, depth: usize) -> Analysis<'a
             out.script(rules, call, depth);
             return out;
         }
+        Some(Syntax::LinuxAdmin) => {
+            out.linux_admin(call);
+            return out;
+        }
         Some(Syntax::Service) => {
             out.service(call);
             return out;
@@ -601,22 +656,7 @@ fn decode<'a>(rules: Rules<'a>, call: Call<'a, '_>, depth: usize) -> Analysis<'a
             return out;
         }
         Some(Syntax::Digest) => {
-            let files = match (call.tool, args) {
-                ("shasum", ["-a", "256", files @ ..]) if call.known(0) && call.known(1) => files,
-                (_, args) => args,
-            };
-            out.op = Op::Runtime;
-            if files.iter().any(|s| s.starts_with('-') && *s != "-") {
-                out.unsure(Reason::Unsupported);
-            } else {
-                out.paths(Cap::ReadFile, files, rule);
-                if let [file] = files
-                    && *file != "-"
-                    && (call.tool == "sha256sum" || files.len() != args.len())
-                {
-                    out.op = Op::Digest(file);
-                }
-            }
+            out.checksum(call);
             return out;
         }
         Some(syntax @ (Syntax::Sed | Syntax::Awk | Syntax::Jq)) => {

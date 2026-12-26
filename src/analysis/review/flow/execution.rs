@@ -70,6 +70,11 @@ impl Walker<'_> {
             observations.push(ExecutionObservation::stream(input, false));
         }
         let Some(result) = result else { return };
+        if let Op::MacInstall(crate::analysis::MacInstall::Launch(Some(index))) = result.op
+            && let Some(app) = args.get(index)
+        {
+            observations.push(self.executed_path(app, true));
+        }
         for (index, child) in result.children.iter().enumerate() {
             // The inline decoder creates a new literal argv. Wrapper children
             // instead retain the caller's original provenance by operand index.
@@ -160,6 +165,22 @@ impl Walker<'_> {
 }
 
 impl Walker<'_> {
+    // Functions such as Pi-hole's setpriv helper forward "$@". Remember
+    // which positional arguments were quoted verbatim at the call site.
+    pub(super) fn remember_literal_args(&mut self, cmd: &super::SimpleCommand, args: &[Value]) {
+        for (arg, word) in args.iter().zip(quoted_words(cmd)) {
+            if let Some(id) = arg.origin
+                && word == Some(arg.text.as_str())
+                && arg.known()
+                && !arg.sensitive
+                && !arg.from_write
+                && !arg.substituted
+            {
+                self.scope.quoted_args.insert(id, arg.text.clone());
+            }
+        }
+    }
+
     // Only descend into a literal that was present verbatim in the original
     // shell source. Never parse expanded arguments or recovered bytes.
     pub(super) fn literal_shell(
@@ -168,26 +189,17 @@ impl Walker<'_> {
         args: &[Value],
         index: usize,
         ctx: Context,
+        wrapped: bool,
     ) {
         let Some(code) = args.get(index) else { return };
-        let Some(word) = cmd
-            .suffix
-            .iter()
-            .flat_map(|s| &s.0)
-            .filter_map(|item| match item {
-                super::Item::Word(word) | super::Item::AssignmentWord(_, word) => Some(&word.value),
-                _ => None,
-            })
-            .nth(index)
-        else {
-            return;
-        };
+        let literal = quoted_words(cmd).nth(index).flatten() == Some(code.text.as_str());
+        let forwarded = wrapped
+            && code.origin.and_then(|id| self.scope.quoted_args.get(&id)) == Some(&code.text);
         if !code.known()
             || code.substituted
             || code.from_write
             || code.sensitive
-            || !(word.strip_prefix('\'').and_then(|w| w.strip_suffix('\'')) == Some(&code.text)
-                || word.strip_prefix('"').and_then(|w| w.strip_suffix('"')) == Some(&code.text))
+            || !(literal || forwarded)
         {
             return;
         }
@@ -237,7 +249,33 @@ impl Walker<'_> {
                     }
                 }
             }
-            parent.children.extend(children);
+            if wrapped && let Some(shell) = parent.children.first_mut() {
+                for child in &children {
+                    for kind in &child.findings {
+                        if !shell.findings.contains(kind) {
+                            shell.findings.push(*kind);
+                        }
+                    }
+                }
+                shell.children.extend(children);
+            } else {
+                parent.children.extend(children);
+            }
         }
     }
+}
+
+fn quoted_words(cmd: &super::SimpleCommand) -> impl Iterator<Item = Option<&str>> {
+    cmd.suffix
+        .iter()
+        .flat_map(|s| &s.0)
+        .filter_map(|item| match item {
+            super::Item::Word(word) | super::Item::AssignmentWord(_, word) => Some(&word.value),
+            _ => None,
+        })
+        .map(|word| {
+            word.strip_prefix('\'')
+                .and_then(|w| w.strip_suffix('\''))
+                .or_else(|| word.strip_prefix('"').and_then(|w| w.strip_suffix('"')))
+        })
 }

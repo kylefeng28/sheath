@@ -55,8 +55,8 @@ Script messages (untrusted)
   … showing the first 8 messages
 
 Possible actions  Unresolved branches are conditional
-    1. [high]     execute or unknown command · sysctl hw.optional.arm64  [conditional] (x2)
-    2. [high]     execute or unknown command · isainfo -n  [conditional] (x2)
+    1. [low]      query kernel or hardware settings · sysctl hw.optional.arm64  [conditional] (x2)
+    2. [low]      query native architecture · isainfo -n  [conditional] (x2)
     3. [critical] execute runtime code · ⟦_ansi_escapes_are_valid⟧  [conditional] (x19)
     4. [high]     write or replace file · ⟦_tmp⟧  [conditional] (x2)
     5. [high]     embedded input not evaluated · <<EOF<U+000A>f0VMRgIBAQAAAAAAAAAAAAIAAgEBAAAAeAAgAAAAAABAAAAAAAAAAAAAAAAAAAAAQQAAAEAAOAAB<U+000A>AAAAAAAAAAEAAAAFAAAAAAAAAAAAAAAAACAAAAAAAAAAIAAAAAAAJAAAAAAAAAAkAAAAAAAAAAAA<U+000A>AQAAAAAABCiAAwUAFQAGABUAByCAAwsYggMAACsAC3iBAwAAKwAxen0n<U+000A>EOF<U+000A>  [conditional] (x2)

@@ -50,83 +50,85 @@ Possible actions  Unresolved branches are conditional
    20. [high]     execute · $HOME/.codex/packages/standalone/releases/⟦metadata_version⟧-aarch64-apple-darwin/bin/codex --version  [conditional] (x2)
    21. [high]     execute · $HOME/.codex/packages/standalone/releases/⟦metadata_version⟧-aarch64-apple-darwin/codex --version  [conditional] (x2)
    22. [medium]   download · ⟦checksum_url⟧ -> $UNPIPE_TMP/tmp1/codex-package_SHA256SUMS  [conditional] (x4)
-   23. [medium]   compute digest · openssl dgst -sha256 $UNPIPE_TMP/tmp1/codex-package_SHA256SUMS  [conditional]
-   24. [medium]   download · https://github.com/openai/codex/releases/download/rust-v⟦metadata_version⟧/⟦asset⟧ -> ⟦archive_path⟧  [conditional] (x4)
-   25. [medium]   compute digest · openssl dgst -sha256 ⟦archive_path⟧  [conditional]
-   26. [low]      create directory · mkdir -p $HOME/.codex/packages/standalone/releases  [conditional] (x2)
-   27. [high]     remove files · rm -rf $HOME/.codex/packages/standalone/releases/.staging.⟦runtime⟧.⟦pid⟧  [conditional]
-   28. [low]      create directory · mkdir -p $HOME/.codex/packages/standalone/releases/.staging.⟦runtime⟧.⟦pid⟧  [conditional]
-   29. [medium]   extract archive · ⟦archive_path⟧ into $HOME/.codex/packages/standalone/releases/.staging.⟦runtime⟧.⟦pid⟧  [conditional]
-   30. [medium]   change permissions (chmod +x) · chmod 0755 $HOME/.codex/packages/standalone/releases/.staging.⟦runtime⟧.⟦pid⟧/bin/codex $HOME/.codex/packages/standalone/releases/.staging.⟦runtime⟧.⟦pid⟧/bin/codex-code-mode-host $HOME/.codex/packages/standalone/releases/.staging.⟦runtime⟧...  [conditional]
-   31. [medium]   change permissions (chmod +x) · chmod 0755 $HOME/.codex/packages/standalone/releases/.staging.⟦runtime⟧.⟦pid⟧/codex-resources/bwrap  [conditional] (x2)
-   32. [medium]   change permissions (chmod +x) · chmod 0755 $HOME/.codex/packages/standalone/releases/.staging.⟦runtime⟧.⟦pid⟧/bin/codex-exec-server  [conditional]
-   33. [medium]   symlink · bin/codex -> $HOME/.codex/packages/standalone/releases/.staging.⟦runtime⟧.⟦pid⟧/codex  [conditional]
-   34. [high]     remove files · rm -rf $HOME/.codex/packages/standalone/releases/⟦metadata_version⟧-aarch64-apple-darwin  [conditional] (x2)
-   35. [medium]   move · $HOME/.codex/packages/standalone/releases/.staging.⟦runtime⟧.⟦pid⟧ -> $HOME/.codex/packages/standalone/releases/⟦metadata_version⟧-aarch64-apple-darwin  [conditional] (x2)
-   36. [high]     remove files · rm -rf $HOME/.codex/packages/standalone/releases/.staging.⟦runtime⟧.⟦pid⟧ $UNPIPE_TMP/tmp1/extract  [conditional]
-   37. [low]      create directory · mkdir -p $HOME/.codex/packages/standalone/releases/.staging.⟦runtime⟧.⟦pid⟧/codex-resources $UNPIPE_TMP/tmp1/extract  [conditional]
-   38. [medium]   extract archive · ⟦archive_path⟧ into $UNPIPE_TMP/tmp1/extract  [conditional]
-   39. [medium]   copy · $UNPIPE_TMP/tmp1/extract/package/vendor/aarch64-apple-darwin/codex/codex -> $HOME/.codex/packages/standalone/releases/.staging.⟦runtime⟧.⟦pid⟧/codex  [conditional]
-   40. [medium]   copy · $UNPIPE_TMP/tmp1/extract/package/vendor/aarch64-apple-darwin/path/rg -> $HOME/.codex/packages/standalone/releases/.staging.⟦runtime⟧.⟦pid⟧/codex-resources/rg  [conditional]
-   41. [medium]   change permissions (chmod +x) · chmod 0755 $HOME/.codex/packages/standalone/releases/.staging.⟦runtime⟧.⟦pid⟧/codex $HOME/.codex/packages/standalone/releases/.staging.⟦runtime⟧.⟦pid⟧/codex-resources/rg  [conditional]
-   42. [medium]   copy · $UNPIPE_TMP/tmp1/extract/package/vendor/aarch64-apple-darwin/codex-resources/bwrap -> $HOME/.codex/packages/standalone/releases/.staging.⟦runtime⟧.⟦pid⟧/codex-resources/bwrap  [conditional]
-   43. [high]     remove files · rm -f $HOME/.codex/packages/standalone/.current.⟦pid⟧  [conditional]
-   44. [medium]   symlink · $HOME/.codex/packages/standalone/releases/⟦metadata_version⟧-aarch64-apple-darwin -> $HOME/.codex/packages/standalone/.current.⟦pid⟧  [conditional]
-   45. [medium]   move · $HOME/.codex/packages/standalone/.current.⟦pid⟧ -> $HOME/.codex/packages/standalone/current  [conditional] (x3)
-   46. [high]     remove files · rm -f $HOME/.codex/packages/standalone/current  [conditional]
-   47. [high]     write or replace file · $HOME/.codex/packages/standalone/selection-history.tmp.⟦pid⟧  [conditional]
-   48. [medium]   move · $HOME/.codex/packages/standalone/selection-history.tmp.⟦pid⟧ -> $HOME/.codex/packages/standalone/selection-history  [conditional]
-   49. [high]     write or replace file · $HOME/.codex/packages/standalone/auto-update-version.tmp.⟦pid⟧
-   50. [medium]   move · $HOME/.codex/packages/standalone/auto-update-version.tmp.⟦pid⟧ -> $HOME/.codex/packages/standalone/auto-update-version
-   51. [low]      create directory · mkdir -p $HOME/.local/bin
-   52. [high]     remove files · rm -f $HOME/.local/bin/.codex.⟦pid⟧  [conditional] (x2)
-   53. [medium]   symlink · $HOME/.codex/packages/standalone/current/⟦codex_relative_path⟧ -> $HOME/.local/bin/.codex.⟦pid⟧
-   54. [medium]   move · $HOME/.local/bin/.codex.⟦pid⟧ -> $HOME/.local/bin/codex (x3)
-   55. [high]     remove files · rm -f $HOME/.local/bin/codex
-   56. [medium]   symlink · $HOME/.codex/packages/standalone/current/bin/codex-code-mode-host -> $HOME/.local/bin/.codex.⟦pid⟧  [conditional]
-   57. [medium]   move · $HOME/.local/bin/.codex.⟦pid⟧ -> $HOME/.local/bin/codex-code-mode-host  [conditional] (x3)
-   58. [high]     remove files · rm -f $HOME/.local/bin/codex-code-mode-host  [conditional] (x2)
-   59. [high]     write or replace file · $UNPIPE_TMP/tmp1/profile.⟦pid⟧.tmp  [conditional]
-   60. [medium]   move · $UNPIPE_TMP/tmp1/profile.⟦pid⟧.tmp -> ⟦profile⟧  [conditional]
-   61. [medium]   append file · ⟦profile⟧
-   62. [critical] write then execute · $HOME/.local/bin/codex --version
-   63. [high]     write or replace file · $UNPIPE_TMP/tmp1/df-error
-   64. [high]     write or replace file · $UNPIPE_TMP/tmp1/processes
-   65. [low]      read file · $UNPIPE_TMP/tmp1/processes
-   66. [high]     write or replace file · $UNPIPE_TMP/tmp1/in-use
-   67. [high]     write or replace file · $UNPIPE_TMP/tmp1/lsof-error
-   68. [high]     options require review · /usr/sbin/lsof -nP -F n +D $HOME/.codex/packages/standalone/releases
-   69. [low]      inspect open files · /usr/sbin/lsof -nP -F n +D $HOME/.codex/packages/standalone/releases
-   70. [high]     register shell handler · trap if [ -n "$restore_candidate" ] && [ -d "$retired/release" ] &&<U+000A>    [ ! -e "$candidate" ] && [ ! -L "$candidate" ]; then<U+000A>    mv "$retired/release" "$candidate" && rmdir "$retired"<U+000A>  fi EXIT
-   71. [low]      read file · ⟦candidate⟧/codex-package.json  [conditional]
-   72. [high]     write or replace file · $UNPIPE_TMP/tmp1/unowned  [conditional]
-   73. [high]     write or replace file · $UNPIPE_TMP/tmp1/devices  [conditional]
-   74. [low]      create scratch directory · $HOME/.codex/packages/standalone/releases/.retired.⟦tmp2⟧  [conditional]
-   75. [medium]   move · ⟦candidate⟧ -> $HOME/.codex/packages/standalone/releases/.retired.⟦tmp2⟧/release  [conditional]
-   76. [high]     write or replace file · $UNPIPE_TMP/tmp1/processes  [conditional]
-   77. [low]      read file · $UNPIPE_TMP/tmp1/processes  [conditional]
-   78. [high]     write or replace file · $UNPIPE_TMP/tmp1/in-use  [conditional]
-   79. [high]     write or replace file · $UNPIPE_TMP/tmp1/lsof-error  [conditional]
-   80. [high]     options require review · /usr/sbin/lsof -nP -F n +D $HOME/.codex/packages/standalone/releases  [conditional]
-   81. [low]      inspect open files · /usr/sbin/lsof -nP -F n +D $HOME/.codex/packages/standalone/releases  [conditional]
-   82. [medium]   move · $HOME/.codex/packages/standalone/releases/.retired.⟦tmp2⟧/release -> ⟦candidate⟧  [conditional]
-   83. [high]     remove files · rmdir $HOME/.codex/packages/standalone/releases/.retired.⟦tmp2⟧  [conditional] (x2)
-   84. [high]     delete matching files · find $HOME/.codex/packages/standalone/releases/.retired.⟦tmp2⟧ -xdev -depth -delete  [conditional]
-   85. [high]     remove files · rm -rf $HOME/.codex/packages/standalone/install.lock.d
-   86. [low]      read file · /dev/tty (x2)
-   87. [high]     write or replace file · /dev/tty  [conditional] (x2)
-   88. [low]      read file · /dev/tty  [conditional] (x2)
-   89. [critical] execute runtime code · sh -c ⟦uninstall_cmd⟧  [conditional]
-   90. [critical] write then execute · $HOME/.local/bin/codex  [conditional] (x2)
-   91. [low]      read file · /dev/⟦launch_tty⟧  [conditional]
-   92. [high]     remove files · rm -rf $UNPIPE_TMP/tmp1  [conditional]
-   93. [high]     write_user_bin · $HOME/.local/bin
-   94. [high]     write_user_bin · $HOME/.local/bin/.codex.⟦pid⟧  [conditional]
-   95. [high]     write_user_bin · $HOME/.local/bin/codex
-   96. [high]     write_user_bin · $HOME/.local/bin/codex-code-mode-host
+   23. [low]      compute SHA-256 digest · sha256sum $UNPIPE_TMP/tmp1/codex-package_SHA256SUMS  [conditional]
+   24. [low]      compute SHA-256 digest · shasum -a 256 $UNPIPE_TMP/tmp1/codex-package_SHA256SUMS  [conditional]
+   25. [medium]   compute digest · openssl dgst -sha256 $UNPIPE_TMP/tmp1/codex-package_SHA256SUMS  [conditional]
+   26. [medium]   download · https://github.com/openai/codex/releases/download/rust-v⟦metadata_version⟧/⟦asset⟧ -> ⟦archive_path⟧  [conditional] (x4)
+   27. [low]      compute SHA-256 digest · sha256sum ⟦archive_path⟧  [conditional]
+   28. [low]      compute SHA-256 digest · shasum -a 256 ⟦archive_path⟧  [conditional]
+   29. [medium]   compute digest · openssl dgst -sha256 ⟦archive_path⟧  [conditional]
+   30. [low]      create directory · mkdir -p $HOME/.codex/packages/standalone/releases  [conditional] (x2)
+   31. [high]     remove files · rm -rf $HOME/.codex/packages/standalone/releases/.staging.⟦runtime⟧.⟦pid⟧  [conditional]
+   32. [low]      create directory · mkdir -p $HOME/.codex/packages/standalone/releases/.staging.⟦runtime⟧.⟦pid⟧  [conditional]
+   33. [medium]   extract archive · ⟦archive_path⟧ into $HOME/.codex/packages/standalone/releases/.staging.⟦runtime⟧.⟦pid⟧  [conditional]
+   34. [medium]   change permissions (chmod +x) · chmod 0755 $HOME/.codex/packages/standalone/releases/.staging.⟦runtime⟧.⟦pid⟧/bin/codex $HOME/.codex/packages/standalone/releases/.staging.⟦runtime⟧.⟦pid⟧/bin/codex-code-mode-host $HOME/.codex/packages/standalone/releases/.staging.⟦runtime⟧...  [conditional]
+   35. [medium]   change permissions (chmod +x) · chmod 0755 $HOME/.codex/packages/standalone/releases/.staging.⟦runtime⟧.⟦pid⟧/codex-resources/bwrap  [conditional] (x2)
+   36. [medium]   change permissions (chmod +x) · chmod 0755 $HOME/.codex/packages/standalone/releases/.staging.⟦runtime⟧.⟦pid⟧/bin/codex-exec-server  [conditional]
+   37. [medium]   symlink · bin/codex -> $HOME/.codex/packages/standalone/releases/.staging.⟦runtime⟧.⟦pid⟧/codex  [conditional]
+   38. [high]     remove files · rm -rf $HOME/.codex/packages/standalone/releases/⟦metadata_version⟧-aarch64-apple-darwin  [conditional] (x2)
+   39. [medium]   move · $HOME/.codex/packages/standalone/releases/.staging.⟦runtime⟧.⟦pid⟧ -> $HOME/.codex/packages/standalone/releases/⟦metadata_version⟧-aarch64-apple-darwin  [conditional] (x2)
+   40. [high]     remove files · rm -rf $HOME/.codex/packages/standalone/releases/.staging.⟦runtime⟧.⟦pid⟧ $UNPIPE_TMP/tmp1/extract  [conditional]
+   41. [low]      create directory · mkdir -p $HOME/.codex/packages/standalone/releases/.staging.⟦runtime⟧.⟦pid⟧/codex-resources $UNPIPE_TMP/tmp1/extract  [conditional]
+   42. [medium]   extract archive · ⟦archive_path⟧ into $UNPIPE_TMP/tmp1/extract  [conditional]
+   43. [medium]   copy · $UNPIPE_TMP/tmp1/extract/package/vendor/aarch64-apple-darwin/codex/codex -> $HOME/.codex/packages/standalone/releases/.staging.⟦runtime⟧.⟦pid⟧/codex  [conditional]
+   44. [medium]   copy · $UNPIPE_TMP/tmp1/extract/package/vendor/aarch64-apple-darwin/path/rg -> $HOME/.codex/packages/standalone/releases/.staging.⟦runtime⟧.⟦pid⟧/codex-resources/rg  [conditional]
+   45. [medium]   change permissions (chmod +x) · chmod 0755 $HOME/.codex/packages/standalone/releases/.staging.⟦runtime⟧.⟦pid⟧/codex $HOME/.codex/packages/standalone/releases/.staging.⟦runtime⟧.⟦pid⟧/codex-resources/rg  [conditional]
+   46. [medium]   copy · $UNPIPE_TMP/tmp1/extract/package/vendor/aarch64-apple-darwin/codex-resources/bwrap -> $HOME/.codex/packages/standalone/releases/.staging.⟦runtime⟧.⟦pid⟧/codex-resources/bwrap  [conditional]
+   47. [high]     remove files · rm -f $HOME/.codex/packages/standalone/.current.⟦pid⟧  [conditional]
+   48. [medium]   symlink · $HOME/.codex/packages/standalone/releases/⟦metadata_version⟧-aarch64-apple-darwin -> $HOME/.codex/packages/standalone/.current.⟦pid⟧  [conditional]
+   49. [medium]   move · $HOME/.codex/packages/standalone/.current.⟦pid⟧ -> $HOME/.codex/packages/standalone/current  [conditional] (x3)
+   50. [high]     remove files · rm -f $HOME/.codex/packages/standalone/current  [conditional]
+   51. [high]     write or replace file · $HOME/.codex/packages/standalone/selection-history.tmp.⟦pid⟧  [conditional]
+   52. [medium]   move · $HOME/.codex/packages/standalone/selection-history.tmp.⟦pid⟧ -> $HOME/.codex/packages/standalone/selection-history  [conditional]
+   53. [high]     write or replace file · $HOME/.codex/packages/standalone/auto-update-version.tmp.⟦pid⟧
+   54. [medium]   move · $HOME/.codex/packages/standalone/auto-update-version.tmp.⟦pid⟧ -> $HOME/.codex/packages/standalone/auto-update-version
+   55. [low]      create directory · mkdir -p $HOME/.local/bin
+   56. [high]     remove files · rm -f $HOME/.local/bin/.codex.⟦pid⟧  [conditional] (x2)
+   57. [medium]   symlink · $HOME/.codex/packages/standalone/current/⟦codex_relative_path⟧ -> $HOME/.local/bin/.codex.⟦pid⟧
+   58. [medium]   move · $HOME/.local/bin/.codex.⟦pid⟧ -> $HOME/.local/bin/codex (x3)
+   59. [high]     remove files · rm -f $HOME/.local/bin/codex
+   60. [medium]   symlink · $HOME/.codex/packages/standalone/current/bin/codex-code-mode-host -> $HOME/.local/bin/.codex.⟦pid⟧  [conditional]
+   61. [medium]   move · $HOME/.local/bin/.codex.⟦pid⟧ -> $HOME/.local/bin/codex-code-mode-host  [conditional] (x3)
+   62. [high]     remove files · rm -f $HOME/.local/bin/codex-code-mode-host  [conditional] (x2)
+   63. [high]     write or replace file · $UNPIPE_TMP/tmp1/profile.⟦pid⟧.tmp  [conditional]
+   64. [medium]   move · $UNPIPE_TMP/tmp1/profile.⟦pid⟧.tmp -> ⟦profile⟧  [conditional]
+   65. [medium]   append file · ⟦profile⟧
+   66. [critical] write then execute · $HOME/.local/bin/codex --version
+   67. [high]     write or replace file · $UNPIPE_TMP/tmp1/df-error
+   68. [high]     write or replace file · $UNPIPE_TMP/tmp1/processes
+   69. [low]      read file · $UNPIPE_TMP/tmp1/processes
+   70. [high]     write or replace file · $UNPIPE_TMP/tmp1/in-use
+   71. [high]     write or replace file · $UNPIPE_TMP/tmp1/lsof-error
+   72. [low]      inspect open files · /usr/sbin/lsof -nP -F n +D $HOME/.codex/packages/standalone/releases
+   73. [high]     register shell handler · trap if [ -n "$restore_candidate" ] && [ -d "$retired/release" ] &&<U+000A>    [ ! -e "$candidate" ] && [ ! -L "$candidate" ]; then<U+000A>    mv "$retired/release" "$candidate" && rmdir "$retired"<U+000A>  fi EXIT
+   74. [low]      read file · ⟦candidate⟧/codex-package.json  [conditional]
+   75. [high]     write or replace file · $UNPIPE_TMP/tmp1/unowned  [conditional]
+   76. [high]     write or replace file · $UNPIPE_TMP/tmp1/devices  [conditional]
+   77. [low]      create scratch directory · $HOME/.codex/packages/standalone/releases/.retired.⟦tmp2⟧  [conditional]
+   78. [medium]   move · ⟦candidate⟧ -> $HOME/.codex/packages/standalone/releases/.retired.⟦tmp2⟧/release  [conditional]
+   79. [high]     write or replace file · $UNPIPE_TMP/tmp1/processes  [conditional]
+   80. [low]      read file · $UNPIPE_TMP/tmp1/processes  [conditional]
+   81. [high]     write or replace file · $UNPIPE_TMP/tmp1/in-use  [conditional]
+   82. [high]     write or replace file · $UNPIPE_TMP/tmp1/lsof-error  [conditional]
+   83. [low]      inspect open files · /usr/sbin/lsof -nP -F n +D $HOME/.codex/packages/standalone/releases  [conditional]
+   84. [medium]   move · $HOME/.codex/packages/standalone/releases/.retired.⟦tmp2⟧/release -> ⟦candidate⟧  [conditional]
+   85. [high]     remove files · rmdir $HOME/.codex/packages/standalone/releases/.retired.⟦tmp2⟧  [conditional] (x2)
+   86. [high]     delete matching files · find $HOME/.codex/packages/standalone/releases/.retired.⟦tmp2⟧ -xdev -depth -delete  [conditional]
+   87. [high]     remove files · rm -rf $HOME/.codex/packages/standalone/install.lock.d
+   88. [low]      read file · /dev/tty (x2)
+   89. [high]     write or replace file · /dev/tty  [conditional] (x2)
+   90. [low]      read file · /dev/tty  [conditional] (x2)
+   91. [critical] execute runtime code · sh -c ⟦uninstall_cmd⟧  [conditional]
+   92. [critical] write then execute · $HOME/.local/bin/codex  [conditional] (x2)
+   93. [low]      read file · /dev/⟦launch_tty⟧  [conditional]
+   94. [high]     remove files · rm -rf $UNPIPE_TMP/tmp1  [conditional]
+   95. [high]     write_user_bin · $HOME/.local/bin
+   96. [high]     write_user_bin · $HOME/.local/bin/.codex.⟦pid⟧  [conditional]
+   97. [high]     write_user_bin · $HOME/.local/bin/codex
+   98. [high]     write_user_bin · $HOME/.local/bin/codex-code-mode-host
 
 Inventory · files and network
-  Reads 55 · writes 31 · modifies 7 · executes 7 · removes 17 · directories 9
+  Reads 54 · writes 31 · modifies 7 · executes 7 · removes 17 · directories 9
   read      $HOME/.codex/app-server-daemon/app-server-updater.pid
   read      $HOME/.codex/packages
   read      $HOME/.codex/packages/standalone
@@ -160,7 +162,6 @@ Inventory · files and network
   read      $HOME/.local/bin
   read      $HOME/.local/bin/.codex.⟦pid⟧
   read      $HOME/.local/bin/codex-code-mode-host
-  read      $PWD/n
   read      $UNPIPE_TMP/tmp1/codex-package_SHA256SUMS
   read      $UNPIPE_TMP/tmp1/devices
   read      $UNPIPE_TMP/tmp1/df-error

@@ -587,3 +587,136 @@ fn exec_keeps_a_runtime_path_when_the_child_cannot_be_decoded() {
         );
     }
 }
+
+#[test]
+fn git_repository_scope_and_mutations_agree_across_reviews() {
+    let fixture = Fixture::new();
+    for (source, bucket, target) in [
+        (
+            "git -C /tmp -C project -C '' rev-parse HEAD",
+            "reads",
+            "/tmp/project",
+        ),
+        (
+            "git -C /tmp -C project status --porcelain",
+            "writes",
+            "/tmp/project/.git/index",
+        ),
+        (
+            "git -C /local config --get remote.origin.url",
+            "reads",
+            "/local/.git/config",
+        ),
+        (
+            "git -C /local config --system --add safe.directory /local",
+            "writes",
+            "/etc/gitconfig",
+        ),
+        (
+            "git -C /tmp clone -q --depth 20 https://example.invalid/a.git dest",
+            "writes",
+            "/tmp/dest",
+        ),
+        ("git -C /tmp clone ../src dest", "reads", "/tmp/../src"),
+        (
+            "git -C /tmp -c gc.auto=0 fetch origin",
+            "writes",
+            "/tmp/.git",
+        ),
+        ("git -C /tmp pull --no-rebase --quiet", "writes", "/tmp"),
+        ("git -C /tmp clean --quiet --force -d", "removes", "/tmp"),
+        ("git -C /tmp clean -n --no-dry-run -f", "removes", "/tmp"),
+        ("git -C /tmp reset --hard HEAD", "removes", "/tmp"),
+        ("git -C /tmp switch main", "writes", "/tmp"),
+    ] {
+        for report in fixture.pair(source) {
+            assert!(
+                report["inventory"][bucket]
+                    .as_array()
+                    .unwrap()
+                    .contains(&json!(target)),
+                "{source}: {report}"
+            );
+        }
+    }
+    for report in fixture.pair("git clean -ndfx") {
+        assert_eq!(report["inventory"]["removes"], json!([]));
+    }
+}
+
+#[test]
+fn git_unknown_modes_remain_uncertain_and_secrets_are_not_rendered() {
+    let fixture = Fixture::new();
+    for source in [
+        "git alias-not-modeled",
+        "git -C",
+        "git status --unknown",
+        "git \"$subcommand\"",
+    ] {
+        for report in fixture.pair(source) {
+            assert_eq!(report["incomplete"], true, "{source}: {report}");
+        }
+    }
+    for source in [
+        "git -c http.extraHeader=private-test-value fetch origin",
+        "git config --global credential.helper private-test-value",
+        "git clone https://u:private-test-value@example.invalid/project.git",
+        "pihole setpassword private-test-value",
+        "env pihole setpassword private-test-value",
+    ] {
+        for binary in [SHEATH, UNPIPE] {
+            for json in [true, false] {
+                assert!(fixture.run(binary, source, json).status.success());
+            }
+        }
+    }
+}
+
+#[test]
+fn installer_maintenance_distinguishes_caches_ipc_and_opaque_helpers() {
+    let fixture = Fixture::new();
+    for (source, expected) in [
+        ("mandb -q", "/var/cache/man"),
+        (
+            "gtk-update-icon-cache -f -t /icons/hicolor",
+            "/icons/hicolor/icon-theme.cache",
+        ),
+        ("update-desktop-database /apps", "/apps/mimeinfo.cache"),
+    ] {
+        for report in fixture.pair(source) {
+            assert!(
+                report["inventory"]["writes"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&json!(expected)),
+                "{report}"
+            );
+        }
+    }
+    for report in fixture.pair(
+        "dbus-send --system --dest=org.example --type=method_call /example org.example.Refresh",
+    ) {
+        let op = &report["operations"][0];
+        assert!(
+            op["label"]
+                .as_str()
+                .unwrap()
+                .contains("system D-Bus method")
+        );
+        assert_eq!(op["effects"][0]["target"], "org.example");
+        assert_eq!(op["effects"][0]["cap"], "unknown");
+        assert_eq!(report["inventory"]["reads"], json!([]));
+    }
+    for source in [
+        "getFTLConfigValue web",
+        "setFTLConfigValue web x",
+        "pihole-FTL migrate v6",
+        "opencode --version",
+        "./git --version",
+        "./pihole setpassword x",
+    ] {
+        for report in fixture.pair(source) {
+            assert_eq!(report["incomplete"], true, "{source}: {report}");
+        }
+    }
+}

@@ -22,36 +22,40 @@ Possible actions  Unresolved branches are conditional
     5. [low]      read or inspect · tr -d \n  (x2)
     6. [high]     sed program requires review · sed -n s/.*"linux-⟦arch⟧":{\([^}]*\)}.*/\1/p
     7. [medium]   download · ⟦download⟧ -> $UNPIPE_TMP/tmp1/app.tar.gz  [conditional]
-    8. [low]      compare SHA-256 · $UNPIPE_TMP/tmp1/app.tar.gz  [conditional]
+    8. [low]      compute SHA-256 digest · sha256sum $UNPIPE_TMP/tmp1/app.tar.gz  [conditional]
+    9. [low]      compute SHA-256 digest · shasum -a 256 $UNPIPE_TMP/tmp1/app.tar.gz  [conditional]
+   10. [low]      compare SHA-256 · $UNPIPE_TMP/tmp1/app.tar.gz  [conditional]
                   expected sha256: ⟦want⟧
-    9. [medium]   extract archive · $UNPIPE_TMP/tmp1/app.tar.gz into $UNPIPE_TMP/tmp1
-   10. [low]      create directory · mkdir -p $HOME/.local/bin
-   11. [low]      create directory · mkdir -p $HOME/.local/share
-   12. [high]     remove files · rm -rf $HOME/.local/share/herdr-app.new
-   13. [medium]   move · $UNPIPE_TMP/tmp1/herdr-app -> $HOME/.local/share/herdr-app.new
-   14. [high]     remove files · rm -rf $HOME/.local/share/herdr-app
-   15. [medium]   move · $HOME/.local/share/herdr-app.new -> $HOME/.local/share/herdr-app
-   16. [medium]   symlink · $HOME/.local/share/herdr-app/herdr-app -> $HOME/.local/bin/herdr-app
-   17. [low]      create directory · mkdir -p $HOME/.local/share/applications $HOME/.local/share/icons/hicolor/scalable/apps
-   18. [medium]   copy · $HOME/.local/share/herdr-app/herdr-app.svg -> $HOME/.local/share/icons/hicolor/scalable/apps/herdr-app.svg
-   19. [high]     write or replace file · $HOME/.local/share/applications/herdr-app.desktop
-   20. [high]     embedded input not evaluated · <<EOF<U+000A>[Desktop Entry]<U+000A>Type=Application<U+000A>Name=Herdr<U+000A>Comment=Terminals and coding agents that keep running<U+000A>Exec=$bin/herdr-app<U+000A>Icon=herdr-app<U+000A>Terminal=false<U+000A>Categories=Development;<U+000A>StartupWMClass=herdr-app<U+000A>EOF<U+000A>
-   21. [high]     execute or unknown command · update-desktop-database $HOME/.local/share/applications  [conditional]
-   22. [high]     execute or unknown command · gtk-update-icon-cache -f -t $HOME/.local/share/icons/hicolor  [conditional]
-   23. [high]     execute or unknown command · dbus-send --session --type=signal /KIconLoader org.kde.KIconLoader.iconChanged int32:0  [conditional]
-   24. [medium]   download · https://releases.herdr.dev/core/install.sh -> <captured>  [conditional]
-   25. [critical] execute piped script · sh  [conditional]
+   11. [medium]   extract archive · $UNPIPE_TMP/tmp1/app.tar.gz into $UNPIPE_TMP/tmp1
+   12. [low]      create directory · mkdir -p $HOME/.local/bin
+   13. [low]      create directory · mkdir -p $HOME/.local/share
+   14. [high]     remove files · rm -rf $HOME/.local/share/herdr-app.new
+   15. [medium]   move · $UNPIPE_TMP/tmp1/herdr-app -> $HOME/.local/share/herdr-app.new
+   16. [high]     remove files · rm -rf $HOME/.local/share/herdr-app
+   17. [medium]   move · $HOME/.local/share/herdr-app.new -> $HOME/.local/share/herdr-app
+   18. [medium]   symlink · $HOME/.local/share/herdr-app/herdr-app -> $HOME/.local/bin/herdr-app
+   19. [low]      create directory · mkdir -p $HOME/.local/share/applications $HOME/.local/share/icons/hicolor/scalable/apps
+   20. [medium]   copy · $HOME/.local/share/herdr-app/herdr-app.svg -> $HOME/.local/share/icons/hicolor/scalable/apps/herdr-app.svg
+   21. [high]     write or replace file · $HOME/.local/share/applications/herdr-app.desktop
+   22. [high]     embedded input not evaluated · <<EOF<U+000A>[Desktop Entry]<U+000A>Type=Application<U+000A>Name=Herdr<U+000A>Comment=Terminals and coding agents that keep running<U+000A>Exec=$bin/herdr-app<U+000A>Icon=herdr-app<U+000A>Terminal=false<U+000A>Categories=Development;<U+000A>StartupWMClass=herdr-app<U+000A>EOF<U+000A>
+   23. [high]     refresh desktop entry cache · update-desktop-database $HOME/.local/share/applications  [conditional]
+   24. [high]     refresh icon theme cache · gtk-update-icon-cache -f -t $HOME/.local/share/icons/hicolor  [conditional]
+   25. [high]     send session D-Bus signal (receiver effects unknown) · dbus-send --session --type=signal /KIconLoader org.kde.KIconLoader.iconChanged int32:0  [conditional]
+   26. [medium]   download · https://releases.herdr.dev/core/install.sh -> <captured>  [conditional]
+   27. [critical] execute piped script · sh  [conditional]
                   Producer · curl -fsSL "$releases/core/install.sh"
                   Source · https://releases.herdr.dev/core/install.sh
                   Payload unknown · bytes only available at runtime
-   26. [high]     write_user_bin · $HOME/.local/bin
-   27. [high]     write_user_bin · $HOME/.local/bin/herdr-app
+   28. [high]     write_user_bin · $HOME/.local/bin
+   29. [high]     write_user_bin · $HOME/.local/bin/herdr-app
 
 Inventory · files and network
-  Reads 8 · writes 8 · modifies 0 · executes 0 · removes 4 · directories 5
+  Reads 10 · writes 10 · modifies 0 · executes 0 · removes 4 · directories 5
   read      $HOME/.local/bin/herdr-core
+  read      $HOME/.local/share/applications
   read      $HOME/.local/share/herdr-app.new
   read      $HOME/.local/share/herdr-app/herdr-app.svg
+  read      $HOME/.local/share/icons/hicolor
   read      $HOME/.local/share/icons/hicolor/icon-theme.cache
   read      $UNPIPE_TMP/tmp1/app.tar.gz
   read      $UNPIPE_TMP/tmp1/herdr-app
@@ -59,8 +63,10 @@ Inventory · files and network
   read      ⟦have⟧
   write     $HOME/.local/bin/herdr-app
   write     $HOME/.local/share/applications/herdr-app.desktop
+  write     $HOME/.local/share/applications/mimeinfo.cache
   write     $HOME/.local/share/herdr-app
   write     $HOME/.local/share/herdr-app.new
+  write     $HOME/.local/share/icons/hicolor/icon-theme.cache
   write     $HOME/.local/share/icons/hicolor/scalable/apps/herdr-app.svg
   write     $UNPIPE_TMP/tmp1
   write     $UNPIPE_TMP/tmp1/app.tar.gz

@@ -210,9 +210,8 @@ fn permissions(out: &mut dyn Write, stages: &[Stage], color: bool) -> io::Result
             writeln!(out, " {keys:?} (values hidden)")?;
         } else {
             if !stage.args.is_empty() {
-                if stage.access.iter().any(|a| a.cap == Cap::Network)
-                    && let std::borrow::Cow::Owned(safe) =
-                        redact_request(&format!("{} {}", stage.name, stage.args.join(" ")))
+                if let std::borrow::Cow::Owned(safe) =
+                    redact_request(&format!("{} {}", stage.name, stage.args.join(" ")))
                 {
                     write!(out, " {safe:?}")?;
                 } else {

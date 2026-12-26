@@ -23,6 +23,7 @@ fn shell_wrapper(s: &str) -> bool {
     matches!(
         basename(s),
         "sudo"
+            | "setpriv"
             | "doas"
             | "env"
             | "command"

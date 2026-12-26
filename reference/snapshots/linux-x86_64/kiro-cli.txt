@@ -35,25 +35,25 @@ Possible actions  Unresolved branches are conditional
     5. [critical] execute runtime code · ⟦LIBC_PATH⟧  [conditional]
     6. [high]     embedded input not evaluated · <<EOF<U+000A>$version<U+000A>EOF<U+000A>  [conditional] (x3)
     7. [high]     unresolved shell expression · ((major > GLIBC_MIN_MAJOR || (major == GLIBC_MIN_MAJOR && minor >= GLIBC_MIN_MINOR)))  [conditional] (x3)
-    8. [high]     execute or unknown command · getconf GNU_LIBC_VERSION  [conditional]
+    8. [low]      query system configuration · getconf GNU_LIBC_VERSION  [conditional]
     9. [high]     inspect shared libraries (may execute target) · ldd /bin/ls  [conditional]
-   10. [medium]   download · https://prod.download.cli.kiro.dev/stable/latest/manifest.json -> ⟦output⟧  [conditional] (x2)
-   11. [medium]   download · https://prod.download.cli.kiro.dev/stable/latest/manifest.json -> <captured>  [conditional] (x2)
-   12. [high]     jq program requires review · jq -r --arg path kirocli-x86_64-linux-musl.zip (.packages[]?, .versions[]?.packages[]?)<U+000A>            | select(.download == $path or (.download | endswith("/" + $path))) | .sha256 // empty  [conditional]
-   13. [low]      read file · /dev/tty  [conditional] (x4)
-   14. [high]     unresolved substitution in test · [[ "$package_kind" == "zip" && -f "$(zip_install_dir)/$BINARY_NAME" ]]  [conditional]
-   15. [medium]   download · https://prod.download.cli.kiro.dev/stable/latest/kirocli-x86_64-linux-musl.zip -> ⟦output⟧  [conditional] (x2)
-   16. [medium]   download · https://prod.download.cli.kiro.dev/stable/latest/kirocli-x86_64-linux-musl.zip -> <stdout>  [conditional] (x2)
-   17. [low]      compare SHA-256 · /kirocli-x86_64-linux-musl.zip  [conditional]
+   10. [medium]   download · https://prod.download.cli.kiro.dev/stable/latest/manifest.json -> <captured>  [conditional] (x2)
+   11. [high]     jq program requires review · jq -r --arg path kirocli-x86_64-linux-musl.zip (.packages[]?, .versions[]?.packages[]?)<U+000A>            | select(.download == $path or (.download | endswith("/" + $path))) | .sha256 // empty  [conditional]
+   12. [low]      read file · /dev/tty  [conditional] (x4)
+   13. [high]     unresolved substitution in test · [[ "$package_kind" == "zip" && -f "$(zip_install_dir)/$BINARY_NAME" ]]  [conditional]
+   14. [medium]   download · https://prod.download.cli.kiro.dev/stable/latest/kirocli-x86_64-linux-musl.zip -> /kirocli-x86_64-linux-musl.zip  [conditional] (x2)
+   15. [low]      compute SHA-256 digest · sha256sum /kirocli-x86_64-linux-musl.zip  [conditional]
+   16. [low]      compare SHA-256 · /kirocli-x86_64-linux-musl.zip  [conditional]
                   expected sha256: ⟦expected_checksum⟧
                   expected value derived from $PWD/kirocli-x86_64-linux-musl.zip
-   18. [high]     remove files · rm -f /kirocli-x86_64-linux-musl.zip  [conditional]
-   19. [low]      create directory · mkdir -p /extract  [conditional]
-   20. [medium]   extract archive · unzip -q /kirocli-x86_64-linux-musl.zip -d /extract  [conditional]
-   21. [medium]   change permissions (chmod +x) · chmod +x /extract/kirocli/install.sh  [conditional]
-   22. [high]     child command requires review · env ⟦runtime⟧ /extract/kirocli/install.sh  [conditional]
-   23. [high]     launch another command · env ⟦runtime⟧ /extract/kirocli/install.sh  [conditional]
-   24. [high]     remove files · rm -f ⟦runtime⟧/kiro-cli-chat  [conditional]
+                  file downloaded from https://prod.download.cli.kiro.dev/stable/latest/kirocli-x86_64-linux-musl.zip
+   17. [high]     remove files · rm -f /kirocli-x86_64-linux-musl.zip  [conditional]
+   18. [low]      create directory · mkdir -p /extract  [conditional]
+   19. [medium]   extract archive · unzip -q /kirocli-x86_64-linux-musl.zip -d /extract  [conditional]
+   20. [medium]   change permissions (chmod +x) · chmod +x /extract/kirocli/install.sh  [conditional]
+   21. [high]     child command requires review · env ⟦runtime⟧ /extract/kirocli/install.sh  [conditional]
+   22. [high]     launch another command · env ⟦runtime⟧ /extract/kirocli/install.sh  [conditional]
+   23. [high]     remove files · rm -f ⟦runtime⟧/kiro-cli-chat  [conditional]
 
 Inventory · files and network
   Reads 7 · writes 2 · modifies 1 · executes 0 · removes 2 · directories 3
@@ -65,14 +65,14 @@ Inventory · files and network
   read      /kirocli-x86_64-linux-musl.zip
   read      /tmp
   write     /extract
-  write     ⟦output⟧
+  write     /kirocli-x86_64-linux-musl.zip
   modify    /extract/kirocli/install.sh
   remove    /kirocli-x86_64-linux-musl.zip
   remove    ⟦runtime⟧/kiro-cli-chat
   mkdir     $HOME/.kiro-cli-install-⟦tmp2⟧
   mkdir     /extract
   mkdir     /tmp/kiro-cli-install-⟦tmp1⟧
-  Network   8 request(s) to prod.download.cli.kiro.dev
+  Network   4 request(s) to prod.download.cli.kiro.dev
   chmod +x  /extract/kirocli/install.sh
 
 No script commands executed. Static analysis may miss behavior.

@@ -15,6 +15,10 @@ impl Cap {
             | Self::RunScript
             | Self::WriteSystemBin
             | Self::WriteUserBin
+            | Self::MountFilesystem
+            | Self::ConfigureNetwork
+            | Self::ChangeIdentity
+            | Self::ModifyAccounts
             | Self::ConfigureService
             | Self::DeleteFile
             | Self::DeleteDir
@@ -52,6 +56,10 @@ impl Cap {
             Self::ReadDir => "read_dir",
             Self::ReadMeta => "read_meta",
             Self::ModifyMeta => "modify_meta",
+            Self::MountFilesystem => "mount_filesystem",
+            Self::ConfigureNetwork => "configure_network",
+            Self::ChangeIdentity => "change_identity",
+            Self::ModifyAccounts => "modify_accounts",
             Self::ConfigureService => "configure_service",
             Self::WriteFile => "write_file",
             Self::WriteSystemBin | Self::WriteUserBin => self.binary_label().unwrap(),
@@ -103,9 +111,31 @@ impl Analysis<'_> {
 
     pub fn action(&self) -> Option<(Severity, &'static str)> {
         let risk = match self.op {
+            Op::ShellState(_) | Op::Digest(_)
+                if self
+                    .uncertainty
+                    .iter()
+                    .any(|r| *r != super::Reason::Runtime) =>
+            {
+                High
+            }
+            Op::ShellState(
+                super::ShellState::KernelChange | super::ShellState::Dialog { password: true, .. },
+            ) => High,
+            Op::ShellState(super::ShellState::Dialog { .. }) => Medium,
+            Op::ShellState(_) | Op::Digest(_) => self
+                .effects
+                .iter()
+                .map(|e| e.cap.severity())
+                .max()
+                .unwrap_or(Low),
+            Op::Git(ref git) => git.risk,
+            Op::Integration(_) => High,
+            Op::MacInstall(action) => action.risk(),
             Op::Utility(Utility::Libraries) if self.has(Cap::RunCommand) => High,
             Op::Utility(Utility::OpenFiles) if self.has(Cap::ReadDir) => Low,
             Op::Utility(Utility::LockDescriptor) => Low,
+            Op::LinuxAdmin(action) => action.risk(),
             Op::Wrapper(_) => High,
             Op::Compression(_) if self.has(Cap::DeleteFile) => High,
             Op::Compression(_) => Medium,
@@ -119,6 +149,9 @@ impl Analysis<'_> {
             Op::Execute
             | Op::Service(_)
             | Op::Script(_)
+            | Op::Metadata(Metadata::Permissions {
+                recursive: true, ..
+            })
             | Op::Metadata(Metadata::Clear | Metadata::Delete(_) | Metadata::Set(_)) => High,
             Op::Link { .. }
             | Op::Archive(_)

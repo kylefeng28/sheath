@@ -129,7 +129,7 @@ pub struct Value {
     pub trace: detectors::Trace,
     pub text: String,
     pub source: Option<String>,
-    pub digest: Option<String>,
+    pub digest: Option<(super::Algorithm, String)>,
 }
 
 impl AsRef<str> for Value {
@@ -270,31 +270,40 @@ impl Value {
 // This table contains only simulated writes. A missing file never triggers
 // a filesystem read. Relative paths have already been scoped by the caller.
 #[derive(Default, Clone)]
-pub struct Files(BTreeMap<String, Value>);
+pub struct Files {
+    entries: BTreeMap<String, Value>,
+    // Mount provenance ID -> optional explicit mount point and image origin.
+    pub(crate) mounts: BTreeMap<usize, (Option<String>, Value)>,
+}
 
 impl Files {
     pub fn get(&self, path: &str) -> Option<&Value> {
-        self.0.get(path)
+        self.entries.get(path)
     }
     pub fn remove(&mut self, path: &str) {
-        self.0.remove(path);
+        self.entries.remove(path);
     }
     pub fn restore(&mut self, path: &str, value: Option<Value>) {
         if path == "/dev/null" {
             return;
         }
         if let Some(value) = value {
-            self.0.insert(path.to_owned(), value);
+            self.entries.insert(path.to_owned(), value);
         } else {
             self.remove(path);
         }
     }
     pub fn join(&mut self, other: &Self, graph: &mut Provenance) {
-        for (path, value) in &mut self.0 {
+        for (id, (mount, image)) in &other.mounts {
+            self.mounts
+                .entry(*id)
+                .or_insert_with(|| (mount.clone(), image.clone()));
+        }
+        for (path, value) in &mut self.entries {
             value.join(other.get(path), "file", graph);
         }
-        for (path, value) in &other.0 {
-            self.0.entry(path.clone()).or_insert_with(|| {
+        for (path, value) in &other.entries {
+            self.entries.entry(path.clone()).or_insert_with(|| {
                 let mut merged = Value::unknown("file");
                 merged.join(Some(value), "file", graph);
                 merged

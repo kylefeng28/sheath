@@ -10,6 +10,8 @@
 Warnings
   ! Runtime value from https://mise.jdx.dev/releases.tsv cannot be resolved statically
     Offline: --resolve-value 'index=<value>' · Trusted single-token endpoint only: --resolve-url 'https://mise.jdx.dev/releases.tsv'
+  ! Runtime value from https://mise.jdx.dev/releases.tsv cannot be resolved statically
+    Offline: --resolve-value 'index=<value>'
   ! Analysis limit reached. Review remaining commands manually
   ! Analysis incomplete: ambiguous decoder input or options
   ! Analysis incomplete: value or provenance limit reached
@@ -26,34 +28,29 @@ Script messages (untrusted)
   … showing the first 8 messages
 
 Possible actions  Unresolved branches are conditional
-    1. [medium]   download · https://mise.jdx.dev/releases.tsv -> <captured>  [conditional]
-    2. [high]     network options require review · wget -qO- https://mise.jdx.dev/releases.tsv  [conditional]
-                  Endpoint · https://mise.jdx.dev/releases.tsv
-    3. [high]     inspect shared libraries (may execute target) · ldd ⟦candidate⟧  [conditional]
-    4. [high]     options require review · head -1  [conditional]
-    5. [high]     archive options require review · tar --version (x3)
-    6. [medium]   archive operation · tar --version (x3)
-    7. [high]     execute · $HOME/.local/bin/mise version  [conditional]
-    8. [low]      create scratch directory · $UNPIPE_TMP/tmp1
-    9. [high]     execute · ⟦runtime⟧  [conditional] (x2)
-   10. [critical] execute runtime code · ⟦runtime⟧ -c  [conditional]
-   11. [low]      create directory · mkdir -p $HOME/.local/bin (in ⟦runtime⟧)  [conditional]
-   12. [high]     remove files · rm -f $HOME/.local/bin/mise (in ⟦runtime⟧)  [conditional]
-   13. [low]      create scratch directory · $UNPIPE_TMP/tmp2
-   14. [high]     archive options require review · tar --version  [conditional] (x3)
-   15. [medium]   archive operation · tar --version  [conditional] (x3)
-   16. [medium]   decompress (zstd) · zstd -d -c $UNPIPE_TMP/tmp1/⟦filename⟧  [conditional]
-   17. [high]     archive options require review · tar --no-same-owner -xf -  [conditional]
-   18. [medium]   extract archive · - into $UNPIPE_TMP/tmp2  [conditional]
-   19. [high]     archive options require review · tar --no-same-owner -xf $UNPIPE_TMP/tmp1/⟦filename⟧  [conditional]
-   20. [medium]   extract archive · $UNPIPE_TMP/tmp1/⟦filename⟧ into $UNPIPE_TMP/tmp2  [conditional]
-   21. [medium]   change ownership · chown 0:0 mise/bin/mise  [conditional]
-   22. [medium]   change permissions (chmod +x) · chmod 755 mise/bin/mise  [conditional]
-   23. [medium]   move · $UNPIPE_TMP/tmp2/mise/bin/mise -> $HOME/.local/bin/mise
-   24. [high]     remove files · rm -rf $UNPIPE_TMP/tmp1 (in /)
-   25. [high]     remove files · rm -rf $UNPIPE_TMP/tmp2 (in /)
-   26. [high]     write_user_bin · $HOME/.local/bin
-   27. [high]     write_user_bin · $HOME/.local/bin/mise
+    1. [medium]   download · https://mise.jdx.dev/releases.tsv -> <captured>  [conditional] (x2)
+    2. [high]     inspect shared libraries (may execute target) · ldd ⟦candidate⟧  [conditional]
+    3. [high]     archive options require review · tar --version (x3)
+    4. [medium]   archive operation · tar --version (x3)
+    5. [high]     execute · $HOME/.local/bin/mise version  [conditional]
+    6. [low]      create scratch directory · $UNPIPE_TMP/tmp1
+    7. [high]     execute · ⟦runtime⟧  [conditional] (x2)
+    8. [critical] execute runtime code · ⟦runtime⟧ -c  [conditional]
+    9. [low]      create directory · mkdir -p $HOME/.local/bin (in ⟦runtime⟧)  [conditional]
+   10. [high]     remove files · rm -f $HOME/.local/bin/mise (in ⟦runtime⟧)  [conditional]
+   11. [low]      create scratch directory · $UNPIPE_TMP/tmp2
+   12. [high]     archive options require review · tar --version  [conditional] (x3)
+   13. [medium]   archive operation · tar --version  [conditional] (x3)
+   14. [medium]   decompress (zstd) · zstd -d -c $UNPIPE_TMP/tmp1/⟦filename⟧  [conditional]
+   15. [medium]   extract archive · - into $UNPIPE_TMP/tmp2  [conditional]
+   16. [medium]   extract archive · $UNPIPE_TMP/tmp1/⟦filename⟧ into $UNPIPE_TMP/tmp2  [conditional]
+   17. [medium]   change ownership · chown 0:0 mise/bin/mise  [conditional]
+   18. [medium]   change permissions (chmod +x) · chmod 755 mise/bin/mise  [conditional]
+   19. [medium]   move · $UNPIPE_TMP/tmp2/mise/bin/mise -> $HOME/.local/bin/mise
+   20. [high]     remove files · rm -rf $UNPIPE_TMP/tmp1 (in /)
+   21. [high]     remove files · rm -rf $UNPIPE_TMP/tmp2 (in /)
+   22. [high]     write_user_bin · $HOME/.local/bin
+   23. [high]     write_user_bin · $HOME/.local/bin/mise
 
 Inventory · files and network
   Reads 4 · writes 2 · modifies 1 · executes 1 · removes 4 · directories 3

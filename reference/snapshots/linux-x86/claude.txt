@@ -40,25 +40,27 @@ Possible actions  Unresolved branches are conditional
     7. [high]     jq program requires review · jq -r .platforms["⟦platform⟧"].size // empty  [conditional]
     8. [medium]   download · https://downloads.claude.ai/claude-code-releases/⟦version⟧/manifest.zst.json -> <captured>  [conditional] (x2)
     9. [medium]   download · https://downloads.claude.ai/claude-code-releases/⟦version⟧/⟦platform⟧/claude.zst -> $HOME/.claude/downloads/claude-⟦version⟧-⟦platform⟧.zst  [conditional] (x2)
-   10. [low]      compare SHA-256 · $HOME/.claude/downloads/claude-⟦version⟧-⟦platform⟧.zst  [conditional]
+   10. [low]      compute SHA-256 digest · sha256sum $HOME/.claude/downloads/claude-⟦version⟧-⟦platform⟧.zst  [conditional]
+   11. [low]      compare SHA-256 · $HOME/.claude/downloads/claude-⟦version⟧-⟦platform⟧.zst  [conditional]
                   expected sha256: ⟦zst_checksum⟧
                   expected value derived from https://downloads.claude.ai/claude-code-releases/⟦version⟧/manifest.zst.json
                   file downloaded from https://downloads.claude.ai/claude-code-releases/⟦version⟧/⟦platform⟧/claude.zst
-   11. [medium]   decompress (zstd) · zstd -d -q -c $HOME/.claude/downloads/claude-⟦version⟧-⟦platform⟧.zst  [conditional]
-   12. [medium]   write filtered output · head -c ⟦size⟧ -> $HOME/.claude/downloads/claude-⟦version⟧-⟦platform⟧  [conditional]
-   13. [low]      compare SHA-256 · $HOME/.claude/downloads/claude-⟦version⟧-⟦platform⟧  [conditional]
+   12. [medium]   decompress (zstd) · zstd -d -q -c $HOME/.claude/downloads/claude-⟦version⟧-⟦platform⟧.zst  [conditional]
+   13. [medium]   write filtered output · head -c ⟦size⟧ -> $HOME/.claude/downloads/claude-⟦version⟧-⟦platform⟧  [conditional]
+   14. [low]      compute SHA-256 digest · sha256sum $HOME/.claude/downloads/claude-⟦version⟧-⟦platform⟧  [conditional] (x2)
+   15. [low]      compare SHA-256 · $HOME/.claude/downloads/claude-⟦version⟧-⟦platform⟧  [conditional]
                   expected sha256: ⟦checksum⟧
                   expected value derived from https://downloads.claude.ai/claude-code-releases/⟦version⟧/manifest.json
                   file downloaded from https://downloads.claude.ai/claude-code-releases/⟦version⟧/⟦platform⟧/claude.zst
-   14. [high]     remove files · rm -f $HOME/.claude/downloads/claude-⟦version⟧-⟦platform⟧.zst  [conditional]
-   15. [medium]   download · https://downloads.claude.ai/claude-code-releases/⟦version⟧/⟦platform⟧/claude -> $HOME/.claude/downloads/claude-⟦version⟧-⟦platform⟧  [conditional] (x2)
-   16. [high]     remove files · rm -f $HOME/.claude/downloads/claude-⟦version⟧-⟦platform⟧  [conditional] (x3)
-   17. [low]      compare SHA-256 · $HOME/.claude/downloads/claude-⟦version⟧-⟦platform⟧  [conditional]
+   16. [high]     remove files · rm -f $HOME/.claude/downloads/claude-⟦version⟧-⟦platform⟧.zst  [conditional]
+   17. [medium]   download · https://downloads.claude.ai/claude-code-releases/⟦version⟧/⟦platform⟧/claude -> $HOME/.claude/downloads/claude-⟦version⟧-⟦platform⟧  [conditional] (x2)
+   18. [high]     remove files · rm -f $HOME/.claude/downloads/claude-⟦version⟧-⟦platform⟧  [conditional] (x3)
+   19. [low]      compare SHA-256 · $HOME/.claude/downloads/claude-⟦version⟧-⟦platform⟧  [conditional]
                   expected sha256: ⟦checksum⟧
                   expected value derived from https://downloads.claude.ai/claude-code-releases/⟦version⟧/manifest.json
                   file downloaded from https://downloads.claude.ai/claude-code-releases/⟦version⟧/⟦platform⟧/claude
-   18. [medium]   change permissions (chmod +x) · chmod +x $HOME/.claude/downloads/claude-⟦version⟧-⟦platform⟧
-   19. [critical] write then execute · $HOME/.claude/downloads/claude-⟦version⟧-⟦platform⟧ install ⟦runtime⟧  [conditional]
+   20. [medium]   change permissions (chmod +x) · chmod +x $HOME/.claude/downloads/claude-⟦version⟧-⟦platform⟧
+   21. [critical] write then execute · $HOME/.claude/downloads/claude-⟦version⟧-⟦platform⟧ install ⟦runtime⟧  [conditional]
 
 Inventory · files and network
   Reads 5 · writes 2 · modifies 1 · executes 1 · removes 2 · directories 1

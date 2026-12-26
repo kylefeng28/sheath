@@ -5,6 +5,9 @@ use serde::Deserialize;
 #[derive(Deserialize, Copy, Clone, PartialEq, Eq, Debug)]
 #[serde(rename_all = "lowercase")]
 pub enum Syntax {
+    Git,
+    Integration,
+    MacInstall,
     Find,
     Cd,
     Ps,
@@ -28,8 +31,11 @@ pub enum Syntax {
     Verification,
     Script,
     Service,
+    LinuxAdmin,
     Package,
     Uname,
+    ShellState,
+    Inspection,
     Grep,
     Utility,
 }

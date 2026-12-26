@@ -44,6 +44,10 @@ pub struct Identity {
 
 #[derive(Default, Clone, Debug, Serialize)]
 pub struct Operation {
+    // More precise review of a formerly opaque tool cannot authorize it
+    // outside its configured sandbox, even through a wrapper.
+    #[serde(skip)]
+    pub(crate) require_sandbox: bool,
     // Snapshot the file's origin at execution, before subsequent writes or deletes.
     #[serde(skip)]
     pub(crate) executions: Vec<ExecutionObservation>,
@@ -82,8 +86,20 @@ impl Operation {
     }
 
     pub fn decode(&mut self, result: &Analysis, path: &impl Fn(&str) -> String) {
+        self.require_sandbox = matches!(result.op, Op::Git(_));
         self.label = result.label().map(str::to_owned);
+        if let Op::LinuxAdmin(action) = result.op {
+            self.severity = self.severity.max(action.risk());
+        }
+        if matches!(result.op, Op::ShellState(_) | Op::Digest(_))
+            && let Some((risk, _)) = result.action()
+        {
+            self.severity = self.severity.max(risk);
+        }
         self.executable = result.op.makes_executable();
+        if let Op::Git(git) = &result.op {
+            self.host.clone_from(&git.host);
+        }
         if let Op::Download {
             url: Some(url),
             upload,
@@ -103,9 +119,10 @@ impl Operation {
             let (target_kind, target) = match e.target {
                 Target::None => ("none", None),
                 Target::Stdin => ("stdin", None),
+                Target::Account(kind, name) => (kind, Some(name.to_owned())),
                 Target::Service(name) => ("service", Some(name.to_owned())),
                 Target::Process(p) => ("process", Some(p.to_owned())),
-                target => ("path", target.path().as_deref().map(path)),
+                target => ("path", result.op.effect_path(target).as_deref().map(path)),
             };
             Effect {
                 cap: e.cap,
@@ -124,6 +141,7 @@ impl Operation {
                 ..Self::default()
             };
             op.decode(&child.result, path);
+            self.require_sandbox |= op.require_sandbox;
             if matches!(result.op, Op::Find) {
                 op.mark_find_matches();
             }
