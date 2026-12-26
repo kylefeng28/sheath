@@ -205,6 +205,64 @@ impl<'a> Analysis<'a> {
         let (mut url, mut output, mut upload) = (None, None, false);
         let mut words = call.args.iter().copied().enumerate();
         while let Some((i, arg)) = words.next() {
+            let (option, attached) = if arg.starts_with("--") {
+                arg.split_once('=')
+                    .map_or((arg, None), |(key, val)| (key, Some(val)))
+            } else if call.tool == "curl"
+                && arg.len() > 2
+                && ["-d", "-T", "-F"]
+                    .iter()
+                    .any(|prefix| arg.starts_with(prefix))
+            {
+                (&arg[..2], Some(&arg[2..]))
+            } else {
+                (arg, None)
+            };
+            if matches!(
+                (call.tool, option),
+                (
+                    "curl",
+                    "-T" | "-d"
+                        | "-F"
+                        | "--form"
+                        | "--data"
+                        | "--upload-file"
+                        | "--data-binary"
+                        | "--data-raw"
+                ) | (
+                    "wget",
+                    "--post-file" | "--post-data" | "--body-file" | "--body-data"
+                )
+            ) {
+                upload = true;
+                let Some((index, data)) = attached.map(|val| (i, val)).or_else(|| words.next())
+                else {
+                    self.unsure(Reason::Ambiguous);
+                    break;
+                };
+                let path = match option {
+                    "-T" | "--upload-file" | "--post-file" | "--body-file" => Some(data),
+                    "-F" | "--form" => data
+                        .split_once("=@")
+                        .or_else(|| data.split_once("=<"))
+                        .map(|(_, p)| p.split(';').next().unwrap_or_default()),
+                    "-d" | "--data" | "--data-binary" => data.strip_prefix('@'),
+                    _ => None,
+                };
+                if let Some(path) = path {
+                    self.effect(
+                        Cap::ReadFile,
+                        if path == "-" {
+                            Target::Stdin
+                        } else {
+                            Target::Path(path)
+                        },
+                    );
+                } else {
+                    self.body_args.push(index);
+                }
+                continue;
+            }
             if !call.known(i) {
                 if arg.starts_with('-') || url.replace(arg).is_some() {
                     self.unsure(Reason::Ambiguous);
@@ -228,29 +286,6 @@ impl<'a> Analysis<'a> {
                     }
                     if path != "-" {
                         self.effect(Cap::WriteFile, Target::Path(path));
-                    }
-                }
-                ("curl", "-T" | "-d" | "-F" | "--data" | "--upload-file" | "--data-binary")
-                | ("wget", "--post-file" | "--post-data") => {
-                    upload = true;
-                    let Some((_, data)) = words.next() else {
-                        self.unsure(Reason::Ambiguous);
-                        break;
-                    };
-                    let path = match arg {
-                        "-T" | "--upload-file" | "--post-file" => Some(data),
-                        "-F" => data.split_once("=@").map(|(_, path)| path),
-                        _ => data.strip_prefix('@'),
-                    };
-                    if let Some(path) = path {
-                        self.effect(
-                            Cap::ReadFile,
-                            if path == "-" {
-                                Target::Stdin
-                            } else {
-                                Target::Path(path)
-                            },
-                        );
                     }
                 }
                 (_, s) if s.starts_with("https://") || s.starts_with("http://") => {

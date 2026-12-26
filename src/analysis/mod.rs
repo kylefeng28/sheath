@@ -360,6 +360,8 @@ impl Op<'_> {
 
 #[derive(Debug, PartialEq, Eq, Default)]
 pub struct Analysis<'a> {
+    // Request body operands are indices, never copies of their values.
+    pub body_args: Vec<usize>,
     pub findings: Findings,
     pub pipe: detectors::PipeFacts,
     pub role: Option<&'a str>,

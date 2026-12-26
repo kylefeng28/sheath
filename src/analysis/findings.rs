@@ -25,6 +25,7 @@ impl Severity {
 #[serde(rename_all = "snake_case")]
 pub enum FindingKind {
     SensitivePath,
+    SensitiveUpload,
     Persistence,
     HiddenCharacter,
     ObfuscatedCommand,
@@ -38,6 +39,7 @@ pub enum FindingKind {
 impl FindingKind {
     pub fn label(self) -> &'static str {
         match self {
+            Self::SensitiveUpload => "sensitive upload",
             Self::SensitivePath => "sensitive path",
             Self::Persistence => "persistence",
             Self::HiddenCharacter => "hidden character",

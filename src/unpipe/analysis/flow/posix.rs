@@ -26,6 +26,14 @@ fn basename(path: &str, suffix: &str) -> Output {
 }
 
 impl Walker<'_> {
+    fn transfer_source(&mut self, path: &str) -> Option<Value> {
+        if crate::analysis::detectors::transfer::sensitive(path) {
+            Some(self.read_file(path))
+        } else {
+            self.downloads.get(path).cloned()
+        }
+    }
+
     fn scratch(
         &mut self,
         directory: bool,
@@ -288,7 +296,7 @@ impl Walker<'_> {
             }
             .map(|(from, to)| {
                 (
-                    self.downloads.get(&self.scope.path(from)).cloned(),
+                    self.transfer_source(&self.scope.path(from)),
                     self.scope.path(to),
                 )
             });
@@ -355,7 +363,7 @@ impl Walker<'_> {
             Op::Transfer { from, to, moving } => {
                 let source = self.scope.path(from);
                 let dest = self.scope.path(to);
-                let mut original = self.downloads.get(&source).cloned();
+                let mut original = self.transfer_source(&source);
                 self.invalidate_files(result, false);
                 if let Some(value) = &mut original {
                     value.possible |= ctx.conditional;

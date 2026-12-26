@@ -693,7 +693,8 @@ impl Walker<'_> {
                         | IoRedirect::OutputAndError(_, false) => device(Cap::WriteFile),
                         _ => {}
                     }
-                    return None;
+                    return matches!(r, IoRedirect::File(None | Some(0), Kind::Read, _))
+                        .then_some(v.text);
                 }
                 self.scope.path(&v.text)
             }
@@ -782,12 +783,13 @@ impl Walker<'_> {
                 .into(),
             );
             // Escape before presentation. Even reconstructed text is never parsed or executed.
-            let mut chars = input.text.chars().take(4096).peekable();
+            let payload = crate::preview::redact_request(&input.text);
+            let mut chars = payload.chars().take(4096).peekable();
             while chars.peek().is_some() {
                 let line = chars.by_ref().take(160).collect::<String>();
                 details.push(format!("│ {}", excerpt(&line)));
             }
-            if input.text.chars().nth(4096).is_some() {
+            if payload.chars().nth(4096).is_some() {
                 details.push("… payload truncated".into());
             }
         }
@@ -820,6 +822,7 @@ impl Walker<'_> {
             source: Some(path.into()),
             ..Value::unknown("file")
         });
+        value.sensitive |= detectors::transfer::sensitive(path);
         self.plan.provenance.step(&mut value, "read_file");
         value
     }
@@ -857,7 +860,14 @@ impl Walker<'_> {
         let mut values = vec![];
         let mut argv_truncated = false;
         let mut operation = analysis::report::Operation {
-            tool: if command.is_empty() {
+            tool: if tool.sensitive
+                || (tool.trace.decoded
+                    && command.contains(|c: char| {
+                        c.is_whitespace() || c.is_control() || c == '@' || c == '?'
+                    }))
+            {
+                "[redacted]".into()
+            } else if command.is_empty() {
                 "assignment".into()
             } else {
                 command.clone()
@@ -1116,6 +1126,25 @@ impl Walker<'_> {
         );
         if !command.is_empty() {
             self.plan.operations[index].decode(&result, &|p| self.scope.path(p));
+        }
+        if let Some(finding) = detectors::transfer::inspect(
+            &result,
+            input.sensitive,
+            &|file| {
+                let path = self.scope.path(file);
+                detectors::transfer::sensitive(&path)
+                    || self
+                        .downloads
+                        .get(&path)
+                        .is_some_and(|value| value.sensitive)
+            },
+            &|i| values.get(i).is_some_and(|arg| arg.sensitive),
+        ) {
+            let op = &mut self.plan.operations[index];
+            if !op.findings.contains(&finding.kind) {
+                op.findings.push(finding.kind);
+            }
+            self.plan.findings.add(finding);
         }
         self.plan.findings.merge(&result.findings);
         for effect in &result.effects {

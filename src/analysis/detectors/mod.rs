@@ -1,6 +1,7 @@
 //! Pure detectors consume facts from either evaluator. No IO or policy decisions.
 mod obfuscation;
 pub mod paths;
+pub mod transfer;
 pub mod unicode;
 use super::{Analysis, Cap, Finding, FindingKind, Findings, Op, PackageScope, Severity};
 pub use obfuscation::{Trace, execution};
@@ -52,6 +53,9 @@ pub(super) fn commands(result: &mut Analysis<'_>, tool: &str, args: &[&str]) {
         download: matches!(result.op, Op::Download { output: None, url: Some(url), .. } if remote(url)),
         passthrough: basename(tool) == "cat" && matches!(args, [] | ["-"]),
     };
+    if let Some(finding) = transfer::inspect(result, false, &transfer::sensitive, &|_| false) {
+        result.findings.add(finding);
+    }
     if let Op::Service(super::Service::Registration(reason)) = result.op {
         result.findings.add(Finding::new(
             FindingKind::Persistence,
