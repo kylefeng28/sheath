@@ -97,6 +97,11 @@ impl Plan {
             all.merge(&local);
             for child in &mut op.children {
                 inspect(child, shell, home, all, changes);
+                for kind in &child.findings {
+                    if !op.findings.contains(kind) {
+                        op.findings.push(*kind);
+                    }
+                }
             }
         }
         let mut changes = BTreeMap::new();

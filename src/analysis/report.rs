@@ -128,16 +128,43 @@ impl Operation {
             };
             op.decode(&child.result, path);
             if matches!(result.op, Op::Find) {
-                for e in &mut op.effects {
-                    if e.target.as_deref().is_some_and(|p| p.contains("{}")) {
-                        e.target = None;
-                        e.target_kind = "match";
-                        e.certainty = Certainty::Possible;
-                    }
-                }
+                op.mark_find_matches();
             }
             self.children.push(op);
         }
+    }
+
+    fn mark_find_matches(&mut self) {
+        for e in &mut self.effects {
+            if e.target.as_deref().is_some_and(|p| p.contains("{}")) {
+                e.target = None;
+                e.target_kind = "match";
+                e.certainty = Certainty::Possible;
+            }
+        }
+        for child in &mut self.children {
+            child.mark_find_matches();
+        }
+    }
+
+    // Approval uses flattened accesses. Reattach a derived capability to
+    // its original command so wrappers never duplicate a child's write.
+    pub fn attach_binary(&mut self, binary: &Effect) -> bool {
+        if self.effects.iter().any(|e| {
+            e.target == binary.target && e.cap.changes_path() && e.redirect == binary.redirect
+        }) {
+            if !self
+                .effects
+                .iter()
+                .any(|e| e.cap == binary.cap && e.target == binary.target)
+            {
+                self.effects.push(binary.clone());
+            }
+            return true;
+        }
+        self.children
+            .iter_mut()
+            .any(|child| child.attach_binary(binary))
     }
 
     pub fn observe(&mut self, findings: &Findings) {

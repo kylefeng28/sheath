@@ -31,50 +31,26 @@ impl Operation {
         self.executable |= flow.executable;
         self.host = self.host.take().or(flow.host);
         self.label = self.label.take().or(flow.label);
-        // Runtime placeholders and wildcards refer to the already expanded
-        // operands. Keep the concrete argument list, including zero matches.
         for effect in flow.effects {
-            let symbolic = effect
-                .target
-                .as_deref()
-                .is_some_and(|p| p.contains(['⟦', '*']));
-            if symbolic
-                && !effect
-                    .target
-                    .as_deref()
-                    .is_some_and(|p| p.starts_with("$UNPIPE_TMP/"))
+            let path = effect.target.as_deref().unwrap_or_default();
+            // The walker assigns a unique name to a temporary creation. Its
+            // concrete counterpart only knows the parent or template.
+            if self.tool == "mktemp"
+                && !effect.redirect
+                && (path.starts_with("$UNPIPE_TMP/") || path.contains("⟦tmp"))
             {
+                self.effects.retain(|e| e.redirect || e.cap != effect.cap);
+                self.effects.push(effect);
                 continue;
             }
-            if let Some(known) = self.effects.iter_mut().find(|known| {
+            // Preserve additional typed effects. Wildcards and symbolic
+            // aliases for operands we already expanded are not extra files.
+            let alias = path.contains(['⟦', '*']) || path.starts_with(['$', '~']);
+            if !self.effects.iter().any(|known| {
                 known.cap == effect.cap
                     && known.redirect == effect.redirect
-                    && (known.target.as_deref() == effect.target.as_deref()
-                        || effect
-                            .target
-                            .as_deref()
-                            .is_some_and(|p| p.starts_with("$UNPIPE_TMP/"))
-                        || known
-                            .target
-                            .as_deref()
-                            .is_some_and(|p| equivalent(p, effect.target.as_deref())))
+                    && (known.target == effect.target || alias)
             }) {
-                if effect
-                    .target
-                    .as_deref()
-                    .is_some_and(|p| p.starts_with("$UNPIPE_TMP/"))
-                {
-                    *known = effect;
-                }
-            } else if !self
-                .effects
-                .iter()
-                .any(|e| e.cap == effect.cap && e.redirect == effect.redirect)
-                || !effect
-                    .target
-                    .as_deref()
-                    .is_some_and(|p| p.starts_with(['$', '~']))
-            {
                 self.effects.push(effect);
             }
         }
@@ -93,16 +69,6 @@ impl Operation {
             self.mark_untrusted();
         }
     }
-}
-
-fn equivalent(concrete: &str, symbolic: Option<&str>) -> bool {
-    let Some(symbolic) = symbolic else {
-        return false;
-    };
-    symbolic
-        .strip_prefix("$PWD/")
-        .is_some_and(|p| p == concrete.strip_prefix("./").unwrap_or(concrete))
-        || (concrete == "." && symbolic == "$PWD")
 }
 
 /// A concrete pipeline only contains simple commands. Nested substitutions

@@ -119,5 +119,12 @@
         "incomplete": false
     },
     "severity": "medium",
-    "incomplete": false
+    "incomplete": false,
+    "evidence": [
+        {
+            "kind": "action",
+            "severity": "medium",
+            "reason": "append file"
+        }
+    ]
 }

@@ -261,31 +261,29 @@ pub fn operations(stages: &[Stage]) -> Vec<crate::analysis::report::Operation> {
             if i > 0 && (stage.pipe.shell || stage.resolves_to_shell()) {
                 op.findings.push(FindingKind::ShellPipe);
             }
-            for a in &stage.access {
-                if a.redirect
-                    && let Some(path) = &a.target
-                {
+            for a in stage.access.iter().filter(|a| a.redirect) {
+                if let Some(path) = &a.target {
                     op.effects.push(Effect::redirect(a.cap, path.clone()));
-                    continue;
                 }
-                if a.target.is_some()
-                    && matches!(a.cap, Cap::WriteSystemBin | Cap::WriteUserBin)
-                    && !op
-                        .effects
-                        .iter()
-                        .any(|e| e.cap == a.cap && e.target == a.target)
-                {
-                    op.effects.push(Effect {
-                        cap: a.cap,
-                        target: a.target.clone(),
-                        target_kind: "path",
-                        certainty: a.certainty,
-                        redirect: a.redirect
-                            || stage
-                                .access
-                                .iter()
-                                .any(|item| item.redirect && item.target == a.target),
-                    });
+            }
+            for a in stage
+                .access
+                .iter()
+                .filter(|a| a.target.is_some() && a.cap.binary_label().is_some())
+            {
+                let redirect = stage
+                    .access
+                    .iter()
+                    .any(|other| other.redirect && other.target == a.target);
+                let binary = Effect {
+                    cap: a.cap,
+                    target: a.target.clone(),
+                    target_kind: "path",
+                    certainty: a.certainty,
+                    redirect,
+                };
+                if !op.attach_binary(&binary) && !op.has_cap(a.cap) {
+                    op.effects.push(binary);
                 }
             }
             if !stage.sensitive.is_empty() {
