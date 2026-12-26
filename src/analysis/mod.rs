@@ -25,6 +25,7 @@ mod operands;
 mod packages;
 pub use packages::PackageScope;
 mod posix;
+mod utilities;
 pub use operands::Syntax;
 
 #[derive(Clone, Copy, Debug, Deserialize, serde::Serialize, PartialEq, Eq)]
@@ -450,6 +451,10 @@ fn decode<'a>(rules: Rules<'a>, call: Call<'a, '_>, depth: usize) -> Analysis<'a
         None => rule.caps.as_ref().unwrap(),
     };
     let parsed = match rule.syntax {
+        Some(Syntax::Utility) => {
+            out.utility(rules, call, depth);
+            return out;
+        }
         Some(Syntax::Basename) => {
             out.op = Op::Runtime;
             let words = args.strip_prefix(&["--"]).unwrap_or(args);

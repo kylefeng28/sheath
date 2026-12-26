@@ -1164,7 +1164,7 @@ impl Walker<'_> {
         }
         if !result.effects.is_empty()
             && result.effects.iter().all(|effect| effect.cap.read_only())
-            && name != "cut"
+            && !matches!(name, "cut" | "lsof" | "read" | "[" | "test")
         {
             let mut value = Value::unknown("runtime");
             let mut origins = Vec::new();
@@ -1214,10 +1214,7 @@ impl Walker<'_> {
             "type" => return Output::data(Value::unknown("runtime")),
             "alias" if a == ["local=typeset"] => return Output::default(),
             "alias" | "unalias" => (High, "shell alias requires review"),
-            "ldd" => {
-                for file in a.iter().filter(|word| !word.starts_with('-')) {
-                    self.plan.operations[index].read(self.scope.path(file));
-                }
+            "ldd" if has(Cap::RunCommand) => {
                 (High, "inspect shared libraries (may execute target)")
             }
             "return" => {
@@ -1240,13 +1237,8 @@ impl Walker<'_> {
                 }
                 return Output::default();
             }
-            "lsof" => return self.inspect_open_files(a, ctx),
-            "lockf" | "flock"
-                if a.len() == 1 && !last.is_empty() && last.bytes().all(|b| b.is_ascii_digit()) =>
-            {
-                (Low, "lock file descriptor")
-            }
-            "lockf" | "flock" => (High, "lock and run command"),
+            "lsof" => return self.inspect_open_files(&result, &text, ctx),
+            "lockf" | "flock" if !unsupported => (Low, "lock file descriptor"),
             "exec" if a.is_empty() => return Output::default(),
             "trap" if matches!(a, [handler, "EXIT" | "0"] if self.functions.contains_key(*handler)) =>
             {

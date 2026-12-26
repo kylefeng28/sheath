@@ -1,20 +1,18 @@
-//! Pure output and metadata models. No process or filesystem access.
+//! Utility-specific presentation of shared effects.
 use super::super::Risk::*;
 use super::{Context, Output, Value, Walker};
+use crate::analysis::{Analysis, Cap};
 
 impl Walker<'_> {
-    // Only Unpipe models lsof's directory scan.
-    pub(super) fn inspect_open_files(&mut self, args: &[&str], ctx: Context) -> Output {
-        for word in args {
-            if (word.contains('/') || word.starts_with('$'))
-                && let Some(op) = self.plan.operations.last_mut()
-            {
-                op.read(self.scope.path(word));
-            }
-        }
-        if args.iter().any(|a| a.starts_with("+D")) {
+    pub(super) fn inspect_open_files(
+        &mut self,
+        result: &Analysis<'_>,
+        text: &str,
+        ctx: Context,
+    ) -> Output {
+        if result.effects.iter().any(|e| e.cap == Cap::ReadDir) {
             self.plan
-                .action(Low, "inspect open files", &args.join(" "), ctx.conditional);
+                .action(Low, "inspect open files", text, ctx.conditional);
         }
         Output::data(Value::unknown("runtime"))
     }

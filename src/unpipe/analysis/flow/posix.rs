@@ -512,7 +512,9 @@ impl Walker<'_> {
                 if uncertain {
                     warn("child command requires review");
                 }
-                warn(if elevated {
+                warn(if matches!(name, "flock" | "lockf") {
+                    "lock and run command"
+                } else if elevated {
                     "privilege escalation"
                 } else {
                     "launch another command"

@@ -218,8 +218,20 @@ value_flags = "w"
 prompt = "always"
 
 [[when]]
-tool = ["whoami", "id", "groups", "uptime", "who", "w", "tty", "cal", "nproc", "arch", "sw_vers", "dirname", "printf", "seq", "tr", "yes", "sleep"]
+tool = ["whoami", "id", "groups", "uptime", "who", "w", "tty", "cal", "nproc", "arch", "sw_vers", "printf", "seq", "tr", "yes", "sleep"]
 caps = []
+
+[[when]]
+tool = "dirname"
+syntax = "utility"
+caps = []
+
+# Previously unknown tools keep mandatory review even for metadata queries.
+[[when]]
+tool = ["ldd", "lsof", "flock", "lockf", "read", "test", "[", "trap"]
+syntax = "utility"
+caps = []
+prompt = "always"
 
 [[when]]
 tool = ["date"]

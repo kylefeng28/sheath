@@ -472,3 +472,82 @@ fn uncertain_decoding_never_becomes_a_safe_literal() {
     );
     assert!(symbolic.children.is_empty() && symbolic.uncertainty.contains(&Reason::Runtime));
 }
+
+#[test]
+fn utility_operands_do_not_confuse_file_data_with_metadata_or_text() {
+    for (tool, args, effects) in [
+        (
+            "lsof",
+            &["+D", "tree"][..],
+            vec![Effect::new(ReadDir, Path("tree"))],
+        ),
+        (
+            "lsof",
+            &["-nP", "-p", "42"],
+            vec![Effect::new(ReadMeta, Process("42"))],
+        ),
+        (
+            "ldd",
+            &["-v", "demo"],
+            vec![
+                Effect::new(ReadFile, Path("demo")),
+                Effect::possible(RunCommand, Path("demo")),
+            ],
+        ),
+        (
+            "test",
+            &["-f", "demo"],
+            vec![Effect::new(ReadMeta, Path("demo"))],
+        ),
+        (
+            "[",
+            &["!", "-d", "tree", "]"],
+            vec![Effect::new(ReadMeta, Path("tree"))],
+        ),
+        ("test", &["-n", "demo"], vec![]),
+        ("dirname", &["/tmp/demo"], vec![]),
+        ("read", &["-r", "name"], vec![Effect::new(ReadFile, Stdin)]),
+        (
+            "trap",
+            &["cleanup", "EXIT"],
+            vec![Effect::new(RunScript, None)],
+        ),
+        ("trap", &["-", "EXIT"], vec![]),
+    ] {
+        let result = analyze_words(tool, args);
+        assert_eq!(result.effects, effects, "{tool} {args:?}");
+        assert!(result.uncertainty.is_empty());
+    }
+    for (tool, args) in [
+        ("lsof", &["+D"][..]),
+        ("ldd", &["--unknown"]),
+        ("test", &["-invalid", "demo"]),
+        ("read", &["-u", "3", "name"]),
+    ] {
+        assert!(!analyze_words(tool, args).uncertainty.is_empty());
+    }
+}
+
+#[test]
+fn lock_children_keep_their_own_effects_and_shell_pipe_detection() {
+    let descriptor = analyze_words("flock", &["-n", "9"]);
+    assert!(descriptor.effects.is_empty() && descriptor.children.is_empty());
+    let lock = analyze_words("flock", &["-w", "5", "state.lock", "cat", "demo"]);
+    assert!(
+        lock.effects
+            .contains(&Effect::possible(WriteFile, Path("state.lock")))
+    );
+    assert_eq!(
+        lock.children[0].result.effects,
+        [Effect::new(ReadFile, Path("demo"))]
+    );
+    let bsd = analyze_words("lockf", &["state.lock", "sh"]);
+    assert!(bsd.pipe.shell);
+    assert!(
+        bsd.effects
+            .contains(&Effect::possible(DeleteFile, Path("state.lock")))
+    );
+    let opaque = analyze_words("flock", &["state.lock", "-c", "echo text"]);
+    assert!(opaque.effects.contains(&Effect::new(RunScript, None)));
+    assert!(!opaque.uncertainty.is_empty() && opaque.children.is_empty());
+}

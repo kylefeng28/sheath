@@ -31,6 +31,7 @@ pub enum Syntax {
     Package,
     Uname,
     Grep,
+    Utility,
 }
 
 impl<'a> Analysis<'a> {
