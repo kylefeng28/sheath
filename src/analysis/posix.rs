@@ -134,11 +134,23 @@ impl<'a> Analysis<'a> {
         depth: usize,
     ) {
         self.effect(Cap::RunCommand, Target::None);
-        if start >= end || !call.known(start) {
+        if start >= end {
             self.unsure(Reason::Ambiguous);
             return;
         }
         let tool = call.args[start];
+        if !call.known(start) {
+            self.unsure(Reason::Ambiguous);
+            // A symbolic option or environment assignment can change the
+            // target position. Never scan past it for a plausible command.
+            if !tool.starts_with('-')
+                && !(matches!(call.tool, "env" | "sudo") && tool.contains('='))
+                && (call.tool != "nono" || call.args[..start].last() == Some(&"--"))
+            {
+                self.unresolved_targets.push(start);
+            }
+            return;
+        }
         let name = rules.tool_name(tool).unwrap_or(tool);
         let args = &call.args[start + 1..end];
         let result = decode(

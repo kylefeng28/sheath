@@ -164,6 +164,19 @@ impl Operation {
             .any(|child| child.attach_binary(binary))
     }
 
+    pub(crate) fn link_values(&mut self, ids: &[usize], graph: &mut Provenance) {
+        for &id in ids {
+            if self.provenance.contains(&id) {
+                continue;
+            }
+            if self.provenance.len() >= 32 {
+                graph.incomplete = true;
+                break;
+            }
+            self.provenance.push(id);
+        }
+    }
+
     pub fn observe(&mut self, findings: &Findings) {
         for f in findings.iter() {
             if !self.findings.contains(&f.kind) {

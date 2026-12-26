@@ -26,6 +26,15 @@ impl Operation {
         }
         self.extend_executions(flow.executions);
         if self.tool == "[redacted]" {
+            // Redaction hides names and targets, but the existing slots can
+            // still carry finding kinds and graph IDs. Never add raw children.
+            if self.children.len() == flow.children.len() {
+                for (slot, child) in self.children.iter_mut().zip(flow.children) {
+                    if slot.tool == "[redacted]" {
+                        slot.merge_flow(child);
+                    }
+                }
+            }
             return;
         }
         self.severity = self.severity.max(flow.severity);
@@ -55,8 +64,14 @@ impl Operation {
                 self.effects.push(effect);
             }
         }
-        for child in flow.children {
-            if let Some(known) = self.children.iter_mut().find(|op| op.tool == child.tool) {
+        // Repeated tools (e.g. two find -exec clauses) have distinct
+        // operands and provenance. Match the same decoded child slot.
+        for (index, child) in flow.children.into_iter().enumerate() {
+            if let Some(known) = self
+                .children
+                .get_mut(index)
+                .filter(|op| op.tool == child.tool)
+            {
                 known.merge_flow(child);
             } else {
                 self.children.push(child);
@@ -115,6 +130,18 @@ mod tests {
             ..Default::default()
         }
     }
+    #[test]
+    fn repeated_child_names_reconcile_by_slot() {
+        let mut stage = at(1);
+        stage.children = vec![at(1), at(1)];
+        let mut flow = stage.clone();
+        flow.children[0].provenance.push(2);
+        flow.children[1].provenance.push(7);
+        stage.merge_flow(flow);
+        assert_eq!(stage.children[0].provenance, [2]);
+        assert_eq!(stage.children[1].provenance, [7]);
+    }
+
     #[test]
     fn reconciliation_keeps_execution_origin_when_the_path_is_private() {
         use crate::analysis::{

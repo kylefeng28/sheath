@@ -1,14 +1,14 @@
 # Shared analysis backlog
 
-Start with **A2**. The [architecture and regression contract](UNIFIED_ANALYSIS.md) covers phases 1–9. This board tracks follow-up work shared by `sheath analyze` and `unpipe`. Keep the IDs stable. When closing an item, add the commit and the regression test that protects it.
+**A1–A3 are complete.** The [architecture and regression contract](UNIFIED_ANALYSIS.md) covers phases 1–9. This board tracks follow-up work shared by `sheath analyze` and `unpipe`. Keep the IDs stable. When closing an item, add the commit and the regression test that protects it.
 
 | ID | Status | Work | Estimated engineering time |
 |---|---|---|---|
 | A1 | Done in `0c2955b` | Derive execution findings, actions and inventory from one observation model | 2–4 hours |
-| A2 | Reproduced | Preserve evidence for every executable child in one command | 1–2 hours after A1 |
-| A3 | Reproduced | Retain explicit runtime paths in supported wrappers | 2–4 hours independently |
+| A2 | Done in `b4ab418` | Preserve evidence for every executable child in one command | 1–2 hours after A1 |
+| A3 | Done in `0dbff9f` | Retain explicit runtime paths in supported wrappers | 2–4 hours independently |
 
-Estimates include regression tests and local verification. A2 and A3 are behavior changes. Keep them separate from the A1 migration.
+Estimates include regression tests and local verification.
 
 ## A1 — One source for execution evidence
 
@@ -55,7 +55,7 @@ Prior-write evidence takes precedence. The Claude installer’s symbolic path ha
 
 ## A2 — Attribute every child finding
 
-At `6d7e1f9`, the inventory includes both paths below, but only the first child has a `written_execution` finding. After A1 the walker retains all observations, but `check_execution` still selects the first finding with `find_map`. Attach the correct finding and provenance to each child, while deduplicating the summary.
+The [walker](../src/analysis/review/flow/execution.rs) now links each execution observation to the owning child and its ancestors. The report summarizes each finding kind once per command. [Reconciliation](../src/analysis/report/reconcile.rs) matches repeated tools by child position and keeps graph IDs and findings on redacted children.
 
 Supply this fixture as text to the reviewers.
 
@@ -63,17 +63,17 @@ Supply this fixture as text to the reviewers.
 echo hello > ./a; echo hello > ./b; find . -exec ./a {} \; -exec ./b {} \;
 ```
 
-**Acceptance** — Check each child's finding and originating write separately. Repeat with only one file written and verify the other child stays unstarred.
+**Regression coverage** — [`find_children_link_only_their_own_writes`](../tests/provenance.rs) checks both writes and the second write alone. The same suite covers repeated tool names and different findings inside nested wrappers. [`repeated_child_names_reconcile_by_slot`](../src/analysis/report/reconcile.rs) guards the concrete merge.
 
 ## A3 — Preserve a symbolic wrapper target
 
-At `6d7e1f9`, replacing `exec` with `env` in the following fixture loses both the prior-write finding and the executed path. The [child decoder](../src/analysis/posix.rs) returns early when the command name is symbolic. Retain a known operand position independently of whether the target command can be classified. Keep unresolved options and tool identity uncertain.
+The [child decoder](../src/analysis/posix.rs) keeps unresolved command positions separately from decoded children. Review uses the original operand to match explicit paths against prior writes and apply redaction. The target remains ambiguous and grants no additional permissions.
 
 ```text
 version=$(cat version.txt); p="./tool-$version"; echo hello > "$p"; env "$p"
 ```
 
-**Acceptance** — Both reviewers show the critical finding and one starred symbolic path. Preserve the negative controls for `env echo sh`, a bare unresolved command and sensitive expansions. Never grant permissions from a guessed executable identity.
+**Regression coverage** — [`wrappers_keep_symbolic_executable_paths_without_guessing_identity`](../tests/differential.rs) checks critical findings, starred paths and write provenance in both reviewers. The same suite excludes data arguments, unresolved options, bare names and sensitive expansions. [`symbolic_wrapper_positions_never_authorize_a_guessed_child`](../src/analysis/tests.rs) checks that a symbolic path ending in `rm` adds no delete capability.
 
 ## Verification
 

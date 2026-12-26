@@ -408,6 +408,9 @@ pub struct Analysis<'a> {
     pub effects: Vec<Effect<'a>>,
     pub op: Op<'a>,
     pub children: Vec<Child<'a>>,
+    // Review-only argv positions. An unresolved target has no decoded
+    // command identity, child effects or authorization policy.
+    unresolved_targets: Vec<usize>,
     pub uncertainty: Vec<Reason>,
 }
 

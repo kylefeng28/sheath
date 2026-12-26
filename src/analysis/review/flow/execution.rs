@@ -2,7 +2,7 @@
 //! open a named file or interpret a reconstructed value as shell syntax.
 use super::{Context, Value, Walker};
 use crate::analysis::{
-    Analysis, Op, Script,
+    Analysis, Finding, Op, Script,
     detectors::{self, ExecutionObservation},
 };
 
@@ -70,6 +70,18 @@ impl Walker<'_> {
             observations.push(ExecutionObservation::stream(input, false));
         }
         let Some(result) = result else { return };
+        // exec already supplied its file operand through code_input above.
+        // Other wrappers can establish a target position even when the
+        // command identity is unknown. Keep the original Value for redaction.
+        if result.op != Op::Execute {
+            for &index in &result.unresolved_targets {
+                if let Some(target) = args.get(index)
+                    && target.text.contains('/')
+                {
+                    observations.push(self.executed_path(target, true));
+                }
+            }
+        }
         for (index, child) in result.children.iter().enumerate() {
             // The inline decoder creates a new literal argv. Wrapper children
             // instead retain the caller's original provenance by operand index.
@@ -120,41 +132,48 @@ impl Walker<'_> {
         let Some(op) = self.plan.operations.last_mut() else {
             return false;
         };
+        // Keep every child's evidence, but summarize each kind once per command.
+        let mut actions: Vec<(Finding, &str, bool)> = Vec::new();
         for observation in &mut observations {
             observation.conditional = ctx.conditional;
             observation.children.reverse();
+            let Some((finding, label)) = observation.finding() else {
+                continue;
+            };
+            let mut owner = &mut *op;
+            let mut route = observation.children.iter();
+            loop {
+                if !owner.findings.contains(&finding.kind) {
+                    owner.findings.push(finding.kind);
+                }
+                owner.link_values(observation.provenance.as_slice(), &mut self.plan.provenance);
+                let Some(next) = route.next().and_then(|&i| owner.children.get_mut(i)) else {
+                    break;
+                };
+                owner = next;
+            }
+            let conditional = observation.conditional || observation.possible;
+            if let Some((_, _, possible)) =
+                actions.iter_mut().find(|(f, _, _)| f.kind == finding.kind)
+            {
+                *possible &= conditional;
+            } else {
+                actions.push((finding, label, conditional));
+            }
         }
         op.extend_executions(observations);
-        // Keep the existing single action per command. Retain every observation
-        // for inventory, including ordinary invocations without a finding.
-        let Some((observation, (finding, label))) = op
-            .executions
-            .iter()
-            .find_map(|o| o.finding().map(|finding| (o, finding)))
-        else {
+        if actions.is_empty() {
             return false;
-        };
-        let provenance = observation.provenance;
-        let conditional = observation.conditional || observation.possible;
-        op.findings.push(finding.kind);
-        let mut children = &mut op.children;
-        for &index in &observation.children {
-            let Some(child) = children.get_mut(index) else {
-                break;
-            };
-            child.findings.push(finding.kind);
-            child.provenance.extend(provenance);
-            children = &mut child.children;
         }
-        self.plan.link_values(provenance.as_slice());
-        let severity = finding.severity;
-        self.plan.findings.add(finding);
         let text = if result.is_some_and(|r| r.op == Op::Execute) {
             text.strip_prefix("exec ").unwrap_or(text)
         } else {
             text
         };
-        self.plan.action(severity, label, text, conditional);
+        for (finding, label, conditional) in actions {
+            self.plan.action(finding.severity, label, text, conditional);
+            self.plan.findings.add(finding);
+        }
         true
     }
 }
