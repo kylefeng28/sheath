@@ -65,16 +65,6 @@ impl Operation {
         self.effects.iter().any(|e| e.cap == cap) || self.children.iter().any(|c| c.has_cap(cap))
     }
 
-    pub fn read(&mut self, path: String) {
-        self.effects.push(Effect {
-            cap: Cap::ReadFile,
-            target: Some(path),
-            target_kind: "path",
-            certainty: Certainty::Inferred,
-            redirect: false,
-        });
-    }
-
     pub fn locate(&mut self, word: Option<&brush_parser::ast::Word>) {
         if let Some(loc) = word.and_then(|w| w.loc.as_ref()) {
             self.line = Some(loc.start.line);
@@ -237,8 +227,12 @@ pub struct Inventory {
     pub executables: BTreeSet<String>,
 }
 
-#[derive(Debug, Serialize)]
+pub mod evidence;
+use evidence::{Evidence, Kind};
+
+#[derive(Serialize)]
 pub struct Report {
+    pub evidence: Evidence,
     pub schema_version: u8,
     pub mode: &'static str,
     pub operations: Vec<Operation>,
@@ -255,6 +249,7 @@ impl Report {
         mut operations: Vec<Operation>,
         findings: Findings,
         provenance: Provenance,
+        mut evidence: Evidence,
     ) -> Self {
         let mut inventory = Inventory::default();
         let mut severity = findings.highest().unwrap_or(Severity::Low);
@@ -263,7 +258,20 @@ impl Report {
             op.collect(&mut inventory, &findings, &mut incomplete);
             severity = severity.max(op.severity);
         }
+        if incomplete {
+            let reason = if provenance.incomplete {
+                "Incomplete value or source tracking"
+            } else {
+                "Unresolved command or operands"
+            };
+            evidence.record(Kind::Incomplete, Severity::High, reason);
+        }
+        for item in &evidence.reasons {
+            severity = severity.max(item.severity);
+            incomplete |= matches!(item.kind, Kind::Warning | Kind::Incomplete);
+        }
         Self {
+            evidence,
             schema_version: 1,
             mode,
             operations,

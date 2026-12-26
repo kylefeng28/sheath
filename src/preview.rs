@@ -17,22 +17,37 @@ impl crate::analysis::Severity {
 // there are no environment expansions. Keep these out of terminal evidence.
 pub(crate) fn redact_request(text: &str) -> std::borrow::Cow<'_, str> {
     use std::borrow::Cow;
+    let request = text.contains("curl") || text.contains("wget") || text.contains("://");
     let mut offset = 0;
     for token in text.split_inclusive(char::is_whitespace) {
-        let word = token.trim_end();
-        if matches!(
-            word,
-            "-H" | "--header"
-                | "--user"
-                | "-u"
-                | "--data"
-                | "--data-binary"
-                | "-d"
-                | "--post-data"
-                | "-F"
-                | "--cookie"
-                | "-b"
-        ) && (text.contains("curl") || text.contains("wget") || text.contains("://"))
+        let word = token.trim_end().trim_matches(['\'', '"']);
+        // Raw script snippets and flattened argv can use either flag spelling.
+        // Never try to infer the end of a possibly quoted credential or body.
+        let option = word.split_once('=').map_or(word, |(name, _)| name);
+        if request
+            && (matches!(
+                option,
+                "--header"
+                    | "--user"
+                    | "--data"
+                    | "--data-binary"
+                    | "--data-raw"
+                    | "--data-ascii"
+                    | "--data-urlencode"
+                    | "--post-data"
+                    | "--body-data"
+                    | "--form"
+                    | "--form-string"
+                    | "--cookie"
+                    | "--password"
+                    | "--http-password"
+                    | "--proxy-user"
+                    | "--proxy-header"
+                    | "--oauth2-bearer"
+                    | "--json"
+            ) || ["-H", "-u", "-d", "-F", "-b"]
+                .iter()
+                .any(|flag| word.starts_with(flag)))
         {
             return Cow::Owned(format!("{}[request arguments hidden]", &text[..offset]));
         }
@@ -120,10 +135,10 @@ fn render(
     terminal: bool,
 ) -> io::Result<()> {
     let color = terminal && std::env::var_os("NO_COLOR").is_none();
-    let (cyan, green, yellow, reset) = if color {
-        ("\x1b[1;36m", "\x1b[32m", "\x1b[33m", "\x1b[0m")
+    let (cyan, reset) = if color {
+        ("\x1b[1;36m", "\x1b[0m")
     } else {
-        ("", "", "", "")
+        ("", "")
     };
     writeln!(
         out,
@@ -137,22 +152,33 @@ fn render(
         }
         None => writeln!(out, "  {cyan}shell builtins{reset} · no sandbox")?,
     }
-    let (report, details) = match source_text {
-        Some((shell, text)) => crate::unpipe::analysis::concrete(shell, text, stages),
-        None => (
-            crate::analysis::report::Report::new(
-                "concrete",
-                crate::plan::operations(stages),
-                crate::plan::findings(stages),
-                Default::default(),
-            ),
-            vec![],
-        ),
-    };
-    warnings(out, &report.findings, color)?;
-    for line in details {
-        writeln!(out, "    {line}")?;
+    if let Some((shell, text)) = source_text {
+        let mut bytes = Vec::new();
+        permissions(&mut bytes, stages, color)?;
+        // The permission renderer writes Rust strings only.
+        let list = std::str::from_utf8(&bytes).map_err(io::Error::other)?;
+        write!(
+            out,
+            "{}",
+            crate::unpipe::analysis::concrete(shell, text, stages, color, list)
+        )?;
+    } else {
+        warnings(out, &crate::plan::findings(stages), color)?;
+        permissions(out, stages, color)?;
     }
+    writeln!(
+        out,
+        "{cyan}────────────────────────────────────────────────{reset}"
+    )?;
+    Ok(())
+}
+
+fn permissions(out: &mut dyn Write, stages: &[Stage], color: bool) -> io::Result<()> {
+    let (cyan, green, yellow, reset) = if color {
+        ("\x1b[1;36m", "\x1b[32m", "\x1b[33m", "\x1b[0m")
+    } else {
+        ("", "", "", "")
+    };
     for (index, stage) in stages.iter().enumerate() {
         let redact = !stage.sensitive.is_empty();
         let origin = match stage.origin {
@@ -276,9 +302,5 @@ fn render(
         "none inferred"
     };
     writeln!(out, "  network: {network}")?;
-    writeln!(
-        out,
-        "{cyan}────────────────────────────────────────────────{reset}"
-    )?;
     Ok(())
 }
