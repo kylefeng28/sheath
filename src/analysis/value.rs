@@ -273,6 +273,9 @@ impl Files {
         self.0.remove(path);
     }
     pub fn restore(&mut self, path: &str, value: Option<Value>) {
+        if path == "/dev/null" {
+            return;
+        }
         if let Some(value) = value {
             self.0.insert(path.to_owned(), value);
         } else {

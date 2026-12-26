@@ -32,7 +32,7 @@ impl Walker<'_> {
                 for var in values.iter().filter(|v| !v.text.starts_with('-')) {
                     self.scope
                         .vars
-                        .insert(var.text.clone(), Value::unknown(&var.text));
+                        .insert(var.text.clone(), Value::reference(&var.text));
                 }
                 return Output::default();
             }
@@ -79,7 +79,7 @@ impl Walker<'_> {
                         ));
                     }
                     if let Some(url) = self
-                        .downloads
+                        .files
                         .get(file)
                         .filter(|v| v.remote())
                         .and_then(|v| v.source.as_deref())

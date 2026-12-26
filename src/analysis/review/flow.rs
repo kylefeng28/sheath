@@ -143,7 +143,7 @@ struct Walker<'a> {
     assignment: Option<String>,
     scope: Scope,
     functions: BTreeMap<String, Rc<Block>>,
-    downloads: Files,
+    files: Files,
     group_input: Option<(Value, String)>,
     remaining: usize,
     scratch: usize,
@@ -160,7 +160,7 @@ pub(super) fn analyze(shell: &Shell, text: &str, plan: &mut Plan) {
             ..Scope::default()
         },
         functions: BTreeMap::new(),
-        downloads: Files::default(),
+        files: Files::default(),
         group_input: None,
         remaining: 10000,
         scratch: 0,
@@ -212,7 +212,7 @@ impl Walker<'_> {
                     continue;
                 }
                 let uncertain = index > 0 && result.success.is_none();
-                let skipped = uncertain.then(|| (self.scope.clone(), self.downloads.clone()));
+                let skipped = uncertain.then(|| (self.scope.clone(), self.files.clone()));
                 let ctx = if uncertain { ctx.branch() } else { ctx };
                 let mut input = Value::default();
                 let previous = std::mem::take(&mut result);
@@ -299,7 +299,7 @@ impl Walker<'_> {
                 }
                 if let Some((scope, files)) = skipped {
                     self.scope.join(&scope, &mut self.plan.provenance);
-                    self.downloads.join(&files, &mut self.plan.provenance);
+                    self.files.join(&files, &mut self.plan.provenance);
                 }
                 if !group.stages.is_empty() {
                     let source;
@@ -354,11 +354,10 @@ impl Walker<'_> {
 
     fn optional_list(&mut self, list: &CompoundList, ctx: Context) {
         let before = self.scope.clone();
-        let before_files = self.downloads.clone();
+        let before_files = self.files.clone();
         self.list(list, ctx.branch());
         self.scope.join(&before, &mut self.plan.provenance);
-        self.downloads
-            .join(&before_files, &mut self.plan.provenance);
+        self.files.join(&before_files, &mut self.plan.provenance);
     }
 
     fn block(&mut self, block: &Block, ctx: Context) -> Output {
@@ -382,7 +381,7 @@ impl Walker<'_> {
                         continue;
                     }
                     let before = self.scope.clone();
-                    let before_files = self.downloads.clone();
+                    let before_files = self.files.clone();
                     let branch = if known.is_none() || merged.is_some() {
                         ctx.branch()
                     } else {
@@ -394,7 +393,7 @@ impl Walker<'_> {
                     }
                     // Fold each elif arm into one snapshot to bound memory.
                     let scope = std::mem::replace(&mut self.scope, before);
-                    let files = std::mem::replace(&mut self.downloads, before_files);
+                    let files = std::mem::replace(&mut self.files, before_files);
                     if let Some((prior, prior_files)) = &mut merged {
                         result
                             .value
@@ -418,10 +417,10 @@ impl Walker<'_> {
                                 .join(None, "runtime", &mut self.plan.provenance);
                         }
                         self.scope.join(&scope, &mut self.plan.provenance);
-                        self.downloads.join(&files, &mut self.plan.provenance);
+                        self.files.join(&files, &mut self.plan.provenance);
                     } else {
                         self.scope = scope;
-                        self.downloads = files;
+                        self.files = files;
                     }
                 }
                 return result;
@@ -689,10 +688,26 @@ impl Walker<'_> {
             op.uncertainty.push(Reason::Runtime);
         }
         if mode == Redirect::Replace {
-            self.downloads.remove(&target);
+            self.files.remove(&target);
             if filtered {
                 return Some(target);
             }
+        }
+        // Non-stdout writes do not pass through emit(). Their contents
+        // are unavailable, but a later invocation still consumes a write.
+        if matches!(mode, Redirect::Replace | Redirect::Append)
+            && !mode.stdout(r)
+            && self.files.get(&target).is_none()
+        {
+            let mut value = Value::unknown("output");
+            value.possible = ctx.conditional;
+            self.plan
+                .provenance
+                .transform(&mut value, "open_for_write", []);
+            if op.provenance.len() < 32 {
+                op.provenance.extend(value.origin);
+            }
+            self.files.restore(&target, Some(value));
         }
         self.plan.action(risk, label, &target, ctx.conditional);
         Some(target)
@@ -761,7 +776,7 @@ impl Walker<'_> {
 
     fn emit(&mut self, mut output: Output, path: Option<String>, append: bool) -> Output {
         let Some(path) = path else { return output };
-        if append && let Some(mut prior) = self.downloads.get(&path).cloned() {
+        if append && let Some(mut prior) = self.files.get(&path).cloned() {
             prior.append(output.value, &mut self.plan.provenance);
             output.value = prior;
         }
@@ -770,12 +785,12 @@ impl Walker<'_> {
             if append { "append_file" } else { "write_file" },
         );
         self.plan.link_values(output.value.origin.as_slice());
-        self.downloads.restore(&path, Some(output.value));
+        self.files.restore(&path, Some(output.value));
         Output::default()
     }
 
     fn read_file(&mut self, path: &str) -> Value {
-        let mut value = match self.downloads.get(path) {
+        let mut value = match self.files.get(path) {
             Some(stored) => Value {
                 from_write: true,
                 ..stored.clone()
@@ -950,7 +965,7 @@ impl Walker<'_> {
             None => input,
         };
         let file_origin = |word: &str| {
-            self.downloads
+            self.files
                 .get(&self.scope.path(word))
                 .and_then(|v| v.origin)
         };
@@ -979,7 +994,7 @@ impl Walker<'_> {
         // that the file at that path was downloaded. Consult file provenance.
         for word in std::iter::once(command.as_str()).chain(code_arg.map(|v| v.text.as_str())) {
             if self
-                .downloads
+                .files
                 .get(&self.scope.path(word))
                 .is_some_and(|v| v.possible && v.remote())
             {
@@ -989,7 +1004,7 @@ impl Walker<'_> {
             }
         }
         let from_download = |word: &str, source: Option<&str>| {
-            self.downloads
+            self.files
                 .get(&self.scope.path(word))
                 .is_some_and(Value::remote)
                 || (!word.contains('/') && source.is_some_and(detectors::remote))
@@ -1033,7 +1048,7 @@ impl Walker<'_> {
                 self.plan
                     .action(High, "execute", &text, ctx.conditional || tool.symbolic);
             }
-            return Output::default();
+            return self.opaque_output(stdout_path, append);
         }
         if let Some(body) = self.functions.get(&command).cloned() {
             let saved = self.scope.clone();
@@ -1082,10 +1097,7 @@ impl Walker<'_> {
             &|file| {
                 let path = self.scope.path(file);
                 detectors::transfer::sensitive(&path)
-                    || self
-                        .downloads
-                        .get(&path)
-                        .is_some_and(|value| value.sensitive)
+                    || self.files.get(&path).is_some_and(|value| value.sensitive)
             },
             &|i| values.get(i).is_some_and(|arg| arg.sensitive),
         ) {
@@ -1101,7 +1113,7 @@ impl Walker<'_> {
                 effect.cap,
                 Cap::ReadFile | Cap::ModifyMeta | Cap::DeleteFile
             ) && let analysis::Target::Path(file) = effect.target
-                && let Some(value) = self.downloads.get(&self.scope.path(file))
+                && let Some(value) = self.files.get(&self.scope.path(file))
             {
                 self.plan.link_values(value.origin.as_slice());
             }
@@ -1123,6 +1135,13 @@ impl Walker<'_> {
             }
         }
         if let Some(output) = self.apply(&result, &input, &text, ctx, critical) {
+            if result.op == analysis::Op::Script(analysis::Script::Inline)
+                && detectors::is_shell(name)
+                && result.children.is_empty()
+                && let Some(i) = code_index
+            {
+                self.literal_shell(cmd, &values, i, ctx);
+            }
             return self.emit(output, stdout_path, append);
         }
         // Plain TOML groups need no second option parser. Only the rendering
@@ -1269,7 +1288,9 @@ impl Walker<'_> {
             }
             "doas" | "su" => (High, analysis::Wrapper::Elevated.label()),
             "cut" | "tr" => (Low, "read or inspect"),
-            _ if result.uncertainty.is_empty() => return Output::data(Value::unknown("runtime")),
+            _ if result.uncertainty.is_empty() => {
+                return self.emit(Output::data(Value::unknown("runtime")), stdout_path, append);
+            }
             _ => (High, "execute or unknown command"),
         };
         self.plan.action(
@@ -1278,6 +1299,13 @@ impl Walker<'_> {
             &rendered,
             ctx.conditional || rendered.contains('⟦'),
         );
-        Output::default()
+        self.opaque_output(stdout_path, append)
+    }
+
+    fn opaque_output(&mut self, path: Option<String>, append: bool) -> Output {
+        if path.is_none() {
+            return Output::default();
+        }
+        self.emit(Output::data(Value::unknown("output")), path, append)
     }
 }

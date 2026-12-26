@@ -27,7 +27,7 @@ impl Walker<'_> {
         if crate::analysis::detectors::transfer::sensitive(path) {
             Some(self.read_file(path))
         } else {
-            self.downloads.get(path).cloned()
+            self.files.get(path).cloned()
         }
     }
 
@@ -63,7 +63,7 @@ impl Walker<'_> {
             if cap == Cap::WriteFile
                 || matches!(cap, Cap::DeleteFile | Cap::DeleteDir) && result.op != Op::Find
             {
-                self.downloads.remove(&path);
+                self.files.remove(&path);
             }
         }
     }
@@ -137,7 +137,7 @@ impl Walker<'_> {
                 continue;
             };
             let dest = self.scope.path(&path);
-            self.downloads.restore(&dest, Some(value.clone()));
+            self.files.restore(&dest, Some(value.clone()));
             redirected = true;
         }
         if redirected {
@@ -255,7 +255,7 @@ impl Walker<'_> {
                     );
                     self.plan.link_values(value.origin.as_slice());
                 }
-                self.downloads.restore(&dest, original);
+                self.files.restore(&dest, original);
             }
             for child in &result.children {
                 self.nested(child, false, ctx.branch());
@@ -269,19 +269,34 @@ impl Walker<'_> {
                 self.package(result, scope, text, ctx);
                 return Some(runtime());
             }
+            Op::Tee => {
+                for effect in &result.effects {
+                    if let Target::Path(file) = effect.target
+                        && matches!(effect.cap, Cap::WriteFile | Cap::AppendFile)
+                    {
+                        let path = self.scope.path(file);
+                        let (risk, label) = effect.cap.action().unwrap();
+                        self.plan.action(risk, label, &path, ctx.conditional);
+                        self.emit(
+                            Output::data(input.clone()),
+                            Some(path),
+                            effect.cap == Cap::AppendFile,
+                        );
+                    }
+                }
+                return Some(Output::data(input.clone()));
+            }
             Op::Transfer { from, to, moving } => {
                 let source = self.scope.path(from);
                 let dest = self.scope.path(to);
-                let mut original = self.transfer_source(&source);
+                let mut original = self.read_file(&source);
                 self.invalidate_files(result, false);
-                if let Some(value) = &mut original {
-                    value.possible |= ctx.conditional;
-                    self.plan
-                        .provenance
-                        .step(value, if moving { "move" } else { "copy" });
-                    self.plan.link_values(value.origin.as_slice());
-                }
-                self.downloads.restore(&dest, original);
+                original.possible |= ctx.conditional;
+                self.plan
+                    .provenance
+                    .step(&mut original, if moving { "move" } else { "copy" });
+                self.plan.link_values(original.origin.as_slice());
+                self.files.restore(&dest, Some(original));
                 self.plan.action(
                     Medium,
                     if moving { "move" } else { "copy" },

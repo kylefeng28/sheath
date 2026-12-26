@@ -94,6 +94,7 @@ Place pure detectors under [`src/analysis/detectors/`](../src/analysis/detectors
 | `Persistence` | Distinguish modifying shell startup files, service definitions, cron entries and launch agents from reading them. Recognize registration commands where the arguments identify the action. |
 | `HiddenCharacter` | Inspect original text for bidirectional controls, invisible characters and terminal controls. Preserve line and column information. Ordinary non-ASCII prose has a lower severity. |
 | `ObfuscatedCommand` | Check how a command name or code argument was built. Track numeric escapes, decoder output, assignment depth and fragment joins. Keep ordinary ANSI logging and shallow package aliases quiet. Group reconstructed stages by pipeline. |
+| `WrittenExecution` and `RuntimeExecution` | Critical when a prior write reaches execution or runtime input determines code. Follow recognized wrapper children, script operands, redirected stdin and command substitutions in execution positions. |
 | `ShellPipe` and `DownloadExecution` | Flag input piped into a shell, including supported wrappers. Preserve an available producer or download origin. A pipeline can be critical even when its bytes remain unknown. |
 
 A detector may see fewer facts in one mode. Phase 4 tracks modeled assignments, file operations and uncertain branches within fixed budgets. Preserve the existing symbolic fallback and Unpipe's bounded payload previews during migration. The UI may repeat critical alerts above and below a report without duplicating the underlying finding.
@@ -181,6 +182,8 @@ The [shared renderer](../src/preview/review.rs) uses [report evidence](../src/an
 
 **Exit criteria** — Test standalone escaped text, a harmless shell pipeline, hidden characters and truncation. A reviewer can identify why a report has its severity even when no individual file operation accounts for it. Colors and layout never affect JSON.
 
+[Execution checks](../src/analysis/review/flow/execution.rs) use the simulated file table and value provenance. The walker can inspect verbatim quoted shell source in a nested scope with shared traversal limits. It never parses recovered file bytes or expanded runtime values as a new script. The [regression tests](../tests/provenance.rs) compare the same inputs in both modes and trace the consumer back to the write.
+
 ## Phase 8 — Recover bounded data and trace sensitive transfers
 
 Follow the [ClickFix contract](CLICKFIX.md). Recover deterministic data from supported literal Base64, reverse-hex and compressed streams entirely in process. Bound input, cumulative output, expansion and nesting. Invalid, unavailable or oversized data stays unresolved, preserving the ordered chain and downstream findings. Never execute reconstructed data or retrieve a referenced resource.
@@ -243,7 +246,7 @@ These are inert parser fixtures. The octal sequences represent harmless text. Se
 | ID | Input text | Current guarantee and remaining work |
 |---|---|---|
 | FS-01 · P1 | `chmod +x ./demo` | **Preserve** a single `modify_meta` effect and executable inventory entry for `$PWD/demo`. Both must identify the execute-bit change without claiming a content write or execution. |
-| FLOW-01 · P1 | `curl -o tool https://example.invalid/tool && ./tool` | **Preserve** high-severity downloaded-file execution. **Phase 4** must retain the origin through modeled transfers and invalidate it after replacement. See CF-07 through CF-10. |
+| FLOW-01 · P1 | `curl -o tool https://example.invalid/tool && ./tool` | **Preserve** the high-severity download finding alongside critical write-then-execute evidence. **Phase 4** must retain the origin through modeled transfers and invalidate it after replacement. See CF-07 through CF-10. |
 | FS-02 · P2 | `tar -xzf demo.tar.gz -C ./out` | **Preserve** extraction intent, one archive read and one destination write. Never open the archive or guess its members. |
 | GLOB-01 | `cat *.toml` | **Intentional.** With only `Cargo.toml` matching in the test directory, Sheath reports that concrete file. Unpipe retains `$PWD/*.toml` and never enumerates the reviewer's files. |
 

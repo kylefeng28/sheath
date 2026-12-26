@@ -26,7 +26,7 @@ impl Hit {
 
 impl Walker<'_> {
     fn written(&self, name: &str) -> Option<Hit> {
-        self.downloads
+        self.files
             .get(&self.scope.path(name))
             .map(|v| Hit::new(Execution::Written, v))
     }
@@ -52,6 +52,12 @@ impl Walker<'_> {
                 Script::File | Script::Source => {
                     if let Some(hit) = self.written(&code.text) {
                         return Some(hit);
+                    }
+                    if (code.reference || code.substituted)
+                        && !code.text.contains('/')
+                        && let Some(kind) = Execution::code(code)
+                    {
+                        return Some(Hit::new(kind, code));
                     }
                 }
                 Script::Inline | Script::Eval => {
@@ -148,5 +154,88 @@ impl Walker<'_> {
             ctx.conditional || hit.possible,
         );
         true
+    }
+}
+
+impl Walker<'_> {
+    // Only descend into a literal that was present verbatim in the original
+    // shell source. Never parse expanded arguments or recovered bytes.
+    pub(super) fn literal_shell(
+        &mut self,
+        cmd: &super::SimpleCommand,
+        args: &[Value],
+        index: usize,
+        ctx: Context,
+    ) {
+        let Some(code) = args.get(index) else { return };
+        let Some(word) = cmd
+            .suffix
+            .iter()
+            .flat_map(|s| &s.0)
+            .filter_map(|item| match item {
+                super::Item::Word(word) | super::Item::AssignmentWord(_, word) => Some(&word.value),
+                _ => None,
+            })
+            .nth(index)
+        else {
+            return;
+        };
+        if !code.known()
+            || code.substituted
+            || code.from_write
+            || code.sensitive
+            || !(word.strip_prefix('\'').and_then(|w| w.strip_suffix('\'')) == Some(&code.text)
+                || word.strip_prefix('"').and_then(|w| w.strip_suffix('"')) == Some(&code.text))
+        {
+            return;
+        }
+
+        // The inner interpreter gets fresh variables and functions. Share
+        // the simulated files, provenance graph and traversal limits.
+        let start = self.plan.operations.len();
+        let mut inner = Walker {
+            shell: self.shell,
+            plan: self.plan,
+            scope: super::Scope {
+                cwd: self.scope.cwd.clone(),
+                args: args.get(index + 2..).unwrap_or_default().to_vec(),
+                ..Default::default()
+            },
+            functions: Default::default(),
+            assignment: None,
+            files: std::mem::take(&mut self.files),
+            group_input: None,
+            remaining: self.remaining,
+            scratch: self.scratch,
+            exit_handlers: Default::default(),
+        };
+        inner.parse(
+            &code.text,
+            Context {
+                depth: ctx.depth + 1,
+                ..ctx
+            },
+        );
+        self.remaining = inner.remaining;
+        self.scratch = inner.scratch;
+        self.files = inner.files;
+        let children = self.plan.operations.split_off(start);
+        if let Some(parent) = self.plan.operations.last_mut() {
+            for child in &children {
+                if !child.findings.is_empty() {
+                    for &id in &child.provenance {
+                        if parent.provenance.len() < 32 && !parent.provenance.contains(&id) {
+                            parent.provenance.push(id);
+                        }
+                    }
+                }
+                for kind in &child.findings {
+                    if !parent.findings.contains(kind) {
+                        parent.findings.push(*kind);
+                    }
+                }
+            }
+            parent.children.extend(children);
+        }
     }
 }

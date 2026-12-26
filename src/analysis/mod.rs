@@ -320,6 +320,7 @@ pub enum Op<'a> {
     Wrapper(Wrapper),
     Utility(Utility<'a>),
     Lookup(&'a str),
+    Tee,
     Transfer {
         from: &'a str,
         to: &'a str,
@@ -654,6 +655,13 @@ fn decode<'a>(rules: Rules<'a>, call: Call<'a, '_>, depth: usize) -> Analysis<'a
             };
         }
         paths = sources;
+    }
+    if call.tool == "tee"
+        && caps
+            .iter()
+            .any(|c| matches!(c, Cap::WriteFile | Cap::AppendFile))
+    {
+        out.op = Op::Tee;
     }
     for &cap in caps {
         out.paths(cap, paths, rule);

@@ -461,8 +461,11 @@ persistence finding. Printing the same path alone requests no file access.
 The detectors check credentials, startup files, service registration, hidden
 characters, command assembly, shell pipes, downloaded code, binary-directory
 changes and package operations. They use the facts available to each evaluator.
-Executing a downloaded file raises a high-severity finding. Feeding downloaded
-code to a shell raises a critical finding. These observations do not grant
+Executing a file written earlier in the reviewed input raises a **CRITICAL**
+finding, even when the content was created locally. The same severity applies
+when unresolved input supplies inline code. A literal command such as
+`sh -c 'echo hello'` remains **HIGH** in the absence of other findings.
+See [write and execution examples](CLICKFIX.md#4-locally-generated-code-is-executed--cf-13). These observations do not grant
 permissions or replace Sheath's separate checks before execution. Local policy
 can change the permission list while built-in security findings stay visible.
 

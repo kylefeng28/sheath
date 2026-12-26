@@ -128,9 +128,21 @@ Track one synthetic file, `⟦artifact-A⟧`, through the entire review. The sha
 | A download from `https://evil.example/evil-payload` writes artifact A | Record the origin and destination. Contents remain unknown. |
 | `xattr -c` targets A | Attempts to clear extended attributes. This may remove quarantine or download-origin metadata if present. |
 | `chmod +x` targets A | Adds executable permission. Record a metadata change separately from a content write. |
-| A later invocation names A | **HIGH · Executes a downloaded file.** Preserve any independent critical obfuscation finding. |
+| A later invocation names A | **CRITICAL · Write then execute.** Preserve the independent download and obfuscation findings. |
 
 Stop the fixture before the last observation and the report should describe preparation only. Change the invocation to a different file and the download link must disappear. Attribute removal alone does not establish that a platform safeguard was bypassed.
+
+### 4. Locally generated code is executed · CF-13
+
+These are inert inputs for the reviewers. Each row starts a separate review.
+
+| Source text | Expected result |
+|---|---|
+| `bash -c 'echo hello'` | HIGH for literal inline code. |
+| `bash -c "$payload"` | CRITICAL when the payload depends on runtime input. |
+| `echo echo hello > a; chmod +x a; ./a` | CRITICAL for execution of the earlier write. The mode change alone does not imply execution. |
+| `echo echo hello > a; bash -c 'zsh "a"'` | CRITICAL for the nested interpreter consuming the same file. |
+| `echo echo hello > a; $(cat a)` | CRITICAL because the substitution supplies a command. Passing the same substitution to `echo` uses it as data. |
 
 ## What reviewers should see
 
@@ -144,7 +156,7 @@ Stop the fixture before the last observation and the report should describe prep
 
 | Area | Available now | Remaining work |
 |---|---|---|
-| Shell execution | Shared critical finding for pipes into recognized shells and supported wrappers. Both text previews show bounded decoded, partial or unknown payloads. | Preserve the evidence when a wrapper, nested substitution or subshell intervenes. |
+| Shell execution | Critical findings cover shell pipes, earlier writes reaching execution and runtime code operands. Supported wrappers and command substitutions preserve those links. | Unsupported interpreter flags, aliases and unmodeled writers can hide the connection. |
 | Escapes and assembly | The symbolic walker reconstructs supported `printf` formats, octal, hex and Unicode escapes. Shared detectors consider how the value was built and where it is used. | Extend the shared provenance graph to additional filter and shell forms. |
 | Binary transformations | Both modes track and recover bounded literal Base64, reverse hex, gzip and zstd streams. | Other formats, unknown input and ambiguous decoder options remain unresolved. Recovered data is untrusted. |
 | Network | The shared curl and wget decoder recognizes common network, upload and output-file options. The graph tracks downloads through modeled streams, redirects, copies, moves and branches. A sensitive upload finding links known private input to an outbound request. | Arbitrary programs and unsupported flag combinations can hide data flow. An upload finding describes possible disclosure, never confirmed delivery. |
@@ -159,7 +171,7 @@ The important question is whether reconstructed bytes reach a position that inte
 - A shell receiving piped text is **CRITICAL**, including when the payload is unknown. If the source is remote, retain the download-execution finding as well.
 - An obfuscated command name or code argument reaching execution is **CRITICAL**. Current signals include numeric escapes, decoder-derived values, three or more joined name fragments, or three or more assignment layers for a non-path name. These thresholds are heuristics.
 - Numeric escape data alone can warrant **MEDIUM** review. Ordinary ANSI style sequences and shallow package-manager aliases should not trigger a critical assembly warning. Underlying actions retain their own risk.
-- Direct execution of a downloaded file is **HIGH**. Supplying downloaded code to a shell is **CRITICAL**. A remote version string appearing in a local filename does not prove the file was downloaded.
+- Executing a file written earlier in the review is **CRITICAL** regardless of network origin. Direct invocation of a download also retains the **HIGH** download-specific finding. A remote version string appearing in a local filename does not prove the file was downloaded.
 - Inspect raw source for bidirectional, invisible and control characters even in comments. Escape untrusted controls in every preview, including controls produced by decoding. Preserve line, column and code point when known.
 
 ### Preserve the transformation chain
@@ -203,9 +215,10 @@ The following cases are acceptance criteria. The [transfer tests](../tests/trans
 | CF-06 · Preserve | Synthetic gzip and zstd streams after multiple decoding layers. Include truncated data, an invalid stream and an expansion exceeding the configured budget. | Keep the ordered chain and downstream warning. Mark incomplete recovery explicitly. No external processes or unbounded allocation. |
 | CF-07 · Preserve | Recovered curl and wget names, each with a synthetic download and a separate upload from a mock private source. | Distinguish inbound and outbound data, retain the host and redact sensitive evidence. Include a request with no private input as a negative control. |
 | CF-08 · Preserve | A downloaded file, a quarantine-attribute change and a mode change targeting the same file. Compare attribute listing, named removal and clearing all attributes. | Link the changes to one target. Preserve the distinction between observed intent and unknown attribute state. No execution claim from metadata alone. |
-| CF-09 · Preserve | A download reaches an interpreter through a pipe, redirected file or substituted value. Compare direct invocation, a renamed file, a replaced file and two branches with different origins. | Critical interpreted content, high direct execution, no stale association after definite replacement and possible origin for ambiguous branches. |
+| CF-09 · Preserve | A download reaches an interpreter through a pipe, redirected file or substituted value. Compare direct invocation, a renamed file, a replaced file and two branches with different origins. | Critical interpreted content and write-then-execute chains, no stale association after definite replacement and possible origin for ambiguous branches. |
 | CF-10 · Preserve | A remote version string contributes to a filename. A different fixture actually downloads the file before invoking it. | Only the second fixture supports a downloaded-file execution finding. |
 | CF-11 · Preserve | Ordinary colors, a two-layer package alias, a printed encoded value, a shell name passed to `echo` and a path in a log message. | No critical assembly finding from those facts alone. Keep genuine package or filesystem effects. |
+| CF-13 · Preserve | Compare direct, wrapped, redirected and substituted execution of a prior write against display, deletion, metadata changes and unrelated paths. | Both reviews link the execution to the write and repeat the danger alert. Literal inline code alone stays high. |
 | CF-12 · Preserve | An invisible character in a comment, an escaped terminal control in a decoded value and a long preamble before a critical pipeline. | No raw control reaches the terminal. Keep the critical alert above and below the findings even when ordinary actions are truncated. |
 
 ## Presentation and release checks

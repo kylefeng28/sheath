@@ -18,7 +18,7 @@ impl Walker<'_> {
                 }
                 (Cap::WriteFile, Target::Path(file)) => {
                     let path = self.scope.path(file);
-                    self.downloads.remove(&path);
+                    self.files.remove(&path);
                 }
                 _ => {}
             }
@@ -62,7 +62,7 @@ impl Walker<'_> {
             .transform(&mut value, "download", inputs);
         self.plan.link_values(value.origin.as_slice());
         if let Some(path) = file {
-            self.downloads.restore(&path, Some(value));
+            self.files.restore(&path, Some(value));
             return Output::default();
         }
         if ctx.capture {

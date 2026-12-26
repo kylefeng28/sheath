@@ -174,3 +174,29 @@ fn argument_truncation_is_visible_and_machine_readable() {
         );
     }
 }
+
+#[test]
+fn critical_execution_alerts_surround_the_action_list() {
+    for (source, alert) in [
+        (
+            "echo hello > a; bash -c 'zsh a'",
+            "DANGER · The script may execute content it wrote earlier.",
+        ),
+        (
+            r#"bash -c "$(cat input)""#,
+            "DANGER · Runtime input can determine which code runs.",
+        ),
+    ] {
+        for text in reviews(source, false) {
+            let (before, after) = text.split_once("Possible actions").unwrap();
+            assert!(
+                before.contains("CRITICAL") && before.contains(alert),
+                "{text}"
+            );
+            assert!(
+                after.contains(alert) && after.contains("Do not run this script"),
+                "{text}"
+            );
+        }
+    }
+}

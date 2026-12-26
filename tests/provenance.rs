@@ -259,6 +259,8 @@ fn written_content_reaching_execution_is_critical_in_both_reviews() {
         "$(cat /tmp/a)",
         r#"code=$(cat /tmp/a); eval "$code""#,
         "env sh /tmp/a",
+        r#"bash -c 'zsh "/tmp/a"'"#,
+        r#"bash -c 'sh "$1"' _ /tmp/a"#,
         "source /tmp/a",
         "cp /tmp/a /tmp/b; exec /tmp/b",
     ] {
@@ -294,6 +296,8 @@ fn dynamic_code_and_ordinary_data_have_different_risks() {
             r#"env bash -c "$runtime_payload""#,
             r#"read code; eval "$code""#,
             "$(cat input)",
+            "bash -c '$runtime_payload'",
+            r#"sh "$runtime_script""#,
         ] {
             let report = review(source, concrete);
             assert_eq!(report["severity"], "critical", "{source}");
@@ -320,6 +324,33 @@ fn dynamic_code_and_ordinary_data_have_different_risks() {
             "echo hello > a; echo 'sh a'",
         ] {
             assert_eq!(review(source, concrete)["severity"], "high", "{source}");
+        }
+    }
+}
+
+#[test]
+fn indirect_writers_and_nested_shell_source_share_the_file_table() {
+    for source in [
+        "echo hello | tee a; sh a",
+        "echo hello | tee -a a; sh a",
+        "unknown-producer > a; ./a",
+        "cp input a; sh a",
+        "echo hello >> a; sh a",
+        "sh -c 'echo hello > a; sh a'",
+        "bash -c 'echo hello > a'; ./a",
+        "if test \"$flag\" = yes; then echo hello > a; fi; ./a",
+    ] {
+        for concrete in [true, false] {
+            let report = review(source, concrete);
+            assert_eq!(report["severity"], "critical", "{source}: {report}");
+            assert!(
+                report["findings"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|f| f["kind"] == "written_execution"),
+                "{source}"
+            );
         }
     }
 }
