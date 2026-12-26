@@ -374,6 +374,14 @@ fn action_descriptions_survive_concrete_review_and_wrappers() {
     for (source, label) in [
         ("mktemp -d", "create scratch directory"),
         ("mktemp", "create scratch file"),
+        ("env gzip -dc", "decompress"),
+        ("env base64 -d", "decode data"),
+        (
+            "env ldd demo",
+            "inspect shared libraries (may execute target)",
+        ),
+        ("env lsof +D /tmp/demo", "inspect open files"),
+        ("env lockf 9", "lock file descriptor"),
         ("env mktemp -d", "create scratch directory"),
         ("env kill -TERM 42", "send process signal"),
         ("env date -s tomorrow", "possible system clock change"),

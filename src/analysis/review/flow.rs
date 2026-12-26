@@ -1176,13 +1176,12 @@ impl Walker<'_> {
                 return Output::data(input);
             }
         }
-        if let Some(output) = self.apply(&result, &input, &text, name, ctx) {
+        if let Some(output) = self.apply(&result, &input, &text, ctx) {
             return self.emit(output, stdout_path, append);
         }
         // Plain TOML groups need no second option parser. Only the rendering
-        // and data-flow consequences of their capabilities are specific to Unpipe.
+        // and data-flow consequences of their capabilities remain here.
         self.invalidate_files(&result, false);
-        let has = |cap| result.effects.iter().any(|effect| effect.cap == cap);
         let unsupported = result
             .uncertainty
             .iter()
@@ -1194,48 +1193,32 @@ impl Walker<'_> {
         if let Some(path) = filtered_outputs.pop() {
             stdout_path = Some(path);
         }
+        if let analysis::Op::Utility(utility) = result.op {
+            if utility == analysis::Utility::ReadInput
+                && !piped
+                && (raw.contains("/dev/tty") || !has_input)
+            {
+                self.plan
+                    .warn("Script reads input. The response is unknown at analysis time");
+            }
+            let output = self.utility(utility, &values, &text, ctx);
+            return self.emit(output, stdout_path, append);
+        }
         if !result.effects.is_empty()
             && result.effects.iter().all(|effect| effect.cap.read_only())
-            && !matches!(name, "cut" | "lsof" | "read" | "[" | "test")
+            && name != "cut"
         {
-            let mut value = Value::unknown("runtime");
-            let mut origins = Vec::new();
-            for effect in &result.effects {
-                if effect.cap == Cap::ReadFile
-                    && let analysis::Target::Path(file) = effect.target
-                {
-                    let source = self.read_file(&self.scope.path(file));
-                    value.inherit(&source);
-                    origins.extend(source.origin);
-                }
-            }
-            if origins.is_empty() {
-                value.inherit(&input);
-                origins.extend(input.origin);
-            }
-            self.plan
-                .provenance
-                .transform(&mut value, "filter", origins);
-            return self.emit(Output::data(value), stdout_path, append);
+            let output = self.filter(&result, &input);
+            return self.emit(output, stdout_path, append);
         }
         if unsupported && result.effects.is_empty() {
             return Output::data(Value::unknown("runtime"));
         }
-        let last = a.last().copied().unwrap_or("");
         let mut rendered = text.clone();
         let (risk, label) = match name {
             "set" if a.first() == Some(&"--") => {
                 self.scope.args = values.into_iter().skip(1).collect();
                 return Output::test(true);
-            }
-            "dirname" if matches!(a, [_] | ["--", _]) && !last.contains('⟦') => {
-                let path = last.trim_end_matches('/');
-                let dir = match path.rsplit_once('/') {
-                    Some((parent, _)) => parent.trim_end_matches('/'),
-                    None if last.starts_with('/') => "/",
-                    None => ".",
-                };
-                return Output::data(Value::literal(if dir.is_empty() { "/" } else { dir }));
             }
             "getopts" if a.len() >= 2 => {
                 for key in [a[1], "OPTARG", "OPTIND"] {
@@ -1246,9 +1229,6 @@ impl Walker<'_> {
             "type" => return Output::data(Value::unknown("runtime")),
             "alias" if a == ["local=typeset"] => return Output::default(),
             "alias" | "unalias" => (High, "shell alias requires review"),
-            "ldd" if has(Cap::RunCommand) => {
-                (High, "inspect shared libraries (may execute target)")
-            }
             "return" => {
                 return Output {
                     returned: true,
@@ -1259,40 +1239,13 @@ impl Walker<'_> {
                     ..Output::default()
                 };
             }
-            "read" => {
-                for var in a.iter().filter(|v| !v.starts_with('-')) {
-                    self.scope.vars.insert(var.to_string(), Value::unknown(var));
-                }
-                if !piped && (raw.contains("/dev/tty") || !has_input) {
-                    self.plan
-                        .warn("Script reads input. The response is unknown at analysis time");
-                }
-                return Output::default();
-            }
-            "lsof" => return self.inspect_open_files(&result, &text, ctx),
-            "lockf" | "flock" if !unsupported => (Low, "lock file descriptor"),
             "exec" if a.is_empty() => return Output::default(),
-            "trap" if matches!(a, [handler, "EXIT" | "0"] if self.functions.contains_key(*handler)) =>
-            {
-                self.exit_handlers.insert(a[0].to_owned());
-                return Output::default();
-            }
-            "trap"
-                if a.first().is_some_and(|s| {
-                    matches!(*s, "-" | "")
-                        || s.strip_prefix("exit ")
-                            .is_some_and(|n| n.parse::<u8>().is_ok())
-                }) =>
-            {
-                return Output::default();
-            }
             "export" | "declare" | "typeset" => return Output::default(),
             "" | "local" | "readonly" | "exit" | "continue" | "break" | "sleep" | "set" | ":" => {
                 return Output::default();
             }
             "true" => return Output::test(true),
             "false" => return Output::test(false),
-            "[" | "test" => return self.test(&values, ctx),
             "pwd" => return Output::data(Value::literal(&self.scope.cwd)),
             "id" if a == ["-u"] => return Output::data(Value::unknown("runtime")),
             "stty" if a == ["sane"] => return Output::default(),
@@ -1368,9 +1321,8 @@ impl Walker<'_> {
                     .max_by_key(|(risk, _)| *risk)
                     .unwrap()
             }
-            "doas" | "su" => (High, "privilege escalation"),
-            "trap" => Cap::RunScript.action().unwrap(),
-            "cut" | "tr" | "dirname" => (Low, "read or inspect"),
+            "doas" | "su" => (High, analysis::Wrapper::Elevated.label()),
+            "cut" | "tr" => (Low, "read or inspect"),
             _ if result.uncertainty.is_empty() => return Output::data(Value::unknown("runtime")),
             _ => (High, "execute or unknown command"),
         };

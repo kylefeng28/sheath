@@ -32,6 +32,7 @@ mod posix;
 pub use posix::Temporary;
 mod utilities;
 pub use operands::Syntax;
+pub use utilities::Utility;
 
 #[derive(Clone, Copy, Debug, Deserialize, serde::Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -273,6 +274,23 @@ pub enum TempParent<'a> {
     Path(&'a str),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Wrapper {
+    Command,
+    Elevated,
+    Lock,
+}
+
+impl Wrapper {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Command => Cap::RunCommand.action().unwrap().1,
+            Self::Elevated => "privilege escalation",
+            Self::Lock => "lock and run command",
+        }
+    }
+}
+
 #[derive(Debug, PartialEq, Eq, Default)]
 pub enum Op<'a> {
     #[default]
@@ -286,9 +304,8 @@ pub enum Op<'a> {
     Temp(posix::Temporary<'a>),
     Find,
     Cd,
-    Wrapper {
-        elevated: bool,
-    },
+    Wrapper(Wrapper),
+    Utility(Utility<'a>),
     Lookup(&'a str),
     Transfer {
         from: &'a str,
@@ -332,6 +349,10 @@ pub enum Op<'a> {
 impl Op<'_> {
     pub fn label(&self) -> Option<&'static str> {
         Some(match self {
+            Op::Wrapper(wrapper) => wrapper.label(),
+            Op::Utility(utility) => utility.label()?,
+            Op::Download { upload: true, .. } => "possible upload",
+            Op::Download { .. } => "download",
             Op::Filter { .. } => self.filter_actions().next()?,
             Op::Temp(spec) => spec.label(),
             Op::Install { executable: true } => "install executable",

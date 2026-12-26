@@ -158,9 +158,11 @@ impl<'a> Analysis<'a> {
     }
 
     pub(super) fn wrapper(&mut self, rules: Rules<'a>, call: Call<'a, '_>, depth: usize) {
-        self.op = Op::Wrapper {
-            elevated: call.tool == "sudo",
-        };
+        self.op = Op::Wrapper(if call.tool == "sudo" {
+            super::Wrapper::Elevated
+        } else {
+            super::Wrapper::Command
+        });
         let mut i = 0;
         while let Some(&arg) = call.args.get(i) {
             if !call.known(i) {

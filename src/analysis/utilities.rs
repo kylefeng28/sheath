@@ -2,11 +2,35 @@
 //! The script walker still evaluates conditions, variables and exit handlers.
 use super::{Analysis, Call, Cap, Effect, Op, Reason, Rules, Target};
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Utility<'a> {
+    Libraries,
+    OpenFiles,
+    LockDescriptor,
+    ReadInput,
+    Trap(Option<&'a str>),
+    Dirname(&'a str),
+    Test { start: usize, end: usize },
+}
+
+impl Utility<'_> {
+    pub fn label(self) -> Option<&'static str> {
+        Some(match self {
+            Self::Libraries => "inspect shared libraries (may execute target)",
+            Self::OpenFiles => "inspect open files",
+            Self::LockDescriptor => "lock file descriptor",
+            Self::ReadInput => "read shell input",
+            Self::Trap(Some(_)) => "register shell handler",
+            _ => return None,
+        })
+    }
+}
+
 impl<'a> Analysis<'a> {
     pub(super) fn utility(&mut self, rules: Rules<'a>, call: Call<'a, '_>, depth: usize) {
         match call.tool {
             "ldd" => {
-                self.role = Some("inspect shared libraries (may execute target)");
+                self.op = Op::Utility(Utility::Libraries);
                 let mut options = true;
                 for (i, &arg) in call.args.iter().enumerate() {
                     if options && call.known(i) && arg.starts_with('-') {
@@ -31,7 +55,7 @@ impl<'a> Analysis<'a> {
             "flock" | "lockf" => self.lock(rules, call, depth),
             "test" | "[" => self.test_operands(call),
             "read" => {
-                self.role = Some("read shell input");
+                self.op = Op::Utility(Utility::ReadInput);
                 if call.args.iter().any(|s| s.starts_with("-u")) {
                     // A specific file descriptor is outside our stdin model.
                     self.effect(Cap::ReadFile, Target::None);
@@ -41,10 +65,12 @@ impl<'a> Analysis<'a> {
                 }
             }
             "trap" => match call.args {
-                [] => {}
-                ["-p" | "-l" | "-" | "", ..] if call.known(0) => {}
-                _ => {
-                    self.role = Some("register shell handler");
+                [] => self.op = Op::Utility(Utility::Trap(None)),
+                ["-p" | "-l" | "-" | "", ..] if call.known(0) => {
+                    self.op = Op::Utility(Utility::Trap(None));
+                }
+                [handler, ..] => {
+                    self.op = Op::Utility(Utility::Trap(Some(handler)));
                     self.effect(Cap::RunScript, Target::None);
                 }
             },
@@ -53,6 +79,10 @@ impl<'a> Analysis<'a> {
                 let paths = call.args.strip_prefix(&["--"]).unwrap_or(call.args);
                 if paths.is_empty() || paths.len() == call.args.len() && paths[0].starts_with('-') {
                     self.unsure(Reason::Unsupported);
+                } else if let [path] = paths {
+                    self.op = Op::Utility(Utility::Dirname(path));
+                } else {
+                    self.op = Op::Runtime;
                 }
             }
             _ => self.unsure(Reason::UnknownTool),
@@ -60,7 +90,7 @@ impl<'a> Analysis<'a> {
     }
 
     fn open_files(&mut self, call: Call<'a, '_>) {
-        self.role = Some("inspect open files");
+        self.op = Op::Utility(Utility::OpenFiles);
         let mut words = call.args.iter().enumerate();
         let mut options = true;
         while let Some((i, &word)) = words.next() {
@@ -138,7 +168,7 @@ impl<'a> Analysis<'a> {
             && file.bytes().all(|b| b.is_ascii_digit())
             && i + 1 == call.args.len()
         {
-            self.role = Some("lock file descriptor");
+            self.op = Op::Utility(Utility::LockDescriptor);
             return;
         }
 
@@ -150,8 +180,7 @@ impl<'a> Analysis<'a> {
                 .push(Effect::possible(Cap::DeleteFile, Target::Path(file)));
         }
         i += 1;
-        self.role = Some("lock and run command");
-        self.op = Op::Wrapper { elevated: false };
+        self.op = Op::Wrapper(super::Wrapper::Lock);
         if call.tool == "flock" && matches!(call.args.get(i), Some(&("-c" | "--command"))) {
             self.effect(Cap::RunScript, Target::None);
             self.unsure(Reason::Ambiguous);
@@ -169,7 +198,12 @@ impl<'a> Analysis<'a> {
             };
             words = inner;
         }
-        let words = words.strip_prefix(&["!"]).unwrap_or(words);
+        let start = usize::from(words.len() > 1 && words[0] == "!");
+        self.op = Op::Utility(Utility::Test {
+            start,
+            end: words.len(),
+        });
+        let words = &words[start..];
         match words {
             [] | [_] | ["-n" | "-z" | "-t" | "-v" | "-o", _] => {}
             [

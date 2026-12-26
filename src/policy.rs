@@ -341,7 +341,7 @@ impl Policy {
         let result = analysis::analyze(self.rules(), Call::concrete(name, &words));
         let mut review = Review {
             pipe: result.pipe,
-            role: result.role.map(str::to_owned),
+            role: result.label().map(str::to_owned),
             ..Review::default()
         };
         review.operation.tool = name.to_owned();
@@ -363,9 +363,6 @@ impl Policy {
     }
 
     fn collect_access(&self, cwd: &Path, result: analysis::Analysis<'_>, review: &mut Review) {
-        if let Some(label) = result.op.label() {
-            review.role = Some(label.into());
-        }
         for Effect {
             cap,
             target,

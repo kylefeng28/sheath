@@ -1,10 +1,7 @@
 //! Apply shared effects to symbolic paths. No filesystem or process probes.
 use super::super::Risk::*;
 use super::{Context, Output, Value, Walker, arch, os};
-use crate::analysis::{
-    Analysis, Archive, Cap, Certainty, Compression, Effect, Op, Reason, Stream, Target,
-    Verification,
-};
+use crate::analysis::{Analysis, Archive, Cap, Certainty, Effect, Op, Reason, Stream, Target};
 
 fn runtime() -> Output {
     Output::data(Value::unknown("runtime"))
@@ -165,7 +162,7 @@ impl Walker<'_> {
         for label in result.op.filter_actions() {
             self.plan.action(High, label, text, ctx.conditional);
         }
-        let Some((risk, label)) = result.op.action() else {
+        let Some((risk, label)) = result.action() else {
             return false;
         };
         let detail = match result.op {
@@ -188,14 +185,21 @@ impl Walker<'_> {
             .iter()
             .any(|reason| *reason != Reason::Runtime)
         {
-            let warning = if matches!(result.op, Op::Archive(_)) {
-                "archive options require review"
-            } else {
-                "options require review"
+            let warning = match result.op {
+                Op::Archive(_) | Op::Compression(_) => "archive options require review",
+                Op::DecodeBytes(_) => "decoder options require review",
+                Op::Wrapper(_) => "child command requires review",
+                _ => "options require review",
             };
             self.plan.action(High, warning, text, ctx.conditional);
         }
-        self.plan.action(risk, label, &detail, ctx.conditional);
+        let details = if matches!(result.op, Op::Compression(_)) && result.has(Cap::DeleteFile) {
+            vec!["removes original input files".into()]
+        } else {
+            Vec::new()
+        };
+        self.plan
+            .detailed(risk, label, &detail, ctx.conditional, details);
         true
     }
 
@@ -204,17 +208,12 @@ impl Walker<'_> {
         result: &Analysis<'_>,
         input: &Value,
         text: &str,
-        name: &str,
         ctx: Context,
     ) -> Option<Output> {
         let uncertain = result.uncertainty.iter().any(|r| *r != Reason::Runtime);
-        let has = |cap| result.effects.iter().any(|effect| effect.cap == cap);
         if self.describe(result, text, ctx) {
-            if matches!(result.op, Op::Verification(Verification::Decode)) {
-                return Some(self.transform_bytes(result, input, Stream::OpenSsl, ctx));
-            }
-            if matches!(result.op, Op::Archive(Archive::Stream)) {
-                return Some(self.transform_bytes(result, input, Stream::Tar, ctx));
+            if let Some(stream) = result.stream() {
+                return Some(self.transform_bytes(result, input, stream, ctx));
             }
             let transfer = match result.op {
                 Op::Link {
@@ -271,30 +270,7 @@ impl Walker<'_> {
         }
         let mut warn = |label| self.plan.action(High, label, text, ctx.conditional);
         match result.op {
-            Op::Plain => return None,
-            Op::Compression(kind) => {
-                let label = kind.label();
-                if uncertain {
-                    warn("archive options require review");
-                }
-                let destructive = has(Cap::DeleteFile);
-                let mut details = Vec::new();
-                if destructive {
-                    details.push("removes original input files".into());
-                }
-                self.plan.detailed(
-                    if destructive { High } else { Medium },
-                    label,
-                    text,
-                    ctx.conditional,
-                    details,
-                );
-                let Compression::Transform(operation) = kind else {
-                    self.invalidate_files(result, false);
-                    return Some(runtime());
-                };
-                return Some(self.transform_bytes(result, input, operation, ctx));
-            }
+            Op::Plain | Op::Utility(_) => return None,
             Op::Package(scope) => {
                 self.package(result, scope, text, ctx);
                 return Some(runtime());
@@ -324,18 +300,6 @@ impl Walker<'_> {
             Op::HostArch => return Some(Output::data(Value::literal(arch()))),
             Op::Runtime if uncertain => warn("options require review"),
             Op::Filter { .. } => return Some(self.filter(result, input)),
-            Op::DecodeBytes(decoder) => {
-                if uncertain {
-                    warn("decoder options require review");
-                }
-                if has(Cap::WriteFile) {
-                    warn("write decoded output");
-                } else {
-                    self.plan
-                        .action(Medium, "decode data", text, ctx.conditional);
-                }
-                return Some(self.transform_bytes(result, input, Stream::Decode(decoder), ctx));
-            }
             Op::Digest(file) => {
                 self.invalidate_files(result, false);
                 return Some(Output::data(Value {
@@ -349,7 +313,7 @@ impl Walker<'_> {
                 upload,
             } => {
                 if upload {
-                    warn("possible upload");
+                    warn(result.op.label().unwrap());
                 }
                 if uncertain {
                     // Long headers can otherwise push the destination beyond the action excerpt.
@@ -411,7 +375,9 @@ impl Walker<'_> {
                 }
                 return Some(self.scratch(spec, ctx));
             }
-            Op::Date if uncertain || has(Cap::SetClock) => warn(Cap::SetClock.action().unwrap().1),
+            Op::Date if uncertain || result.has(Cap::SetClock) => {
+                warn(Cap::SetClock.action().unwrap().1)
+            }
             Op::Stat
                 if result
                     .uncertainty
@@ -421,7 +387,7 @@ impl Walker<'_> {
                 warn("stat options require review")
             }
             Op::Ps if uncertain => warn("ps options require review"),
-            Op::Kill if has(Cap::Signal) => warn(Cap::Signal.action().unwrap().1),
+            Op::Kill if result.has(Cap::Signal) => warn(Cap::Signal.action().unwrap().1),
             Op::Cd => {
                 if uncertain || result.effects.len() != 1 {
                     warn("directory change requires review");
@@ -436,10 +402,10 @@ impl Walker<'_> {
                 return Some(Output::default());
             }
             Op::Find => {
-                if has(Cap::WriteFile) {
+                if result.has(Cap::WriteFile) {
                     warn("write search results");
                 }
-                if has(Cap::DeleteFile) {
+                if result.has(Cap::DeleteFile) {
                     warn("delete matching files");
                 }
                 if uncertain {
@@ -468,18 +434,6 @@ impl Walker<'_> {
                         Output::default()
                     },
                 );
-            }
-            Op::Wrapper { elevated } => {
-                if uncertain {
-                    warn("child command requires review");
-                }
-                warn(if matches!(name, "flock" | "lockf") {
-                    "lock and run command"
-                } else if elevated {
-                    "privilege escalation"
-                } else {
-                    "launch another command"
-                });
             }
             _ => {}
         }

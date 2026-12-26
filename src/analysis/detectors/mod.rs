@@ -98,7 +98,7 @@ pub(super) fn commands(result: &mut Analysis<'_>, tool: &str, args: &[&str]) {
     for child in &mut result.children {
         commands(&mut child.result, child.tool, &child.args);
         result.findings.merge(&child.result.findings);
-        if matches!(result.op, Op::Wrapper { .. } | Op::Execute) {
+        if matches!(result.op, Op::Wrapper(_) | Op::Execute) {
             result.pipe = child.result.pipe;
         }
     }

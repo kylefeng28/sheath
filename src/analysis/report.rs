@@ -78,7 +78,7 @@ impl Operation {
     }
 
     pub fn decode(&mut self, result: &Analysis, path: &impl Fn(&str) -> String) {
-        self.label = result.op.label().or(result.role).map(str::to_owned);
+        self.label = result.label().map(str::to_owned);
         self.executable = result.op.makes_executable();
         if let Op::Download {
             url: Some(url),
@@ -89,14 +89,6 @@ impl Operation {
             if upload {
                 self.severity = Severity::High;
             }
-            self.label = Some(
-                if upload {
-                    "possible upload"
-                } else {
-                    "download"
-                }
-                .into(),
-            );
             self.host = reqwest::Url::parse(url)
                 .ok()
                 .and_then(|u| u.host_str().map(str::to_owned));
@@ -211,12 +203,7 @@ impl Operation {
             if effect.target_kind == "device" {
                 continue;
             }
-            severity = severity.max(match effect.cap {
-                Unknown | RunCommand | RunScript | WriteSystemBin | WriteUserBin
-                | ConfigureService | DeleteFile | DeleteDir => Severity::High,
-                ReadFile | ReadDir | ReadMeta | CreateDir => Severity::Low,
-                _ => Severity::Medium,
-            });
+            severity = severity.max(effect.cap.severity());
             let Some(p) = &effect.target else { continue };
             if effect.target_kind != "path" {
                 continue;
