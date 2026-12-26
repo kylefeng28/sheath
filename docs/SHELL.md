@@ -92,11 +92,20 @@ unpipe --clipboard
 cat payload.txt | unpipe
 unpipe --inventory < payload.txt
 unpipe ./installer.sh
+unpipe --os linux --arch x86_64 --inventory ./installer.sh
 unpipe https://claude.ai/install.sh
 ```
 
 See [ClickFix protection](CLICKFIX.md) for the warning signs, current limits
 and regression cases for obfuscated commands.
+
+Use `--os` and `--arch` independently or together to review another platform.
+The defaults come from the running binary. For example, `--os linux --arch aarch64`
+makes simple `uname` and `uname -s` probes return `Linux` and `uname -m` return
+`aarch64`. Use `darwin` and `arm64` for Apple Silicon. Architecture names are
+literal, so `x86` and `x86_64` select different values. These per-review settings
+apply to text and JSON analysis, including in the REPL. They do not simulate
+installed utilities, distribution files, or the target filesystem.
 
 For a suspicious clipboard prompt, type `unpipe --clipboard` yourself.
 **Never paste the untrusted text into a shell.** Unpipe reads the clipboard

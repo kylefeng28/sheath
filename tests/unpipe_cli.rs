@@ -86,3 +86,65 @@ fn rejects_invalid_data_and_ambiguous_sources() {
         assert!(String::from_utf8_lossy(&result.stderr).contains("usage: unpipe"));
     }
 }
+
+#[test]
+fn platform_overrides_drive_uname_in_text_and_json() {
+    let home = tempfile::tempdir().unwrap();
+    let source = br#"os=$(uname -s); arch=$(uname -m); mkdir "$os-$arch""#;
+    for (os, arch, kernel) in [
+        ("linux", "aarch64", "Linux"),
+        ("darwin", "arm64", "Darwin"),
+        ("linux", "x86_64", "Linux"),
+    ] {
+        let path = format!("$PWD/{kernel}-{arch}");
+        let output = run(
+            home.path(),
+            &["--os", os, "--inventory", "--arch", arch, "-"],
+            source,
+        );
+        assert!(output.status.success(), "{output:?}");
+        let text = String::from_utf8(output.stdout).unwrap();
+        assert!(text.contains(&format!("Host     {os}/{arch}")), "{text}");
+        assert!(text.contains(&path), "{text}");
+        let output = run(
+            home.path(),
+            &["--json", "--arch", arch, "--os", os, "-"],
+            source,
+        );
+        assert!(output.status.success(), "{output:?}");
+        let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(json["inventory"]["dirs"], serde_json::json!([path]));
+    }
+}
+
+#[test]
+fn platform_options_are_independent_and_reject_malformed_values() {
+    let home = tempfile::tempdir().unwrap();
+    for (flag, value, probe, expected) in [
+        ("--os", "linux", "uname", "Linux"),
+        ("--arch", "riscv64", "uname -m", "riscv64"),
+    ] {
+        let output = run(
+            home.path(),
+            &[flag, value],
+            format!("mkdir $({probe})").as_bytes(),
+        );
+        assert!(output.status.success(), "{output:?}");
+        assert!(
+            String::from_utf8(output.stdout)
+                .unwrap()
+                .contains(&format!("mkdir {expected}"))
+        );
+    }
+    for args in [
+        &["--os"][..],
+        &["--os", "--json"],
+        &["--arch", "../arm"],
+        &["--os", "linux", "--os", "darwin"],
+        &["--arch", "bad\narch"],
+    ] {
+        let output = run(home.path(), args, b"echo fixture");
+        assert_eq!(output.status.code(), Some(2), "{args:?}");
+        assert!(output.stdout.is_empty());
+    }
+}

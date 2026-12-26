@@ -202,6 +202,7 @@ enum Source<'a> {
 }
 
 pub struct Request<'a> {
+    platform: review::Platform,
     source: Source<'a>,
     inventory: bool,
     json: bool,
@@ -209,10 +210,31 @@ pub struct Request<'a> {
 
 fn request(mut args: &[String], standalone: bool) -> Result<Request<'_>, String> {
     let (mut inventory, mut json) = (false, false);
+    let (mut os, mut arch) = (None, None);
     while let Some((flag, rest)) = args.split_first() {
         match flag.as_str() {
             "--inventory" if !inventory => inventory = true,
             "--json" if !json => json = true,
+            "--os" | "--arch" => {
+                let slot = if flag == "--os" { &mut os } else { &mut arch };
+                if slot.is_some() {
+                    return Err(format!("unpipe: duplicate {flag}"));
+                }
+                let Some((value, tail)) = rest.split_first() else {
+                    return Err(format!("unpipe: missing value for {flag}"));
+                };
+                if value.len() > 64
+                    || !value.starts_with(|c: char| c.is_ascii_alphanumeric())
+                    || !value
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                {
+                    return Err(format!("unpipe: invalid {flag} value"));
+                }
+                *slot = Some(value.as_str());
+                args = tail;
+                continue;
+            }
             _ => break,
         }
         args = rest;
@@ -227,12 +249,13 @@ fn request(mut args: &[String], standalone: bool) -> Result<Request<'_>, String>
             return Err(if standalone {
                 cli::USAGE
             } else {
-                "usage: unpipe [--json] [--inventory] URL_OR_FILE | --clipboard"
+                "usage: unpipe [--os OS] [--arch ARCH] [--json] [--inventory] URL_OR_FILE | --clipboard"
             }
             .into());
         }
     };
     Ok(Request {
+        platform: review::Platform::new(os, arch),
         source,
         inventory,
         json,
@@ -262,6 +285,7 @@ pub fn intercept(stages: &[Stage]) -> Option<Result<Request<'_>, String>> {
         && let Some(url) = source.review_url.and_then(|index| source.args.get(index))
     {
         return Some(Ok(Request {
+            platform: review::Platform::default(),
             source: Source::Named(url),
             inventory: false,
             json: false,
@@ -290,6 +314,7 @@ pub async fn review(
 async fn render(
     shell: &Shell,
     Request {
+        platform,
         source,
         inventory,
         json,
@@ -363,7 +388,8 @@ async fn render(
                 eprintln!("unpipe: cache unavailable: {}", e.kind());
             }
         }
-        return review::json(shell, text, None);
+        return serde_json::to_string(&review::build_for(shell, text, None, platform))
+            .map_err(|e| e.to_string());
     }
     let style = Style::output(repl.is_none());
     let header = format!(
@@ -389,8 +415,12 @@ async fn render(
         };
         compare(editor, &key, text, Style::output(false));
     }
-    let report =
-        crate::preview::review::render(&review::build(shell, text, None), style, inventory, None);
+    let report = crate::preview::review::render(
+        &review::build_for(shell, text, None, platform),
+        style,
+        inventory,
+        None,
+    );
     Ok(if standalone {
         format!("{header}\n{report}")
     } else {

@@ -12,10 +12,45 @@ use crate::{
     policy::Stage,
 };
 use brush_core::Shell;
-pub(crate) use flow::{arch, os};
+
 use std::collections::BTreeMap;
 
 use crate::analysis::{Cap, Findings, Severity as Risk, detectors};
+
+/// Per-review uname responses, shared by nested walks and the report header.
+#[derive(Clone, Debug)]
+pub(crate) struct Platform {
+    pub os: String,
+    pub arch: String,
+}
+
+impl Platform {
+    pub fn new(os: Option<&str>, arch: Option<&str>) -> Self {
+        let os = os.unwrap_or(std::env::consts::OS);
+        let os = match os.to_ascii_lowercase().as_str() {
+            "macos" | "darwin" => "Darwin",
+            "linux" => "Linux",
+            "freebsd" => "FreeBSD",
+            "openbsd" => "OpenBSD",
+            "netbsd" => "NetBSD",
+            _ => os,
+        };
+        let arch = arch.unwrap_or(match (os, std::env::consts::ARCH) {
+            ("Darwin", "aarch64") => "arm64",
+            (_, native) => native,
+        });
+        Self {
+            os: os.into(),
+            arch: arch.into(),
+        }
+    }
+}
+
+impl Default for Platform {
+    fn default() -> Self {
+        Self::new(None, None)
+    }
+}
 
 #[derive(Default)]
 struct PipelineFindings {
@@ -25,6 +60,7 @@ struct PipelineFindings {
 
 #[derive(Default)]
 struct Plan {
+    platform: Platform,
     operations: Vec<Operation>,
     provenance: Provenance,
     command_count: usize,
@@ -255,7 +291,19 @@ fn bounded(s: &str, limit: usize) -> String {
 }
 
 pub(crate) fn build(shell: &Shell, text: &str, stages: Option<&[Stage]>) -> Report {
-    let mut plan = Plan::default();
+    build_for(shell, text, stages, Platform::default())
+}
+
+pub(crate) fn build_for(
+    shell: &Shell,
+    text: &str,
+    stages: Option<&[Stage]>,
+    platform: Platform,
+) -> Report {
+    let mut plan = Plan {
+        platform,
+        ..Default::default()
+    };
     let unicode = detectors::unicode::scan(text, &mut plan.findings);
     if unicode.count > 0 {
         let examples = unicode
@@ -297,6 +345,7 @@ pub(crate) fn build(shell: &Shell, text: &str, stages: Option<&[Stage]>) -> Repo
         "symbolic"
     };
     Report::new(
+        plan.platform,
         mode,
         plan.operations,
         plan.findings,

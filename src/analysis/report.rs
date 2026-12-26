@@ -277,6 +277,8 @@ use evidence::{Evidence, Kind};
 
 #[derive(Serialize)]
 pub struct Report {
+    #[serde(skip)]
+    pub(crate) platform: super::review::Platform,
     pub evidence: Evidence,
     pub schema_version: u8,
     pub mode: &'static str,
@@ -290,6 +292,7 @@ pub struct Report {
 
 impl Report {
     pub fn new(
+        platform: super::review::Platform,
         mode: &'static str,
         mut operations: Vec<Operation>,
         findings: Findings,
@@ -316,6 +319,7 @@ impl Report {
             incomplete |= matches!(item.kind, Kind::Warning | Kind::Incomplete);
         }
         Self {
+            platform,
             evidence,
             schema_version: 1,
             mode,

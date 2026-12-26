@@ -27,21 +27,6 @@ mod posix;
 use crate::analysis::value::printf;
 mod utilities;
 
-pub(crate) fn os() -> &'static str {
-    match std::env::consts::OS {
-        "macos" => "Darwin",
-        "linux" => "Linux",
-        other => other,
-    }
-}
-
-pub(crate) fn arch() -> &'static str {
-    match std::env::consts::ARCH {
-        "aarch64" if cfg!(target_os = "macos") => "arm64",
-        other => other,
-    }
-}
-
 use crate::analysis::{
     detectors,
     value::{Files, Provenance, Value},

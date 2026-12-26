@@ -7,7 +7,7 @@ use crate::analysis::{
         Report,
         evidence::{Action, Kind},
     },
-    review::{arch, excerpt, os},
+    review::excerpt,
 };
 use std::fmt::Write;
 
@@ -21,7 +21,13 @@ pub(crate) fn render(
     let risk = report.severity;
     let mut out = String::new();
     if permissions.is_none() {
-        writeln!(out, "  Host     {}/{}", os().to_ascii_lowercase(), arch()).unwrap();
+        writeln!(
+            out,
+            "  Host     {}/{}",
+            report.platform.os.to_ascii_lowercase(),
+            report.platform.arch
+        )
+        .unwrap();
     }
     writeln!(
         out,

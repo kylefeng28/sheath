@@ -1,6 +1,6 @@
 //! Apply shared effects to symbolic paths. No filesystem or process probes.
 use super::super::Risk::*;
-use super::{Context, Output, Value, Walker, arch, os};
+use super::{Context, Output, Value, Walker};
 use crate::analysis::{Analysis, Archive, Cap, Certainty, Effect, Op, Reason, Stream, Target};
 
 fn runtime() -> Output {
@@ -305,8 +305,8 @@ impl Walker<'_> {
                 );
                 return Some(Output::default());
             }
-            Op::HostOs => return Some(Output::data(Value::literal(os()))),
-            Op::HostArch => return Some(Output::data(Value::literal(arch()))),
+            Op::HostOs => return Some(Output::data(Value::literal(&self.plan.platform.os))),
+            Op::HostArch => return Some(Output::data(Value::literal(&self.plan.platform.arch))),
             Op::Runtime if uncertain => warn("options require review"),
             Op::Filter { .. } => return Some(self.filter(result, input)),
             Op::Digest(file) => {
