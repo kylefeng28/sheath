@@ -1,6 +1,7 @@
 //! Bounded, data-only value flow for both review modes. Text is presentation
 //! data; graph edges and the symbolic bit carry meaning independently.
 mod filter;
+pub(crate) mod printf;
 mod recovery;
 use super::detectors;
 use serde::Serialize;
@@ -127,6 +128,19 @@ pub struct Value {
 }
 
 impl Value {
+    // Retain exact binary streams only for downstream bounded decoders.
+    fn from_bytes(bytes: Vec<u8>) -> Self {
+        let bytes = match String::from_utf8(bytes) {
+            Ok(text) if !text.contains('\0') => return Self::literal(text),
+            Ok(text) => text.into_bytes(),
+            Err(err) => err.into_bytes(),
+        };
+        Self {
+            binary: Some(bytes.into()),
+            ..Self::unknown("binary output")
+        }
+    }
+
     pub fn literal(text: impl Into<String>) -> Self {
         let mut value = Self {
             text: text.into(),

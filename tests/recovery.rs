@@ -143,3 +143,32 @@ fn failed_layers_keep_the_downstream_warning_without_revealing_a_prefix() {
         }
     }
 }
+
+#[test]
+fn escaped_binary_streams_reach_decoders_in_both_reviews() {
+    let bytes = gzip(b"echo inert-sample");
+    for escaped in [
+        bytes
+            .iter()
+            .map(|b| format!(r"\x{b:02x}"))
+            .collect::<String>(),
+        bytes
+            .iter()
+            .map(|b| format!(r"\{b:03o}"))
+            .collect::<String>(),
+    ] {
+        let script = format!("printf '{escaped}' | gzip -dc | sh");
+        for concrete in [true, false] {
+            let text = review(&script, concrete, false);
+            assert!(
+                text.contains("CRITICAL") && text.contains("echo inert-sample"),
+                "{text}"
+            );
+            let json = review(&script, concrete, true);
+            assert!(!json.contains("inert-sample"));
+            let text = review(r"printf '\x00\377' | sh", concrete, false);
+            assert!(text.contains("Binary payload · 2 bytes"), "{text}");
+            assert!(!text.contains('\0'));
+        }
+    }
+}

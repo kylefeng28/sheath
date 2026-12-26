@@ -96,13 +96,7 @@ impl Provenance {
         if decoded.len() > limit {
             return Err("Analysis incomplete: recovery budget exceeded");
         }
-        let mut output = match std::str::from_utf8(&decoded) {
-            Ok(text) if !text.contains('\0') => Value::literal(text),
-            _ => Value {
-                binary: Some(decoded.into()),
-                ..Value::unknown("binary output")
-            },
-        };
+        let mut output = Value::from_bytes(decoded);
         output.recovery_depth = input.recovery_depth + 1;
         output.expansion_limit = Some(expansion_limit);
         Ok(output)

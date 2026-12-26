@@ -2,7 +2,7 @@
 use super::Value;
 use std::{iter::Peekable, str::Chars};
 
-const LIMIT: usize = 4096;
+use super::VALUE_LIMIT as LIMIT;
 
 fn digits(chars: &mut Peekable<Chars<'_>>, radix: u32, max: usize) -> Option<u32> {
     let mut number = None;
@@ -90,15 +90,26 @@ fn finish(bytes: Vec<u8>) -> Value {
         value.text = String::from_utf8_lossy(&bytes[..LIMIT - 32]).into_owned() + &value.text;
         return value;
     }
-    match String::from_utf8(bytes) {
-        Ok(text) if !text.contains('\0') => Value::literal(text),
-        _ => Value::unknown("binary output"),
-    }
+    Value::from_bytes(bytes)
 }
 
-pub(super) fn ansi(text: &str) -> Value {
+pub(crate) fn evaluate<'a>(args: &[&'a str], unresolved: bool) -> (Option<&'a str>, Value) {
+    let (destination, mut value) = match args {
+        ["-v", var, rest @ ..] => (Some(*var), render(rest)),
+        _ => (None, render(args)),
+    };
+    // A shell variable cannot reliably carry a binary stream through NULs.
+    if destination.is_some() || unresolved {
+        value.binary = None;
+    }
+    value.symbolic |= unresolved;
+    (destination, value)
+}
+
+pub(crate) fn ansi(text: &str) -> Value {
     let mut numeric = false;
     let mut value = decode(text, &mut numeric);
+    value.binary = None;
     value.trace.numeric = numeric;
     value
 }
@@ -111,7 +122,7 @@ fn decode(text: &str, numeric: &mut bool) -> Value {
     finish(bytes)
 }
 
-pub(super) fn render(args: &[&str]) -> Value {
+fn render(args: &[&str]) -> Value {
     let mut numeric = false;
     let mut value = format_args(args, &mut numeric);
     value.trace.numeric = numeric;
@@ -168,6 +179,19 @@ fn format_args(args: &[&str], numeric: &mut bool) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn binary_requires_a_known_stream() {
+        let bytes = r"\x00\377";
+        assert_eq!(
+            evaluate(&[bytes], false).1.binary.as_deref(),
+            Some(&[0, 255][..])
+        );
+        assert!(evaluate(&[bytes], true).1.binary.is_none());
+        assert!(evaluate(&["-v", "out", bytes], false).1.binary.is_none());
+        assert!(ansi(bytes).binary.is_none());
+        assert!(render(&[&bytes.repeat(LIMIT)]).binary.is_none());
+    }
 
     #[test]
     fn reconstructs_bytes_and_unicode_without_interpreting_the_output() {

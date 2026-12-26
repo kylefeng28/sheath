@@ -42,6 +42,14 @@ The concrete and symbolic evaluators have different responsibilities even in the
 | Shared inference | [The classifier](../src/analysis/mod.rs) uses immutable rules and argument facts. Detectors consume source, effects and data flow. Neither layer launches processes, reads user files or asks for permission. |
 | Consumers | [Policy](../src/policy.rs) decides approval and routing. [The preview](../src/preview.rs) and [review builder](../src/analysis/review.rs) present the facts in forms appropriate to their users. |
 
+### Shared command descriptions and byte streams
+
+Both review commands render the same ordered actions. Sheath adds its concrete permission list when available. A scratch directory therefore appears as `create scratch directory` alongside `create_dir`. The POSIX decoder distinguishes files, directories and dry runs. Only the walker assigns symbolic scratch names. A dry run adds no creation effect.
+
+[Shared intents](../src/analysis/intent.rs) supply capability descriptions for direct and wrapped commands. The filter decoder identifies in-place editing and programs requiring review. [Filter evaluation](../src/analysis/value/filter.rs) can fold supported literal input while the walker tracks file and pipe origins.
+
+[Printf evaluation](../src/analysis/value/printf.rs) preserves up to 4 KiB of literal output, including NUL and non-UTF-8 bytes, for bounded downstream decoders. Binary input reaching a shell gets a byte count in the review. Variable assignments, command substitutions and unresolved arguments cannot establish an exact binary stream. Recovered content stays out of JSON and is never executed.
+
 ## Starting point and remaining gaps
 
 The existing classifier already handles common POSIX tools, filters, transfers, wrappers, package scopes and compression. The adapters also recognize changes in system and user binary directories. The original divergence was most visible when a tool's effects were correctly inferred but only one caller warned about the destination or the source of its input.

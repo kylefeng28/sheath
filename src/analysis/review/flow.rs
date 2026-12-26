@@ -23,7 +23,7 @@ use std::{
 
 mod filters;
 mod posix;
-mod printf;
+use crate::analysis::value::printf;
 mod utilities;
 
 pub(crate) fn os() -> &'static str {
@@ -622,6 +622,7 @@ impl Walker<'_> {
                     if output.value.text.is_empty() {
                         output.value = Value::unknown("runtime");
                     }
+                    output.value.binary = None;
                     self.plan.provenance.step(&mut output.value, "substitution");
                     output.value
                 }
@@ -771,7 +772,9 @@ impl Walker<'_> {
                 details.push(format!("Source · {}", excerpt(source)));
             }
         }
-        if input.text.is_empty() || (input.symbolic && input.text == "⟦runtime⟧") {
+        if let Some(bytes) = &input.binary {
+            details.push(format!("Binary payload · {} bytes", bytes.len()));
+        } else if input.text.is_empty() || (input.symbolic && input.text == "⟦runtime⟧") {
             details.push("Payload unknown · bytes only available at runtime".into());
         } else {
             details.push(
@@ -1295,8 +1298,7 @@ impl Walker<'_> {
             "stty" if a == ["sane"] => return Output::default(),
             "echo" | "printf" if !redirected || stdout_path.is_some() => {
                 let (destination, mut value) = match (name, a) {
-                    ("printf", ["-v", var, rest @ ..]) => (Some(*var), printf::render(rest)),
-                    ("printf", _) => (None, printf::render(a)),
+                    ("printf", _) => printf::evaluate(a, symbolic.contains(&true)),
                     (_, ["-n", rest @ ..]) => (None, Value::literal(rest.join(" "))),
                     _ => (None, Value::literal(a.join(" "))),
                 };
