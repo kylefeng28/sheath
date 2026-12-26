@@ -110,7 +110,7 @@ async fn start(
     })?;
     if let Some(request) = analyze {
         if let Err(error) = describe(&policy, &mut shell, request, true).await {
-            eprintln!("sheath: {}", unpipe::visible(&error));
+            eprintln!("sheath: {}", preview::visible(&error));
             return Ok(2);
         }
         return Ok(0);
@@ -230,15 +230,24 @@ async fn describe(
         Err(_) => None,
     };
     if json {
-        return unpipe::stdout(&unpipe::json(shell, text, stages.as_deref())?);
+        return preview::stdout(&crate::analysis::review::json(
+            shell,
+            text,
+            stages.as_deref(),
+        )?);
     }
     if let Some(stages) = stages {
         return preview::analysis(&stages, text, cli, shell).map_err(|e| e.to_string());
     }
     // Compound syntax and substitutions need the symbolic script walker.
-    let report = unpipe::analyze_text(shell, text, cli);
+    let report = preview::review::render(
+        &crate::analysis::review::build(shell, text, None),
+        preview::Style::output(cli),
+        true,
+        None,
+    );
     if cli {
-        return unpipe::stdout(&report);
+        return preview::stdout(&report);
     }
     eprintln!("{report}");
     Ok(())
@@ -297,7 +306,7 @@ async fn run(
             if let Some(request) = analyze_args(&stage.args) {
                 describe(policy, shell, request, false)
                     .await
-                    .map_err(|e| (2, unpipe::visible(&e)))?;
+                    .map_err(|e| (2, preview::visible(&e)))?;
                 return Ok(0);
             }
         }

@@ -1,3 +1,5 @@
+pub(crate) mod review;
+pub(crate) use crate::analysis::report::escape::{redact_request, visible};
 use crate::analysis::{Findings, detectors};
 use crate::policy::{Cap, Origin, Stage};
 use std::io::{self, IsTerminal, Write};
@@ -13,56 +15,36 @@ impl crate::analysis::Severity {
     }
 }
 
-// Review excerpts can include literal headers and URL credentials even when
-// there are no environment expansions. Keep these out of terminal evidence.
-pub(crate) fn redact_request(text: &str) -> std::borrow::Cow<'_, str> {
-    use std::borrow::Cow;
-    let request = text.contains("curl") || text.contains("wget") || text.contains("://");
-    let mut offset = 0;
-    for token in text.split_inclusive(char::is_whitespace) {
-        let word = token.trim_end().trim_matches(['\'', '"']);
-        // Raw script snippets and flattened argv can use either flag spelling.
-        // Never try to infer the end of a possibly quoted credential or body.
-        let option = word.split_once('=').map_or(word, |(name, _)| name);
-        if request
-            && (matches!(
-                option,
-                "--header"
-                    | "--user"
-                    | "--data"
-                    | "--data-binary"
-                    | "--data-raw"
-                    | "--data-ascii"
-                    | "--data-urlencode"
-                    | "--post-data"
-                    | "--body-data"
-                    | "--form"
-                    | "--form-string"
-                    | "--cookie"
-                    | "--password"
-                    | "--http-password"
-                    | "--proxy-user"
-                    | "--proxy-header"
-                    | "--oauth2-bearer"
-                    | "--json"
-            ) || ["-H", "-u", "-d", "-F", "-b"]
-                .iter()
-                .any(|flag| word.starts_with(flag)))
-        {
-            return Cow::Owned(format!("{}[request arguments hidden]", &text[..offset]));
-        }
-        if let Some((_, tail)) = word.split_once("://") {
-            let authority = tail.split('/').next().unwrap_or_default();
-            if authority.contains('@') || tail.contains(['?', '#']) {
-                return Cow::Owned(format!(
-                    "{}[URL credentials or parameters hidden]",
-                    &text[..offset]
-                ));
-            }
-        }
-        offset += token.len();
+#[derive(Clone, Copy)]
+pub(crate) struct Style(pub(crate) bool);
+
+impl Style {
+    pub(crate) fn output(stdout: bool) -> Self {
+        let terminal = if stdout {
+            io::stdout().is_terminal()
+        } else {
+            io::stderr().is_terminal()
+        };
+        Self(terminal && std::env::var_os("NO_COLOR").is_none())
     }
-    Cow::Borrowed(text)
+
+    pub(crate) fn paint(self, code: &'static str, text: &str) -> String {
+        if self.0 {
+            format!("\x1b[{code}m{text}\x1b[0m")
+        } else {
+            text.to_owned()
+        }
+    }
+
+    pub(crate) fn heading(self, text: &str) -> String {
+        self.paint("1;36", text)
+    }
+}
+pub(crate) fn stdout(report: &str) -> Result<(), String> {
+    match writeln!(io::stdout().lock(), "{report}") {
+        Err(e) if e.kind() != io::ErrorKind::BrokenPipe => Err(e.to_string()),
+        _ => Ok(()),
+    }
 }
 
 pub fn preview(stages: &[Stage], sandbox: Option<&str>) {
@@ -160,7 +142,12 @@ fn render(
         write!(
             out,
             "{}",
-            crate::unpipe::analysis::concrete(shell, text, stages, color, list)
+            review::render(
+                &crate::analysis::review::build(shell, text, Some(stages)),
+                Style(color),
+                true,
+                Some(list)
+            )
         )?;
     } else {
         warnings(out, &crate::plan::findings(stages), color)?;

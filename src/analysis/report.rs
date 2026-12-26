@@ -254,6 +254,7 @@ pub struct Inventory {
     pub executables: BTreeSet<String>,
 }
 
+pub mod escape;
 pub mod evidence;
 use evidence::{Evidence, Kind};
 

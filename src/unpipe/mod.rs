@@ -1,5 +1,8 @@
 //! Review downloaded scripts as data. Never dispatch the original pipeline.
-pub(crate) mod analysis;
+use crate::{
+    analysis::review,
+    preview::{Style, stdout, visible},
+};
 pub(crate) mod cli;
 mod clipboard;
 
@@ -18,31 +21,7 @@ use std::{
 
 const LIMIT: usize = 1024 * 1024;
 
-#[derive(Clone, Copy)]
-pub(crate) struct Style(bool);
-
 impl Style {
-    fn output(stdout: bool) -> Self {
-        let terminal = if stdout {
-            io::stdout().is_terminal()
-        } else {
-            io::stderr().is_terminal()
-        };
-        Self(terminal && std::env::var_os("NO_COLOR").is_none())
-    }
-
-    fn paint(self, code: &'static str, text: &str) -> String {
-        if self.0 {
-            format!("\x1b[{code}m{text}\x1b[0m")
-        } else {
-            text.to_owned()
-        }
-    }
-
-    fn heading(self, text: &str) -> String {
-        self.paint("1;36", text)
-    }
-
     fn diff_line(self, line: &str) -> String {
         let safe = visible(&line.chars().take(500).collect::<String>());
         match line.as_bytes().first() {
@@ -52,19 +31,6 @@ impl Style {
             _ => safe,
         }
     }
-}
-
-pub(crate) fn visible(s: &str) -> String {
-    use std::fmt::Write;
-    let mut out = String::new();
-    for c in s.chars() {
-        if c.is_ascii_graphic() || c == ' ' {
-            out.push(c);
-        } else {
-            write!(out, "<U+{:04X}>", c as u32).unwrap();
-        }
-    }
-    out
 }
 
 fn hash(algorithm: &'static digest::Algorithm, data: &[u8]) -> String {
@@ -340,21 +306,6 @@ pub fn intercept(stages: &[Stage]) -> Option<Result<Request<'_>, String>> {
     ))
 }
 
-pub(crate) fn analyze_text(shell: &Shell, text: &str, cli: bool) -> String {
-    analysis::report(shell, text, Style::output(cli), true)
-}
-
-pub(crate) fn json(shell: &Shell, text: &str, stages: Option<&[Stage]>) -> Result<String, String> {
-    analysis::json(shell, text, stages)
-}
-
-pub(crate) fn stdout(report: &str) -> Result<(), String> {
-    match writeln!(io::stdout().lock(), "{report}") {
-        Err(e) if e.kind() != io::ErrorKind::BrokenPipe => Err(e.to_string()),
-        _ => Ok(()),
-    }
-}
-
 pub async fn review(
     policy: &Policy,
     shell: &Shell,
@@ -446,7 +397,7 @@ async fn render(
                 eprintln!("unpipe: cache unavailable: {}", e.kind());
             }
         }
-        return analysis::json(shell, text, None);
+        return review::json(shell, text, None);
     }
     let style = Style::output(repl.is_none());
     let header = format!(
@@ -472,7 +423,8 @@ async fn render(
         };
         compare(editor, &key, text, Style::output(false));
     }
-    let report = analysis::report(shell, text, style, inventory);
+    let report =
+        crate::preview::review::render(&review::build(shell, text, None), style, inventory, None);
     Ok(if standalone {
         format!("{header}\n{report}")
     } else {

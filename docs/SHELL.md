@@ -478,7 +478,7 @@ reason. Stdin, an absent target and a default directory are distinct.
 - [The REPL](../src/plan.rs) freezes expanded argv. [Policy](../src/policy.rs)
   applies user rules first, resolves protected paths and collects child
   permissions. Routing and mandatory approval match independently.
-- [Unpipe](../src/unpipe/analysis/flow.rs) uses only the embedded command
+- [Unpipe](../src/analysis/review/flow.rs) uses only the embedded command
   definitions. Local approval preferences cannot hide script effects.
   Its walker manages functions, branches, symbolic paths, host observations
   and the origins of data. Checksum comparisons describe the script's intent.
@@ -499,7 +499,7 @@ reason. Stdin, an absent target and a default directory are distinct.
 2. For complex arguments, add a [`Syntax`](../src/analysis/operands.rs) variant
    and a pure decoder in `src/analysis/`. Keep known effects when recording
    uncertainty. Use an `Op` when the result changes symbolic state or data.
-3. Interpret new value operations in [Unpipe's adapter](../src/unpipe/analysis/flow/posix.rs).
+3. Interpret new value operations in [the shared value evaluator](../src/analysis/review/flow/posix.rs).
    Keep option parsing in the shared decoder. Add [effect tests](../src/analysis/tests.rs)
    and exercise both permission prompts and installer reports in `tests/`.
 

@@ -38,9 +38,9 @@ The concrete and symbolic evaluators have different responsibilities even in the
 |---|---|
 | Input | The caller reads a line, file, clipboard or stdin, or fetches an explicitly requested HTTPS source. Source inspection can flag characters that parsing would discard, including comments. |
 | Concrete evaluation | [Sheath's planner](../src/plan.rs) validates expansions, resolves executables and redirects, and records the exact arguments for review. It can observe the host filesystem. |
-| Symbolic evaluation | [Unpipe's walker](../src/unpipe/analysis/flow.rs) follows functions, branches, assignments, substitutions and pipes. It represents runtime values and their origins without invoking the programs. |
+| Symbolic evaluation | [The shared walker](../src/analysis/review/flow.rs) follows functions, branches, assignments, substitutions and pipes. It represents runtime values and their origins without invoking the programs. |
 | Shared inference | [The classifier](../src/analysis/mod.rs) uses immutable rules and argument facts. Detectors consume source, effects and data flow. Neither layer launches processes, reads user files or asks for permission. |
-| Consumers | [Policy](../src/policy.rs) decides approval and routing. [The preview](../src/preview.rs) and [Unpipe report](../src/unpipe/analysis.rs) present the facts in forms appropriate to their users. |
+| Consumers | [Policy](../src/policy.rs) decides approval and routing. [The preview](../src/preview.rs) and [review builder](../src/analysis/review.rs) present the facts in forms appropriate to their users. |
 
 ## Starting point and remaining gaps
 
@@ -157,7 +157,7 @@ Move security evidence into the owned report. Keep raw excerpts private to escap
 
 Both text previews should show the highest risk, standalone numeric reconstructions, shell payload evidence and critical alerts above and below the review. Preserve Sheath's permission list and Unpipe's script narrative. Keep the command-line syntax error contract explicit. Sheath rejects malformed command strings with status 2, while Unpipe can deliver a partial script review.
 
-The [shared renderer](../src/unpipe/analysis/render.rs) uses [report evidence](../src/analysis/report/evidence.rs) for both modes. [Evidence tests](../tests/evidence.rs) check the display and JSON boundaries.
+The [shared renderer](../src/preview/review.rs) uses [report evidence](../src/analysis/report/evidence.rs) for both modes. [Evidence tests](../tests/evidence.rs) check the display and JSON boundaries.
 
 **Exit criteria** — Test standalone escaped text, a harmless shell pipeline, hidden characters and truncation. A reviewer can identify why a report has its severity even when no individual file operation accounts for it. Colors and layout never affect JSON.
 

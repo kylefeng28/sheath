@@ -26,7 +26,7 @@ mod posix;
 mod printf;
 mod utilities;
 
-pub(super) fn os() -> &'static str {
+pub(crate) fn os() -> &'static str {
     match std::env::consts::OS {
         "macos" => "Darwin",
         "linux" => "Linux",
@@ -34,7 +34,7 @@ pub(super) fn os() -> &'static str {
     }
 }
 
-pub(super) fn arch() -> &'static str {
+pub(crate) fn arch() -> &'static str {
     match std::env::consts::ARCH {
         "aarch64" if cfg!(target_os = "macos") => "arm64",
         other => other,
@@ -783,7 +783,7 @@ impl Walker<'_> {
                 .into(),
             );
             // Escape before presentation. Even reconstructed text is never parsed or executed.
-            let payload = crate::preview::redact_request(&input.text);
+            let payload = super::redact_request(&input.text);
             let mut chars = payload.chars().take(4096).peekable();
             while chars.peek().is_some() {
                 let line = chars.by_ref().take(160).collect::<String>();

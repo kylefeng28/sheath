@@ -1,9 +1,17 @@
 //! Both review commands render the same security evidence. The permission
 //! preview and the script narrative are specific to their respective callers.
-use super::{Action, FindingKind, Kind, Report, Risk, Style, excerpt, flow};
+use super::Style;
+use crate::analysis::{
+    FindingKind, Severity as Risk,
+    report::{
+        Report,
+        evidence::{Action, Kind},
+    },
+    review::{arch, excerpt, os},
+};
 use std::fmt::Write;
 
-pub(super) fn review(
+pub(crate) fn render(
     report: &Report,
     style: Style,
     inventory: bool,
@@ -13,13 +21,7 @@ pub(super) fn review(
     let risk = report.severity;
     let mut out = String::new();
     if permissions.is_none() {
-        writeln!(
-            out,
-            "  Host     {}/{}",
-            flow::os().to_ascii_lowercase(),
-            flow::arch()
-        )
-        .unwrap();
+        writeln!(out, "  Host     {}/{}", os().to_ascii_lowercase(), arch()).unwrap();
     }
     writeln!(
         out,

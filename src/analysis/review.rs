@@ -1,7 +1,6 @@
 //! Walk syntax only. Never ask Brush to evaluate an installer word.
 mod flow;
-mod render;
-use super::{Style, visible};
+use super::report::escape::{redact_request, visible};
 use crate::{
     analysis::{
         report::{
@@ -13,9 +12,10 @@ use crate::{
     policy::Stage,
 };
 use brush_core::Shell;
+pub(crate) use flow::{arch, os};
 use std::collections::BTreeMap;
 
-use crate::analysis::{Cap, FindingKind, Findings, Severity as Risk, detectors};
+use crate::analysis::{Cap, Findings, Severity as Risk, detectors};
 
 #[derive(Default)]
 struct PipelineFindings {
@@ -235,7 +235,7 @@ impl Plan {
     }
 }
 
-fn excerpt(s: &str) -> String {
+pub(crate) fn excerpt(s: &str) -> String {
     bounded(s, 240)
 }
 
@@ -244,7 +244,7 @@ fn preview(s: &str) -> String {
 }
 
 fn bounded(s: &str, limit: usize) -> String {
-    let s = crate::preview::redact_request(s);
+    let s = redact_request(s);
     let mut text: String = s.chars().take(limit).collect();
     if text.len() < s.len() {
         text.push_str("...");
@@ -254,7 +254,7 @@ fn bounded(s: &str, limit: usize) -> String {
         .replace("<U+27E7>", "⟧")
 }
 
-fn build(shell: &Shell, text: &str, stages: Option<&[Stage]>) -> Report {
+pub(crate) fn build(shell: &Shell, text: &str, stages: Option<&[Stage]>) -> Report {
     let mut plan = Plan::default();
     let unicode = detectors::unicode::scan(text, &mut plan.findings);
     if unicode.count > 0 {
@@ -305,25 +305,6 @@ fn build(shell: &Shell, text: &str, stages: Option<&[Stage]>) -> Report {
     )
 }
 
-pub(super) fn json(shell: &Shell, text: &str, stages: Option<&[Stage]>) -> Result<String, String> {
+pub(crate) fn json(shell: &Shell, text: &str, stages: Option<&[Stage]>) -> Result<String, String> {
     serde_json::to_string(&build(shell, text, stages)).map_err(|e| e.to_string())
-}
-
-pub(crate) fn concrete(
-    shell: &Shell,
-    text: &str,
-    stages: &[Stage],
-    color: bool,
-    permissions: &str,
-) -> String {
-    render::review(
-        &build(shell, text, Some(stages)),
-        Style(color),
-        true,
-        Some(permissions),
-    )
-}
-
-pub fn report(shell: &Shell, text: &str, style: Style, inventory: bool) -> String {
-    render::review(&build(shell, text, None), style, inventory, None)
 }
