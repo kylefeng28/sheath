@@ -14,12 +14,44 @@ Estimates include regression tests and local verification. A2 and A3 are behavio
 
 **Why** — In the Claude installer, a runtime-dependent `exec` operand had a matching prior write. The analyzer emitted a critical action while the inventory reported zero executions. Commit `6d7e1f9` fixed that case. The [walker](../src/analysis/review/flow/execution.rs) still returns one `Hit` and separately appends `ExecutedFile` records. Those two outputs can disagree.
 
-**Implementation plan**
+### Proposed execution model
 
-1. Introduce an internal execution observation per code or file use. Keep an optional displayable file path, prior-write evidence, runtime dependence, conditionality, provenance IDs and the owning child location. A value can be both runtime-dependent and written earlier. Absence of a known write does not prove a file exists.
+Replace the walker's `Option<Hit>` and the report's `Vec<ExecutedFile>` with one collection of `ExecutionObservation` records. Capture each use at the point of execution, while the walker knows which writes preceded it.
+
+```rust
+struct ExecutionObservation {
+    path: Option<String>,      // Visible file path or exact file stream, never inline code
+    origin: ExecutionOrigin,
+    runtime_dependent: bool,
+    conditional: bool,
+    possible: bool,
+    provenance: Option<usize>, // Graph node formerly held in Hit.origin
+    children: Vec<usize>,      // Route from the parent to the owning child
+}
+
+enum ExecutionOrigin {
+    Existing,          // No observed prior write or runtime code source
+    PreviouslyWritten,
+    Runtime,
+}
+```
+
+`ExecutionOrigin` selects the finding and action together. Inventory uses the same observation whenever `path` is visible. `Existing` makes no claim about file existence on disk.
+
+| Origin | Finding and possible action | Inventory with a visible path |
+|---|---|---|
+| `Existing` | Preserve the ordinary action and severity | `execute` |
+| `PreviouslyWritten` | Critical `FindingKind::WrittenExecution` · write then execute | `execute*` |
+| `Runtime` | Critical `FindingKind::RuntimeExecution` · execute runtime code | `execute` |
+
+Prior-write evidence takes precedence. The Claude installer’s symbolic path has `origin = PreviouslyWritten` and `runtime_dependent = true`, so it produces both a critical action and a starred inventory entry. A symbolic filename alone does not establish that runtime input supplies code. A missing or redacted path suppresses only the inventory entry.
+
+### Implementation plan
+
+1. Change `Operation.executions` to `Vec<ExecutionObservation>` and retain `#[serde(skip)]`. Preserve the enclosing branch's conditionality separately from `Hit.possible` so uncertainty about a value survives the migration.
 2. Collect observations where the walker still knows the file state. Reuse the [code operand decoder](../src/analysis/program.rs). Cover direct invocations, interpreter arguments, substitutions and exact file streams. Keep a path private when redaction requires it.
 3. Derive [findings](../src/analysis/detectors/execution.rs), action descriptions and [inventory](../src/analysis/report.rs) from those facts. Preserve the observations through [reconciliation](../src/analysis/report/reconcile.rs). A finding kind alone cannot identify the file or distinguish multiple children.
-4. Remove the parallel bookkeeping. Preserve the version 1 JSON shape, existing severity and redaction rules, and the separation between review and authorization. No changes to sandbox routing or command execution.
+4. Delete `Hit` and `ExecutedFile` once all consumers use the observations. Preserve the version 1 JSON shape, existing severity and redaction rules, and the separation between review and authorization. No changes to sandbox routing or command execution.
 
 **Acceptance** — Keep [the symbolic exec regression](../tests/differential.rs) and [write provenance cases](../tests/provenance.rs) green. A visible prior write followed by execution produces a critical finding and one starred path. A later write cannot star an earlier execution. Runtime inline code can be critical without a path. A mode change alone contributes no execution. Redacted paths must stay absent from text and JSON.
 
