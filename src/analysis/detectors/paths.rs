@@ -18,7 +18,7 @@ pub(crate) fn normalize(path: &Path) -> PathBuf {
     result
 }
 
-fn home_relative<'a>(path: &'a Path, home: Option<&Path>) -> Option<&'a Path> {
+pub(crate) fn home_relative<'a>(path: &'a Path, home: Option<&Path>) -> Option<&'a Path> {
     if let Some(home) = home
         && let Ok(rest) = path.strip_prefix(home)
     {
@@ -43,6 +43,38 @@ fn home_relative<'a>(path: &'a Path, home: Option<&Path>) -> Option<&'a Path> {
 
 fn under(path: &Path, roots: &[&str]) -> bool {
     roots.iter().any(|root| path.starts_with(root))
+}
+
+pub(crate) struct CredentialStores {
+    pub ssh: bool,
+    pub other: bool,
+}
+
+// Callers supply a lexically normalized path. A path can match both rules.
+pub(crate) fn credential_stores(path: &Path, home: Option<&Path>) -> CredentialStores {
+    CredentialStores {
+        ssh: path.iter().any(|part| part == ".ssh"),
+        other: path
+            .iter()
+            .any(|part| matches!(part.to_str(), Some(".aws" | ".gnupg" | ".gpg")))
+            || home_relative(path, home).is_some_and(|p| {
+                under(
+                    p,
+                    &[
+                        ".password-store",
+                        ".netrc",
+                        ".git-credentials",
+                        ".azure",
+                        ".config/gh",
+                        ".config/gcloud",
+                        ".cargo/credentials",
+                        ".cargo/credentials.toml",
+                        "Library/Keychains",
+                        ".local/share/keyrings",
+                    ],
+                )
+            }),
+    }
 }
 
 pub fn inspect(cap: Cap, path: &Path, home: Option<&Path>) -> Option<Finding> {
@@ -149,24 +181,10 @@ pub fn inspect(cap: Cap, path: &Path, home: Option<&Path>) -> Option<Finding> {
         });
     }
 
+    let credentials = credential_stores(path, home);
     let reason = if path.starts_with("/etc") {
         "accesses system configuration"
-    } else if path
-        .iter()
-        .any(|part| matches!(part.to_str(), Some(".ssh" | ".aws" | ".gnupg" | ".gpg")))
-        || in_home(&[
-            ".password-store",
-            ".netrc",
-            ".git-credentials",
-            ".azure",
-            ".config/gh",
-            ".config/gcloud",
-            ".cargo/credentials",
-            ".cargo/credentials.toml",
-            "Library/Keychains",
-            ".local/share/keyrings",
-        ])
-    {
+    } else if credentials.ssh || credentials.other {
         "accesses credentials or key storage"
     } else if in_home(&[
         ".gitconfig",
