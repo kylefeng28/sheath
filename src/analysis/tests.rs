@@ -78,7 +78,7 @@ fn concrete_and_literal_script_arguments_produce_identical_effects() {
 #[test]
 fn decoding_preserves_file_effects_and_distinguishes_encoding() {
     let result = analyze_words("xxd", &["-r", "-p", "input", "output"]);
-    assert_eq!(result.op, Op::DecodeBytes);
+    assert_eq!(result.op, Op::DecodeBytes(Decoder::Hex));
     assert!(
         result
             .effects
@@ -89,8 +89,14 @@ fn decoding_preserves_file_effects_and_distinguishes_encoding() {
             .effects
             .contains(&Effect::new(WriteFile, Path("output")))
     );
-    assert_eq!(analyze_words("base64", &["-d"]).op, Op::DecodeBytes);
-    assert_ne!(analyze_words("base64", &["input"]).op, Op::DecodeBytes);
+    assert_eq!(
+        analyze_words("base64", &["-d"]).op,
+        Op::DecodeBytes(Decoder::Base64)
+    );
+    assert_ne!(
+        analyze_words("base64", &["input"]).op,
+        Op::DecodeBytes(Decoder::Base64)
+    );
 }
 
 #[test]
@@ -550,4 +556,25 @@ fn lock_children_keep_their_own_effects_and_shell_pipe_detection() {
     let opaque = analyze_words("flock", &["state.lock", "-c", "echo text"]);
     assert!(opaque.effects.contains(&Effect::new(RunScript, None)));
     assert!(!opaque.uncertainty.is_empty() && opaque.children.is_empty());
+}
+
+#[test]
+fn compression_aliases_choose_the_stream_without_using_display_text() {
+    for (name, args, stream) in [
+        ("gzip", &["-dc"][..], Stream::Decode(Decoder::Gzip)),
+        ("gunzip", &[], Stream::Decode(Decoder::Gzip)),
+        ("zcat", &[], Stream::Decode(Decoder::Gzip)),
+        ("zstdcat", &[], Stream::Decode(Decoder::Zstd)),
+        ("unzstd", &[], Stream::Decode(Decoder::Zstd)),
+        ("xzcat", &[], Stream::Xz),
+        ("bunzip2", &[], Stream::Bzip2),
+        ("unzip", &["-p", "file.zip"], Stream::Zip),
+        ("gzip", &["-c"], Stream::Compress),
+    ] {
+        assert_eq!(
+            analyze_words(name, args).op,
+            Op::Compression(Compression::Transform(stream)),
+            "{name}"
+        );
+    }
 }

@@ -22,6 +22,8 @@ pub use program::Script;
 pub use service::Service;
 pub use verification::Verification;
 mod compression;
+mod stream;
+pub use stream::{Compression, Decoder, Stream};
 mod filters;
 mod operands;
 mod packages;
@@ -297,7 +299,7 @@ pub enum Op<'a> {
     HostArch,
     Runtime,
     Digest(&'a str),
-    DecodeBytes,
+    DecodeBytes(Decoder),
     Metadata(Metadata<'a>),
     Link {
         from: &'a str,
@@ -312,7 +314,7 @@ pub enum Op<'a> {
     Script(Script),
     Execute,
     Service(Service),
-    Compression(&'static str),
+    Compression(Compression),
     Package(PackageScope),
     Download {
         url: Option<&'a str>,
@@ -344,7 +346,7 @@ impl Op<'_> {
             Op::Service(action) => action.label(),
             Op::Script(script) => script.label(),
             Op::Execute => "execute",
-            Op::Compression(label) => label,
+            Op::Compression(kind) => kind.label(),
             Op::Package(scope) => scope.label(),
             _ => return None,
         })

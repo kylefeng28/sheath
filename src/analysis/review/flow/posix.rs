@@ -2,7 +2,8 @@
 use super::super::Risk::*;
 use super::{Context, Output, Value, Walker, arch, os};
 use crate::analysis::{
-    Analysis, Archive, Cap, Certainty, Effect, Op, Reason, Target, Verification,
+    Analysis, Archive, Cap, Certainty, Compression, Effect, Op, Reason, Stream, Target,
+    Verification,
 };
 
 fn runtime() -> Output {
@@ -84,7 +85,7 @@ impl Walker<'_> {
         &mut self,
         result: &Analysis<'_>,
         input: &Value,
-        operation: &'static str,
+        operation: Stream,
         ctx: Context,
     ) -> Output {
         let mut origins = Vec::new();
@@ -115,14 +116,11 @@ impl Walker<'_> {
             [file] if !stdin => Some(file),
             _ => None,
         };
-        if matches!(
-            operation,
-            "base64_decode" | "hex_decode" | "gzip_decompress" | "zstd_decompress"
-        ) {
+        if let Stream::Decode(decoder) = operation {
             if let Some(source) = source
                 && result.uncertainty.is_empty()
             {
-                match self.plan.provenance.recover(operation, source) {
+                match self.plan.provenance.recover(decoder, source) {
                     Ok(mut recovered) => {
                         recovered.inherit(source);
                         value = recovered;
@@ -135,13 +133,10 @@ impl Walker<'_> {
             }
         }
         value.possible |= ctx.conditional || origins.len() > 1;
-        value.trace.decoded |= matches!(
-            result.op,
-            Op::DecodeBytes | Op::Verification(Verification::Decode)
-        ) || matches!(result.op,Op::Compression(label) if label.starts_with("decompress"));
+        value.trace.decoded |= !matches!(operation, Stream::Compress | Stream::Tar);
         self.plan
             .provenance
-            .transform(&mut value, operation, origins);
+            .transform(&mut value, operation.provenance(), origins);
         self.plan.link_values(value.origin.as_slice());
         self.invalidate_files(result, false);
         let mut redirected = false;
@@ -216,10 +211,10 @@ impl Walker<'_> {
         let has = |cap| result.effects.iter().any(|effect| effect.cap == cap);
         if self.describe(result, text, ctx) {
             if matches!(result.op, Op::Verification(Verification::Decode)) {
-                return Some(self.transform_bytes(result, input, "openssl_decode", ctx));
+                return Some(self.transform_bytes(result, input, Stream::OpenSsl, ctx));
             }
             if matches!(result.op, Op::Archive(Archive::Stream)) {
-                return Some(self.transform_bytes(result, input, "tar_extract", ctx));
+                return Some(self.transform_bytes(result, input, Stream::Tar, ctx));
             }
             let transfer = match result.op {
                 Op::Link {
@@ -277,7 +272,8 @@ impl Walker<'_> {
         let mut warn = |label| self.plan.action(High, label, text, ctx.conditional);
         match result.op {
             Op::Plain => return None,
-            Op::Compression(label) => {
+            Op::Compression(kind) => {
+                let label = kind.label();
                 if uncertain {
                     warn("archive options require review");
                 }
@@ -293,19 +289,9 @@ impl Walker<'_> {
                     ctx.conditional,
                     details,
                 );
-                let operation = match label {
-                    "inspect archive" | "extract archive" => {
-                        self.invalidate_files(result, false);
-                        return Some(runtime());
-                    }
-                    label if label.starts_with("decompress") => match name {
-                        "gzip" | "gunzip" | "zcat" => "gzip_decompress",
-                        "zstd" | "unzstd" | "zstdcat" => "zstd_decompress",
-                        "xz" | "unxz" | "xzcat" => "xz_decompress",
-                        "bzip2" | "bunzip2" | "bzcat" => "bzip2_decompress",
-                        _ => "decompress",
-                    },
-                    _ => "compress",
+                let Compression::Transform(operation) = kind else {
+                    self.invalidate_files(result, false);
+                    return Some(runtime());
                 };
                 return Some(self.transform_bytes(result, input, operation, ctx));
             }
@@ -338,7 +324,7 @@ impl Walker<'_> {
             Op::HostArch => return Some(Output::data(Value::literal(arch()))),
             Op::Runtime if uncertain => warn("options require review"),
             Op::Filter { .. } => return Some(self.filter(result, input)),
-            Op::DecodeBytes => {
+            Op::DecodeBytes(decoder) => {
                 if uncertain {
                     warn("decoder options require review");
                 }
@@ -348,12 +334,7 @@ impl Walker<'_> {
                     self.plan
                         .action(Medium, "decode data", text, ctx.conditional);
                 }
-                let operation = match name {
-                    "base64" | "base64decode" => "base64_decode",
-                    "xxd" => "hex_decode",
-                    _ => "decode",
-                };
-                return Some(self.transform_bytes(result, input, operation, ctx));
+                return Some(self.transform_bytes(result, input, Stream::Decode(decoder), ctx));
             }
             Op::Digest(file) => {
                 self.invalidate_files(result, false);

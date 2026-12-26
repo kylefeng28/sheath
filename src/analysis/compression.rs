@@ -1,6 +1,6 @@
 //! Archive member names are data. Only the archive and destination directory
 //! can be inferred without opening the archive.
-use super::{Analysis, Call, Cap, Op, Reason, Target};
+use super::{Analysis, Call, Cap, Compression, Decoder, Op, Reason, Stream, Target};
 
 impl<'a> Analysis<'a> {
     pub(super) fn compression(&mut self, call: Call<'a, '_>) {
@@ -90,18 +90,25 @@ impl<'a> Analysis<'a> {
                 }
             }
         }
+        let bzip = matches!(call.tool, "bzip2" | "bunzip2");
         self.op = Op::Compression(if inspect {
-            "inspect archive"
+            Compression::Inspect
         } else if unzip && !stdout {
-            "extract archive"
-        } else if decompress && zstd {
-            "decompress (zstd)"
-        } else if decompress && xz {
-            "decompress (xz)"
-        } else if decompress {
-            "decompress"
+            Compression::Extract
         } else {
-            "compress"
+            Compression::Transform(if !decompress {
+                Stream::Compress
+            } else if zstd {
+                Stream::Decode(Decoder::Zstd)
+            } else if xz {
+                Stream::Xz
+            } else if bzip {
+                Stream::Bzip2
+            } else if unzip {
+                Stream::Zip
+            } else {
+                Stream::Decode(Decoder::Gzip)
+            })
         });
         if zip || unzip {
             let Some((&archive, inputs)) = files.split_first() else {
@@ -149,7 +156,6 @@ impl<'a> Analysis<'a> {
         if files.is_empty() {
             self.effect(Cap::ReadFile, Target::Stdin);
         }
-        let bzip = matches!(call.tool, "bzip2" | "bunzip2");
         for file in files {
             if file == "-" {
                 self.effect(Cap::ReadFile, Target::Stdin);

@@ -1,4 +1,4 @@
-use super::{Analysis, Call, Cap, Op, Reason, Rule, Syntax, Target};
+use super::{Analysis, Call, Cap, Decoder, Op, Reason, Rule, Syntax, Target};
 
 impl<'a> Analysis<'a> {
     // Identify decoding without ever reading or transforming the payload.
@@ -24,7 +24,11 @@ impl<'a> Analysis<'a> {
             }
         }
         if decode {
-            self.op = Op::DecodeBytes;
+            self.op = Op::DecodeBytes(if call.tool == "xxd" {
+                Decoder::Hex
+            } else {
+                Decoder::Base64
+            });
             // Without -p the input can contain addresses, padding and seeks.
             // Keep the decoding intent, but never treat a dump as plain hex.
             if call.tool == "xxd" && !plain_hex {

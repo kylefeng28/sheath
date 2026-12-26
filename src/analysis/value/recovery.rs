@@ -1,5 +1,6 @@
 //! Recover only literal streams. No filesystem, process or network access.
 use super::{Provenance, VALUE_LIMIT, Value};
+use crate::analysis::Decoder;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use std::io::Read;
 
@@ -37,9 +38,9 @@ fn decompress_zstd(input: &[u8], limit: usize) -> Option<Vec<u8>> {
     zstd::bulk::decompress(input, limit).ok()
 }
 
-fn decode(operation: &str, input: &[u8], limit: usize) -> Option<Vec<u8>> {
+fn decode(operation: Decoder, input: &[u8], limit: usize) -> Option<Vec<u8>> {
     match operation {
-        "base64_decode" | "hex_decode" => {
+        Decoder::Base64 | Decoder::Hex => {
             let bytes: Vec<_> = input
                 .iter()
                 .copied()
@@ -47,22 +48,21 @@ fn decode(operation: &str, input: &[u8], limit: usize) -> Option<Vec<u8>> {
                 .collect();
             // Reject malformed encodings instead of guessing which bytes a
             // specific implementation might skip.
-            if operation == "base64_decode" {
+            if operation == Decoder::Base64 {
                 STANDARD.decode(bytes).ok()
             } else {
                 hex::decode(bytes).ok()
             }
         }
-        "gzip_decompress" => inflate(input, limit),
-        "zstd_decompress" => decompress_zstd(input, limit),
-        _ => None,
+        Decoder::Gzip => inflate(input, limit),
+        Decoder::Zstd => decompress_zstd(input, limit),
     }
 }
 
 impl Provenance {
     /// Only known bytes qualify. The caller records a symbolic transform even
     /// on failure so subsequent consumers retain the entire dependency chain.
-    pub fn recover(&mut self, operation: &str, input: &Value) -> Result<Value, &'static str> {
+    pub fn recover(&mut self, operation: Decoder, input: &Value) -> Result<Value, &'static str> {
         let Some(bytes) = input
             .binary
             .as_deref()
@@ -116,10 +116,10 @@ mod tests {
         let mut value = Value::literal(String::from_utf8(data).unwrap());
         let mut graph = Provenance::default();
         for _ in 0..LAYERS {
-            value = graph.recover("base64_decode", &value).unwrap();
+            value = graph.recover(Decoder::Base64, &value).unwrap();
         }
         assert_eq!(value.text, "b2s=");
-        assert!(graph.recover("base64_decode", &value).is_err());
+        assert!(graph.recover(Decoder::Base64, &value).is_err());
     }
 
     #[test]
@@ -127,9 +127,9 @@ mod tests {
         let mut graph = Provenance::default();
         let value = Value::literal("61".repeat(VALUE_LIMIT / 2));
         for _ in 0..REVIEW_BYTES / VALUE_LIMIT {
-            assert!(graph.recover("hex_decode", &value).is_ok());
+            assert!(graph.recover(Decoder::Hex, &value).is_ok());
         }
-        assert!(graph.recover("hex_decode", &value).is_err());
+        assert!(graph.recover(Decoder::Hex, &value).is_err());
 
         let mut graph = Provenance::default();
         let input = (0..VALUE_LIMIT).map(|i| i as u8).collect::<Vec<_>>();
@@ -138,9 +138,9 @@ mod tests {
             ..Value::unknown("binary output")
         };
         for _ in 0..REVIEW_BYTES / VALUE_LIMIT {
-            assert!(graph.recover("zstd_decompress", &value).is_ok());
+            assert!(graph.recover(Decoder::Zstd, &value).is_ok());
         }
-        assert!(graph.recover("zstd_decompress", &value).is_err());
+        assert!(graph.recover(Decoder::Zstd, &value).is_err());
     }
 
     #[test]
