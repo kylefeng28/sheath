@@ -200,7 +200,10 @@ fn filters_retain_both_edits_and_program_risk() {
     }
     assert_eq!(
         analyze_words("shasum", &["-a", "256", "payload"]).op,
-        Op::Digest("payload")
+        Op::Digest(Checksum {
+            algorithm: Algorithm::Sha256,
+            check: false
+        })
     );
     assert_eq!(
         analyze_words("grep", &["-f", "patterns", "file"]).effects,
@@ -614,6 +617,80 @@ fn automatic_review_requires_a_single_literal_https_get() {
             analyze_words(tool, args).review_url,
             Option::None,
             "{tool} {args:?}"
+        );
+    }
+}
+
+#[test]
+fn pinned_pilot_compares_syntax_without_importing_permissions() {
+    let data: serde_json::Value =
+        serde_json::from_str(include_str!("../../scripts/import-grammars/pilot.json")).unwrap();
+    let rules = Policy::installer_rules();
+    let grep = &data["common/grep"]["selected"];
+    assert_eq!(grep["-f"]["pash"][1], "CONFIG_INPUT");
+    for (flag, argument, pattern_file) in [
+        ("-f", "patterns", true),
+        ("--file", "patterns", true),
+        ("-e", "pattern", false),
+        ("--regexp", "pattern", false),
+    ] {
+        assert_eq!(grep[flag]["arity"], "required");
+        let result = analyze(
+            rules,
+            Call::concrete("grep", &["-m1", flag, argument, "--", "-data"]),
+        );
+        assert!(result.uncertainty.is_empty());
+        let paths: Vec<_> = result.effects.iter().map(|e| e.target).collect();
+        assert_eq!(paths.contains(&Target::Path(argument)), pattern_file);
+        assert_eq!(paths.last(), Some(&Target::Path("-data")));
+    }
+    for args in [
+        &["--max-count=1", "-fpatterns", "--regexp=p", "file"][..],
+        &["-m", "1", "--file=patterns", "-e", "p", "file"],
+    ] {
+        let r = analyze(rules, Call::concrete("grep", args));
+        assert_eq!(
+            r.effects.iter().map(|e| e.target).collect::<Vec<_>>(),
+            [Target::Path("patterns"), Target::Path("file")]
+        );
+        assert!(r.uncertainty.is_empty());
+    }
+    assert!(
+        analyze(rules, Call::concrete("grep", &["-f", "-"]))
+            .effects
+            .iter()
+            .all(|e| e.target == Target::Stdin)
+    );
+    assert!(
+        !analyze(rules, Call::concrete("grep", &["-m"]))
+            .uncertainty
+            .is_empty()
+    );
+    assert_eq!(data["common/git"]["selected"]["-C"]["hint"], "directories");
+    let result = analyze(
+        rules,
+        Call::concrete("git", &["-C", "/tmp", "-C", "src", "status"]),
+    );
+    assert_eq!(
+        result.op.effect_path(result.effects[0].target).as_deref(),
+        Some("/tmp/src")
+    );
+    for dialect in ["unix/chmod", "darwin/chmod"] {
+        assert_eq!(data[dialect]["selected"]["-R"]["arity"], "none");
+    }
+    let mode = analyze(rules, Call::concrete("chmod", &["-R", "+x", "dir"]));
+    assert!(mode.op.makes_executable());
+    assert_eq!(mode.effects[0].target, Target::Path("dir"));
+    assert_eq!(data["common/rg"]["selected"]["--pre"]["arity"], "required");
+    assert_eq!(data["unix/dd"]["multipart_callback"], true);
+    for (tool, args) in [
+        ("rg", &["--pre", "helper", "text"][..]),
+        ("dd", &["if=a=b", "of=out"]),
+    ] {
+        assert!(
+            !analyze(rules, Call::concrete(tool, args))
+                .uncertainty
+                .is_empty()
         );
     }
 }

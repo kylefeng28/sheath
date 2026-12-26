@@ -1,0 +1,25 @@
+{
+  "carapace-bin": {
+    "repo": "carapace-sh/carapace-bin",
+    "revision": "939caa11374568f3d9ad20ee215699d20cd7bc44",
+    "sha256": {
+      "LICENSE": "25dbdc5c4265ee2983e2b2cd0b5073df0a24aecc0de14a49d01ec9c702f7f22c",
+      "completers/common/git_completer/cmd/root.go": "77985bdfe39f81dcb2b70d7432a17e65616cc2d5bdf53675d3c7cb1d104a094d",
+      "completers/common/grep_completer/cmd/root.go": "ce2e7d80e731c55253e540f97c54c3b6895d2202f3a161cea689254f9489f884",
+      "completers/common/rg_completer/cmd/root.go": "0ad3fe08cf2d97f30cd905c58037e5121e19e3a8b115b9eb82fb3b027810fa9a",
+      "completers/darwin/chmod_completer/cmd/root.go": "dd3ae0012cda22113da63e5f14ed5690c705e8c23d5eb1bebc00f44139363a76",
+      "completers/darwin/dd_completer/cmd/root.go": "4827c28e852897ad45a9d989fae4abe93decfa82f12b02ce336a7781f6a85712",
+      "completers/unix/chmod_completer/cmd/root.go": "fdfb70ffeff04180f42c295262fd6be5908669d8283b513ab98374a3afe5eec6",
+      "completers/unix/dd_completer/cmd/root.go": "c163b5446e55c89524ebbbcc9adaddc5a8d42f1d195a7eef61ee92ab53f102f9",
+      "go.mod": "c4a1ec8409621c21c10fa663b7f2483e91c5f4907a069f9dd75b0be5cb27f75c"
+    }
+  },
+  "annotations": {
+    "repo": "binpash/annotations",
+    "revision": "207899df2d8478fd3410b7ec8d28927836ddd73e",
+    "sha256": {
+      "LICENSE": "c25d13a96265c11346b614cf238831bb4da0c9b2474ddd24f34defac15256336",
+      "pash_annotations/parser/command_flag_option_info/data/grep.json": "abcbe4db454b0e5f652a8e325dab9d9ec443875bb2e3bceeca2a1ae38c22f5fe"
+    }
+  }
+}

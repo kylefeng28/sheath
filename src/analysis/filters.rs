@@ -52,22 +52,50 @@ impl<'a> Analysis<'a> {
         let mut args = call.args;
         let mut pattern = false;
         while let Some((&arg, rest)) = args.split_first() {
-            if !arg.starts_with('-') || arg == "-" {
+            if !call.known(call.args.len() - args.len()) || !arg.starts_with('-') || arg == "-" {
                 break;
             }
             args = rest;
             match arg {
                 "--" => break,
-                "-e" | "--regexp" | "-f" | "--file" => {
+                "-m" | "--max-count" => {
+                    let Some((&count, rest)) = args.split_first() else {
+                        self.unsure(Reason::Ambiguous);
+                        return;
+                    };
+                    args = rest;
+                    if count.parse::<u64>().is_err() {
+                        self.unsure(Reason::Unsupported);
+                    }
+                }
+                opt if opt.starts_with("-m") || opt.starts_with("--max-count=") => {
+                    let count = opt.strip_prefix("--max-count=").unwrap_or(&opt[2..]);
+                    if count.parse::<u64>().is_err() {
+                        self.unsure(Reason::Unsupported);
+                    }
+                }
+                "-e" | "--regexp" | "-f" | "--file" | "--exclude-from" => {
                     let Some((&operand, rest)) = args.split_first() else {
                         self.unsure(Reason::Ambiguous);
                         return;
                     };
-                    if matches!(arg, "-f" | "--file") {
+                    if matches!(arg, "-f" | "--file" | "--exclude-from") {
                         self.paths(Cap::ReadFile, &[operand], rule);
                     }
                     args = rest;
+                    pattern |= arg != "--exclude-from";
+                }
+                opt if opt.starts_with("-f") || opt.starts_with("--file=") => {
+                    let file = opt.strip_prefix("--file=").unwrap_or(&opt[2..]);
+                    if file.is_empty() {
+                        self.unsure(Reason::Ambiguous);
+                    }
+                    self.paths(Cap::ReadFile, &[file], rule);
                     pattern = true;
+                }
+                opt if opt.starts_with("-e") || opt.starts_with("--regexp=") => pattern = true,
+                opt if opt.starts_with("--exclude-from=") => {
+                    self.paths(Cap::ReadFile, &[&opt[15..]], rule)
                 }
                 s if s[1..]
                     .chars()

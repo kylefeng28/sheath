@@ -1,0 +1,158 @@
+{
+  "common/git": {
+    "multipart_callback": true,
+    "root_flags": 25,
+    "selected": {
+      "--no-optional-locks": {
+        "arity": "none",
+        "name": "no-optional-locks"
+      },
+      "--version": {
+        "arity": "none",
+        "name": "version"
+      },
+      "-C": {
+        "arity": "required",
+        "hint": "directories",
+        "name": "C"
+      },
+      "-c": {
+        "arity": "required",
+        "name": "c"
+      },
+      "-v": {
+        "arity": "none",
+        "name": "version"
+      }
+    }
+  },
+  "common/grep": {
+    "multipart_callback": false,
+    "root_flags": 49,
+    "selected": {
+      "--color": {
+        "arity": "optional",
+        "name": "color",
+        "pash": "WHEN"
+      },
+      "--exclude-from": {
+        "arity": "required",
+        "hint": "files",
+        "name": "exclude-from",
+        "pash": [
+          "FILE",
+          "EXCLUDES_FROM_INPUT"
+        ]
+      },
+      "--file": {
+        "arity": "required",
+        "hint": "files",
+        "name": "file",
+        "pash": [
+          "FILE",
+          "CONFIG_INPUT"
+        ]
+      },
+      "--max-count": {
+        "arity": "required",
+        "name": "max-count",
+        "pash": "NUM"
+      },
+      "--regexp": {
+        "arity": "required",
+        "name": "regexp",
+        "pash": "PATTERNS"
+      },
+      "-e": {
+        "arity": "required",
+        "name": "regexp",
+        "pash": "PATTERNS"
+      },
+      "-f": {
+        "arity": "required",
+        "hint": "files",
+        "name": "file",
+        "pash": [
+          "FILE",
+          "CONFIG_INPUT"
+        ]
+      },
+      "-m": {
+        "arity": "required",
+        "name": "max-count",
+        "pash": "NUM"
+      }
+    }
+  },
+  "common/rg": {
+    "multipart_callback": false,
+    "root_flags": 107,
+    "selected": {
+      "--file": {
+        "arity": "required",
+        "hint": "files",
+        "name": "file"
+      },
+      "--files": {
+        "arity": "none",
+        "name": "files"
+      },
+      "--pre": {
+        "arity": "required",
+        "name": "pre"
+      },
+      "--regexp": {
+        "arity": "required",
+        "name": "regexp"
+      },
+      "-e": {
+        "arity": "required",
+        "name": "regexp"
+      },
+      "-f": {
+        "arity": "required",
+        "hint": "files",
+        "name": "file"
+      }
+    }
+  },
+  "darwin/chmod": {
+    "multipart_callback": false,
+    "root_flags": 10,
+    "selected": {
+      "-R": {
+        "arity": "none",
+        "name": "R"
+      }
+    }
+  },
+  "darwin/dd": {
+    "multipart_callback": true,
+    "root_flags": 0,
+    "selected": {}
+  },
+  "unix/chmod": {
+    "multipart_callback": false,
+    "root_flags": 15,
+    "selected": {
+      "--recursive": {
+        "arity": "none",
+        "name": "recursive"
+      },
+      "--reference": {
+        "arity": "required",
+        "hint": "files",
+        "name": "reference"
+      },
+      "-R": {
+        "arity": "none",
+        "name": "recursive"
+      }
+    }
+  },
+  "unix/dd": {
+    "multipart_callback": true,
+    "root_flags": 2,
+    "selected": {}
+  }
+}
