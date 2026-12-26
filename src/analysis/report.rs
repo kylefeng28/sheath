@@ -43,6 +43,8 @@ pub struct Identity {
 
 #[derive(Default, Clone, Debug, Serialize)]
 pub struct Operation {
+    #[serde(skip)]
+    pub(crate) scratch_target: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub identity: Option<Identity>,
     pub tool: String,

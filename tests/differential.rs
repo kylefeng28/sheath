@@ -367,3 +367,34 @@ fn text_review_keeps_the_same_alerts_and_decoded_evidence() {
         }
     }
 }
+
+#[test]
+fn action_descriptions_survive_concrete_review_and_wrappers() {
+    let fixture = Fixture::new();
+    for (source, label) in [
+        ("mktemp -d", "create scratch directory"),
+        ("mktemp", "create scratch file"),
+        ("env mktemp -d", "create scratch directory"),
+        ("env kill -TERM 42", "send process signal"),
+        ("env date -s tomorrow", "possible system clock change"),
+        ("env curl https://example.invalid", "network request"),
+        ("sed -i 's/foo/bar/' file", "edit in place"),
+        ("env sed '1e' file", "sed program requires review"),
+        (
+            "awk '{system($1)}'",
+            "awk program may execute commands or access files",
+        ),
+    ] {
+        for binary in [SHEATH, UNPIPE] {
+            let out = fixture.run(binary, source, false);
+            let text = String::from_utf8(out.stdout).unwrap();
+            assert!(
+                out.status.success() && text.contains(label),
+                "{source}: {text}"
+            );
+        }
+    }
+    let report = fixture.parity("mktemp -u");
+    assert_eq!(report["operations"][0]["label"], "preview scratch name");
+    assert_eq!(report["operations"][0]["effects"], json!([]));
+}

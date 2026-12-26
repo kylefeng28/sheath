@@ -1,30 +1,12 @@
 use super::super::Risk::*;
 use super::{Context, Output, Value, Walker};
-use crate::analysis::{Analysis, Cap, Op, Syntax, Target};
+use crate::analysis::{Analysis, Cap, Target};
 
 impl Walker<'_> {
-    pub(super) fn filter(
-        &mut self,
-        result: &Analysis<'_>,
-        text: &str,
-        input: &Value,
-        ctx: Context,
-    ) -> Output {
-        let Op::Filter {
-            syntax,
-            programs,
-            inplace,
-        } = &result.op
-        else {
-            unreachable!()
-        };
-        let mut value = Value {
-            source: input.source.clone(),
-            ..Value::unknown("runtime")
-        };
+    pub(super) fn filter(&mut self, result: &Analysis<'_>, input: &Value) -> Output {
+        let mut value = Value::unknown("runtime");
         let mut origins = vec![];
         let mut has_files = false;
-        let mut active = false;
         for effect in &result.effects {
             match (effect.cap, effect.target) {
                 (Cap::ReadFile, Target::Path(file)) => {
@@ -38,53 +20,11 @@ impl Walker<'_> {
                     let path = self.scope.path(file);
                     self.downloads.remove(&path);
                 }
-                (Cap::RunScript, _) => active = true,
-                _ => {}
-            }
-        }
-        if *inplace {
-            self.plan
-                .action(High, "edit in place", text, ctx.conditional);
-        }
-        if active {
-            let label = match syntax {
-                Syntax::Sed => "sed program requires review",
-                Syntax::Awk if programs.is_empty() => "awk options require review",
-                Syntax::Awk => "awk program may execute commands or access files",
-                _ => "jq program requires review",
-            };
-            self.plan.action(High, label, text, ctx.conditional);
-        } else if !has_files && !*inplace {
-            match (syntax, programs.as_slice()) {
-                (Syntax::Sed, _) if input.known() => {
-                    if let Some(s) = substitutions(&input.text, programs) {
-                        value.text = s;
-                        value.symbolic = false;
-                    }
-                }
-                (Syntax::Jq, [filter]) if input.known() && value.source.is_none() => {
-                    if let Ok(data) = serde_json::from_str::<serde_json::Value>(&input.text)
-                        && let Some(path) = filter.strip_prefix('.')
-                    {
-                        let mut field = &data;
-                        for key in path.split('.') {
-                            field = &field[key];
-                        }
-                        if let Some(s) = field.as_str() {
-                            value = Value::literal(s);
-                        }
-                    }
-                }
-                (Syntax::Awk, [program])
-                    if program.split_whitespace().collect::<String>() == "{print$1}" =>
-                {
-                    value.digest = input.digest.clone()
-                }
                 _ => {}
             }
         }
         if !has_files {
-            value.inherit(input);
+            value = result.op.filter_output(input);
             origins.extend(input.origin);
         }
         self.plan
@@ -197,40 +137,4 @@ impl Walker<'_> {
             _ => Output::default(),
         }
     }
-}
-
-// Only fold literal s/from/to/ substitutions. Never run the script's sed.
-fn substitutions(input: &str, args: &[&str]) -> Option<String> {
-    let mut value = input.to_owned();
-    for expression in args.iter().flat_map(|s| s.split(';')) {
-        let parts: Vec<_> = expression.split('/').collect();
-        let ["s", from, to, flags] = parts.as_slice() else {
-            return None;
-        };
-        let literal = from.trim_start_matches('^');
-        if literal.is_empty()
-            || !literal
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || c == '_')
-            || to.contains(['&', '\\'])
-        {
-            return None;
-        }
-        value = if from.starts_with('^') {
-            value
-                .strip_prefix(literal)
-                .map(|tail| format!("{to}{tail}"))
-                .unwrap_or(value)
-        } else if *flags == "g" {
-            value.replace(literal, to)
-        } else if flags.is_empty() {
-            value.replacen(literal, to, 1)
-        } else {
-            return None;
-        };
-        if value.len() > 4096 {
-            return None;
-        }
-    }
-    Some(value)
 }

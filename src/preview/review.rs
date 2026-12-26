@@ -107,30 +107,25 @@ pub(crate) fn render(
             writeln!(out, "  {} {warning}", style.paint("1;33", "!")).unwrap();
         }
     }
-    if let Some(permissions) = permissions {
+    // Both views use the same ordered actions. The concrete review adds
+    // the actual permission list from the frozen execution stages.
+    if !plan.actions.is_empty() || permissions.is_none() {
+        narrative(&mut out, report, style);
+    } else if plan.escapes.is_empty() {
         for reason in &report.evidence.reasons {
-            if (reason.kind == Kind::Action
-                || reason.kind == Kind::DecodedEscapes && plan.escapes.is_empty()
-                || reason.kind == Kind::Warning && plan.warnings.is_empty())
-                && reason.severity == risk
+            if matches!(
+                reason.kind,
+                Kind::Action | Kind::DecodedEscapes | Kind::Warning
+            ) && reason.severity == risk
                 && risk >= Risk::Medium
                 && reason.severity > report.findings.highest().unwrap_or_default()
             {
                 writeln!(out, "  Risk factor · {}", reason.reason).unwrap();
             }
         }
-        for action in &plan.actions {
-            if let Action::Step(step, _) = action
-                && step.label == "execute piped script"
-            {
-                for detail in &step.details {
-                    writeln!(out, "    {detail}").unwrap();
-                }
-            }
-        }
+    }
+    if let Some(permissions) = permissions {
         out.push_str(permissions);
-    } else {
-        narrative(&mut out, report, style);
     }
     inventory_summary(&mut out, report, style, inventory);
     if permissions.is_none() {

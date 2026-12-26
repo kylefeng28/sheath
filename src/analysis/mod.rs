@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 mod binaries;
 pub mod detectors;
 mod findings;
+mod intent;
 pub mod report;
 pub mod review;
 pub mod value;
@@ -26,6 +27,7 @@ mod operands;
 mod packages;
 pub use packages::PackageScope;
 mod posix;
+pub use posix::Temporary;
 mod utilities;
 pub use operands::Syntax;
 
@@ -279,12 +281,7 @@ pub enum Op<'a> {
     Ps,
     Kill,
     Shift(Option<usize>),
-    Temp {
-        directory: bool,
-        dry_run: bool,
-        parent: TempParent<'a>,
-        template: Option<&'a str>,
-    },
+    Temp(posix::Temporary<'a>),
     Find,
     Cd,
     Wrapper {
@@ -323,6 +320,7 @@ pub enum Op<'a> {
         upload: bool,
     },
     Filter {
+        review: Option<&'static str>,
         syntax: Syntax,
         programs: Vec<&'a str>,
         inplace: bool,
@@ -332,6 +330,8 @@ pub enum Op<'a> {
 impl Op<'_> {
     pub fn label(&self) -> Option<&'static str> {
         Some(match self {
+            Op::Filter { .. } => self.filter_actions().next()?,
+            Op::Temp(spec) => spec.label(),
             Op::Install { executable: true } => "install executable",
             Op::Install { executable: false } => "install",
             Op::Link { symbolic: true, .. } => "symlink",

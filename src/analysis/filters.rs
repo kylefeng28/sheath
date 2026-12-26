@@ -177,7 +177,7 @@ impl<'a> Analysis<'a> {
         if inplace {
             self.paths(Cap::WriteFile, files, rule);
         }
-        if external
+        let review = if external
             || self.uncertainty.iter().any(|r| *r != Reason::Runtime)
             || programs.iter().any(|expr| match syntax {
                 Syntax::Sed => !passive_sed(expr),
@@ -189,11 +189,19 @@ impl<'a> Analysis<'a> {
                         || expr.contains("env")
                 }
                 _ => unreachable!(),
-            })
-        {
+            }) {
             self.effect(Cap::RunScript, Target::None);
-        }
+            Some(match syntax {
+                Syntax::Sed => "sed program requires review",
+                Syntax::Awk if programs.is_empty() => "awk options require review",
+                Syntax::Awk => "awk program may execute commands or access files",
+                _ => "jq program requires review",
+            })
+        } else {
+            None
+        };
         self.op = Op::Filter {
+            review,
             syntax,
             programs,
             inplace,

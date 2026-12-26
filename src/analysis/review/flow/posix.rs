@@ -2,8 +2,7 @@
 use super::super::Risk::*;
 use super::{Context, Output, Value, Walker, arch, os};
 use crate::analysis::{
-    Analysis, Archive, Cap, Certainty, Effect, Metadata, Op, Reason, Service, Target, TempParent,
-    Verification,
+    Analysis, Archive, Cap, Certainty, Effect, Op, Reason, Target, Verification,
 };
 
 fn runtime() -> Output {
@@ -34,55 +33,21 @@ impl Walker<'_> {
         }
     }
 
-    fn scratch(
-        &mut self,
-        directory: bool,
-        dry_run: bool,
-        parent: TempParent<'_>,
-        template: Option<&str>,
-        ctx: Context,
-    ) -> Output {
-        let parent = match parent {
-            TempParent::Implicit => None,
-            TempParent::System => Some("$UNPIPE_TMP".to_string()),
-            TempParent::Path(dir) => Some(self.scope.path(dir)),
-        };
-        let parent = parent.as_deref();
+    fn scratch(&mut self, spec: crate::analysis::Temporary<'_>, ctx: Context) -> Output {
         self.scratch += 1;
-        let id = format!("tmp{}", self.scratch);
-        let path = match template {
-            None => format!("{}/{id}", parent.unwrap_or("$UNPIPE_TMP")),
-            Some(template) => {
-                let mut path = parent.map_or_else(
-                    || self.scope.path(template),
-                    |dir| format!("{dir}/{template}"),
-                );
-                if let Some(start) = path.rfind("XXX") {
-                    let end = start + 3;
-                    let begin = path[..end].trim_end_matches('X').len();
-                    path.replace_range(begin..end, &format!("⟦{id}⟧"));
-                } else {
-                    path.push_str(&format!(".⟦{id}⟧"));
-                }
-                path
-            }
-        };
-        if !dry_run {
+        let path = spec.symbolic_path(self.scratch, |p| self.scope.path(p));
+        if !spec.dry_run {
             if let Some(op) = self.plan.operations.last_mut()
                 && let Some(effect) = op
                     .effects
                     .iter_mut()
                     .find(|e| !e.redirect && matches!(e.cap, Cap::CreateDir | Cap::WriteFile))
             {
+                op.scratch_target = true;
                 effect.target_kind = "path";
                 effect.target = Some(path.clone());
             }
-            let label = if directory {
-                "create scratch directory"
-            } else {
-                "create scratch file"
-            };
-            self.plan.action(Low, label, &path, ctx.conditional);
+            self.plan.action(Low, spec.label(), &path, ctx.conditional);
         }
         Output::data(Value {
             symbolic: true,
@@ -202,33 +167,26 @@ impl Walker<'_> {
     // Use the same rendering for direct and wrapped invocations. All option
     // parsing has already happened in the shared command decoders.
     fn describe(&mut self, result: &Analysis<'_>, text: &str, ctx: Context) -> bool {
-        let mut detail = String::new();
-        let risk = match result.op {
+        for label in result.op.filter_actions() {
+            self.plan.action(High, label, text, ctx.conditional);
+        }
+        let Some((risk, label)) = result.op.action() else {
+            return false;
+        };
+        let detail = match result.op {
             Op::Archive(Archive::Extract { file, dir }) => {
-                detail = format!("{} into {}", self.scope.path(file), self.scope.path(dir));
-                Medium
+                format!("{} into {}", self.scope.path(file), self.scope.path(dir))
             }
-            Op::Archive(Archive::Inspect)
-            | Op::Service(Service::Query)
-            | Op::Metadata(Metadata::Inspect) => Low,
             Op::Link { from, to, symbolic } => {
                 let source = if symbolic {
                     from.to_owned()
                 } else {
                     self.scope.path(from)
                 };
-                detail = format!("{source} -> {}", self.scope.path(to));
-                Medium
+                format!("{source} -> {}", self.scope.path(to))
             }
-            Op::Execute => {
-                detail = text.strip_prefix("exec ").unwrap_or(text).to_owned();
-                High
-            }
-            Op::Service(_)
-            | Op::Script(_)
-            | Op::Metadata(Metadata::Clear | Metadata::Delete(_) | Metadata::Set(_)) => High,
-            Op::Archive(_) | Op::Metadata(_) | Op::Install { .. } | Op::Verification(_) => Medium,
-            _ => return false,
+            Op::Execute => text.strip_prefix("exec ").unwrap_or(text).to_owned(),
+            _ => text.to_owned(),
         };
         if result
             .uncertainty
@@ -242,12 +200,7 @@ impl Walker<'_> {
             };
             self.plan.action(High, warning, text, ctx.conditional);
         }
-        self.plan.action(
-            risk,
-            result.op.label().unwrap(),
-            if detail.is_empty() { text } else { &detail },
-            ctx.conditional,
-        );
+        self.plan.action(risk, label, &detail, ctx.conditional);
         true
     }
 
@@ -384,7 +337,7 @@ impl Walker<'_> {
             Op::HostOs => return Some(Output::data(Value::literal(os()))),
             Op::HostArch => return Some(Output::data(Value::literal(arch()))),
             Op::Runtime if uncertain => warn("options require review"),
-            Op::Filter { .. } => return Some(self.filter(result, text, input, ctx)),
+            Op::Filter { .. } => return Some(self.filter(result, input)),
             Op::DecodeBytes => {
                 if uncertain {
                     warn("decoder options require review");
@@ -471,18 +424,13 @@ impl Walker<'_> {
                 self.scope.args.drain(..count);
                 return Some(Output::test(true));
             }
-            Op::Temp {
-                directory,
-                dry_run,
-                parent,
-                template,
-            } => {
+            Op::Temp(spec) => {
                 if uncertain {
                     warn("mktemp options require review");
                 }
-                return Some(self.scratch(directory, dry_run, parent, template, ctx));
+                return Some(self.scratch(spec, ctx));
             }
-            Op::Date if uncertain || has(Cap::SetClock) => warn("possible system clock change"),
+            Op::Date if uncertain || has(Cap::SetClock) => warn(Cap::SetClock.action().unwrap().1),
             Op::Stat
                 if result
                     .uncertainty
@@ -492,7 +440,7 @@ impl Walker<'_> {
                 warn("stat options require review")
             }
             Op::Ps if uncertain => warn("ps options require review"),
-            Op::Kill if has(Cap::Signal) => warn("send process signal"),
+            Op::Kill if has(Cap::Signal) => warn(Cap::Signal.action().unwrap().1),
             Op::Cd => {
                 if uncertain || result.effects.len() != 1 {
                     warn("directory change requires review");
@@ -615,17 +563,22 @@ impl Walker<'_> {
                 ctx.conditional,
             );
         }
+        if let Op::Temp(spec) = child.result.op {
+            if !spec.dry_run {
+                self.plan.action(Low, spec.label(), &text, ctx.conditional);
+            }
+            return;
+        }
+        if child.result.op.filter_actions().next().is_some() {
+            return;
+        }
         for effect in &child.result.effects {
-            let label = match effect.cap {
-                Cap::DeleteFile | Cap::DeleteDir if !matched => "remove files",
-                Cap::WriteFile | Cap::AppendFile | Cap::CreateDir => "modify files",
-                Cap::SetClock => "possible system clock change",
-                Cap::Signal => "send process signal",
-                Cap::Network => "network request",
-                Cap::RunScript => "execute code",
-                _ => continue,
-            };
-            self.plan.action(High, label, &text, ctx.conditional);
+            if matched && matches!(effect.cap, Cap::DeleteFile | Cap::DeleteDir) {
+                continue;
+            }
+            if let Some((risk, label)) = effect.cap.action() {
+                self.plan.action(risk, label, &text, ctx.conditional);
+            }
         }
         for nested in &child.result.children {
             self.nested(nested, matched, ctx);

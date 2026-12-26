@@ -35,9 +35,9 @@ impl Operation {
             let path = effect.target.as_deref().unwrap_or_default();
             // The walker assigns a unique name to a temporary creation. Its
             // concrete counterpart only knows the parent or template.
-            if self.tool == "mktemp"
+            if flow.scratch_target
                 && !effect.redirect
-                && (path.starts_with("$UNPIPE_TMP/") || path.contains("⟦tmp"))
+                && matches!(effect.cap, super::Cap::CreateDir | super::Cap::WriteFile)
             {
                 self.effects.retain(|e| e.redirect || e.cap != effect.cap);
                 self.effects.push(effect);

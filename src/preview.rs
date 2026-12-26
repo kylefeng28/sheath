@@ -230,29 +230,7 @@ fn permissions(out: &mut dyn Write, stages: &[Stage], color: bool) -> io::Result
             } else {
                 yellow
             };
-            let label = match a.cap {
-                Cap::ReadFile if a.redirect => "read_file · stdin <- read",
-                Cap::WriteFile if a.redirect => "write_file · stdout -> create or truncate",
-                Cap::AppendFile if a.redirect => "append_file · stdout >>",
-                Cap::ReadFile => "read_file",
-                Cap::ReadDir => "read_dir",
-                Cap::ReadMeta => "read_meta",
-                Cap::ModifyMeta => "modify_meta",
-                Cap::ConfigureService => "configure_service",
-                Cap::WriteFile => "write_file",
-                Cap::WriteSystemBin | Cap::WriteUserBin => a.cap.binary_label().unwrap(),
-                Cap::AppendFile => "append_file",
-                Cap::DeleteFile => "delete_file (destructive)",
-                Cap::CreateDir => "create_dir",
-                Cap::DeleteDir => "delete_dir (destructive)",
-                Cap::Network => "network",
-                Cap::RunCommand => "run_command (child permissions unknown)",
-                Cap::RunScript => "run_script (script permissions unknown)",
-                Cap::SetClock => "possible system clock change",
-                Cap::Signal => "send process signal",
-                Cap::SetEnv => "set_env",
-                Cap::Unknown => "unable to determine permissions",
-            };
+            let label = a.cap.permission(a.redirect);
             let qualifier = if a.certainty == crate::analysis::Certainty::Possible {
                 "possible "
             } else {

@@ -100,12 +100,12 @@ impl<'a> Analysis<'a> {
                         self.unsure(Reason::Ambiguous);
                     }
                 }
-                self.op = Op::Temp {
+                self.op = Op::Temp(Temporary {
                     directory,
                     dry_run,
                     parent,
                     template,
-                };
+                });
                 if !dry_run {
                     self.effect(
                         if directory {
@@ -260,6 +260,48 @@ impl<'a> Analysis<'a> {
             }
             if i > args.len() {
                 self.unsure(Reason::Ambiguous);
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Temporary<'a> {
+    directory: bool,
+    pub dry_run: bool,
+    parent: TempParent<'a>,
+    template: Option<&'a str>,
+}
+
+impl Temporary<'_> {
+    pub fn label(self) -> &'static str {
+        match (self.dry_run, self.directory) {
+            (true, _) => "preview scratch name",
+            (false, true) => "create scratch directory",
+            (false, false) => "create scratch file",
+        }
+    }
+    pub fn symbolic_path(self, sequence: usize, resolve: impl Fn(&str) -> String) -> String {
+        let parent = match self.parent {
+            TempParent::Implicit => None,
+            TempParent::System => Some("$UNPIPE_TMP".to_string()),
+            TempParent::Path(dir) => Some(resolve(dir)),
+        };
+        let parent = parent.as_deref();
+        let id = format!("tmp{}", sequence);
+        match self.template {
+            None => format!("{}/{id}", parent.unwrap_or("$UNPIPE_TMP")),
+            Some(template) => {
+                let mut path =
+                    parent.map_or_else(|| resolve(template), |dir| format!("{dir}/{template}"));
+                if let Some(start) = path.rfind("XXX") {
+                    let end = start + 3;
+                    let begin = path[..end].trim_end_matches('X').len();
+                    path.replace_range(begin..end, &format!("⟦{id}⟧"));
+                } else {
+                    path.push_str(&format!(".⟦{id}⟧"));
+                }
+                path
             }
         }
     }

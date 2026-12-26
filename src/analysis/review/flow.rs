@@ -1355,25 +1355,19 @@ impl Walker<'_> {
                 }
                 return self.emit(Output::data(value), stdout_path, append);
             }
-            _ if has(Cap::DeleteFile) || has(Cap::DeleteDir) => {
-                if self.scope.cwd != "$PWD" {
+            _ if result.effects.iter().any(|e| e.cap.action().is_some()) => {
+                if self.scope.cwd != "$PWD" && result.effects.iter().any(|e| e.cap.changes_path()) {
                     rendered = format!("{text} (in {})", self.scope.cwd);
                 }
-                (High, "remove files")
+                result
+                    .effects
+                    .iter()
+                    .filter_map(|e| e.cap.action())
+                    .max_by_key(|(risk, _)| *risk)
+                    .unwrap()
             }
-            _ if has(Cap::CreateDir) => (Low, "create directory"),
-            _ if has(Cap::AppendFile) => (Medium, "append file"),
-            _ if has(Cap::WriteFile) => {
-                if self.scope.cwd != "$PWD" {
-                    rendered = format!("{text} (in {})", self.scope.cwd);
-                }
-                (Medium, "modify files")
-            }
-            _ if has(Cap::Network) => (High, "network request"),
-            _ if has(Cap::RunScript) => (High, "execute code"),
-            _ if has(Cap::RunCommand) => (High, "launch another command"),
             "doas" | "su" => (High, "privilege escalation"),
-            "trap" => (High, "execute code"),
+            "trap" => Cap::RunScript.action().unwrap(),
             "cut" | "tr" | "dirname" => (Low, "read or inspect"),
             _ if result.uncertainty.is_empty() => return Output::data(Value::unknown("runtime")),
             _ => (High, "execute or unknown command"),

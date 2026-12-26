@@ -1,5 +1,6 @@
 //! Bounded, data-only value flow for both review modes. Text is presentation
 //! data; graph edges and the symbolic bit carry meaning independently.
+mod filter;
 mod recovery;
 use super::detectors;
 use serde::Serialize;
