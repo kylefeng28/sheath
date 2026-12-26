@@ -7,6 +7,7 @@ use brush_parser::word::{
     self, Parameter, ParameterExpr, SpecialParameter, TildeExpr, WordPiece, WordPieceWithSource,
 };
 
+use crate::analysis::Redirect;
 use crate::policy::{Cap, Origin, Policy, Stage};
 use std::{
     env, fs,
@@ -144,17 +145,15 @@ async fn inspect_pipeline(
                     if path.starts_with("/dev/tcp/") || path.starts_with("/dev/udp/") {
                         return Err("network redirects are unsupported".into());
                     }
-                    match kind {
-                        Kind::Read if input.is_none() && index == 0 => input = Some(path),
-                        Kind::Write | Kind::Append if output.is_none() && index + 1 == count => {
-                            output = Some((
-                                if matches!(kind, Kind::Append) {
-                                    Cap::AppendFile
-                                } else {
-                                    Cap::WriteFile
-                                },
-                                path,
-                            ))
+                    let caps = Redirect::file(kind).caps();
+                    match (kind, caps) {
+                        (Kind::Read, [Cap::ReadFile]) if input.is_none() && index == 0 => {
+                            input = Some(path)
+                        }
+                        (Kind::Write | Kind::Append, [cap])
+                            if output.is_none() && index + 1 == count =>
+                        {
+                            output = Some((*cap, path))
                         }
                         _ => return Err("unsupported or conflicting redirection".into()),
                     }

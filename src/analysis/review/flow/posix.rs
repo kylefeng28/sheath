@@ -55,19 +55,11 @@ impl Walker<'_> {
 
     pub(super) fn invalidate_files(&mut self, result: &Analysis<'_>, matched: bool) {
         for &Effect { cap, target, .. } in &result.effects {
-            let generated;
-            let path = match target {
-                Target::Suffixed(path, suffix) => {
-                    generated = format!("{path}{suffix}");
-                    generated.as_str()
-                }
-                Target::Path(path) | Target::Default(path) => path,
-                _ => continue,
-            };
+            let Some(path) = target.path() else { continue };
             if matched && path.contains("{}") {
                 continue;
             }
-            let path = self.scope.path(path);
+            let path = self.scope.path(&path);
             if cap == Cap::WriteFile
                 || matches!(cap, Cap::DeleteFile | Cap::DeleteDir) && result.op != Op::Find
             {
@@ -141,11 +133,10 @@ impl Walker<'_> {
             if effect.cap != Cap::WriteFile {
                 continue;
             }
-            let dest = match effect.target {
-                Target::Path(path) => self.scope.path(path),
-                Target::Suffixed(path, suffix) => self.scope.path(&format!("{path}{suffix}")),
-                _ => continue,
+            let Some(path) = effect.target.path() else {
+                continue;
             };
+            let dest = self.scope.path(&path);
             self.downloads.restore(&dest, Some(value.clone()));
             redirected = true;
         }

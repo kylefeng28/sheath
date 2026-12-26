@@ -1,7 +1,7 @@
 //! Bounded symbolic execution. Values are data, never source for another shell.
 use super::{PipelineFindings, Plan, Risk::*, excerpt};
 use crate::{
-    analysis::{self, Call, Cap, Reason},
+    analysis::{self, Call, Cap, Reason, Redirect},
     policy::Policy,
 };
 use brush_core::Shell;
@@ -263,20 +263,10 @@ impl Walker<'_> {
                                 };
                                 for redirect in &r.0 {
                                     let path = self.redirect(redirect, ctx, false, &mut group);
-                                    if matches!(
-                                        redirect,
-                                        IoRedirect::File(
-                                            None | Some(1),
-                                            Kind::Write | Kind::Clobber | Kind::Append,
-                                            _
-                                        ) | IoRedirect::OutputAndError(..)
-                                    ) {
+                                    let mode = Redirect::of(redirect);
+                                    if mode.stdout(redirect) {
                                         output_path = path;
-                                        append = matches!(
-                                            redirect,
-                                            IoRedirect::File(_, Kind::Append, _)
-                                                | IoRedirect::OutputAndError(_, true)
-                                        );
+                                        append = mode == Redirect::Append;
                                     }
                                 }
                                 self.plan.operations.push(group);
@@ -677,26 +667,6 @@ impl Walker<'_> {
             | IoRedirect::OutputAndError(w, _)
             | IoRedirect::HereString(_, w) => {
                 let v = self.word(&w.value, ctx);
-                if v.text == "/dev/null" {
-                    let mut device = |cap| {
-                        op.effects
-                            .push(analysis::report::Effect::redirect(cap, v.text.clone()))
-                    };
-                    match r {
-                        IoRedirect::File(_, Kind::Read, _) => device(Cap::ReadFile),
-                        IoRedirect::File(_, Kind::ReadAndWrite, _) => {
-                            device(Cap::ReadFile);
-                            device(Cap::WriteFile);
-                        }
-                        IoRedirect::File(_, Kind::Append, _)
-                        | IoRedirect::OutputAndError(_, true) => device(Cap::AppendFile),
-                        IoRedirect::File(_, Kind::Write | Kind::Clobber, _)
-                        | IoRedirect::OutputAndError(_, false) => device(Cap::WriteFile),
-                        _ => {}
-                    }
-                    return matches!(r, IoRedirect::File(None | Some(0), Kind::Read, _))
-                        .then_some(v.text);
-                }
                 self.scope.path(&v.text)
             }
             IoRedirect::File(_, _, Target::ProcessSubstitution(_, sub)) => {
@@ -705,41 +675,24 @@ impl Walker<'_> {
             }
             _ => r.to_string(),
         };
-        let mut effect = |cap| {
+        let mode = Redirect::of(r);
+        let (risk, label) = mode.action()?;
+        for &cap in mode.caps() {
             op.effects
-                .push(analysis::report::Effect::redirect(cap, target.clone()))
-        };
-        let (risk, label) = match r {
-            IoRedirect::File(_, Kind::DuplicateOutput | Kind::DuplicateInput, _) => {
-                return None;
+                .push(analysis::report::Effect::redirect(cap, target.clone()));
+        }
+        if target == "/dev/null" && mode != Redirect::Embedded {
+            return (mode == Redirect::Read).then_some(target);
+        }
+        if mode == Redirect::Embedded {
+            op.uncertainty.push(Reason::Runtime);
+        }
+        if mode == Redirect::Replace {
+            self.downloads.remove(&target);
+            if filtered {
+                return Some(target);
             }
-            IoRedirect::File(_, Kind::Read, _) => {
-                effect(Cap::ReadFile);
-                (Low, "read file")
-            }
-            IoRedirect::File(_, Kind::ReadAndWrite, _) => {
-                effect(Cap::ReadFile);
-                effect(Cap::WriteFile);
-                (Medium, "open for reading and writing")
-            }
-            IoRedirect::File(_, Kind::Append, _) | IoRedirect::OutputAndError(_, true) => {
-                effect(Cap::AppendFile);
-                (Medium, "append file")
-            }
-            IoRedirect::HereDocument(..) | IoRedirect::HereString(..) => {
-                op.uncertainty.push(Reason::Runtime);
-                (High, "embedded input not evaluated")
-            }
-            _ => {
-                effect(Cap::WriteFile);
-                self.downloads.remove(&target);
-                if filtered {
-                    return Some(target);
-                }
-                (High, "write or replace file")
-            }
-        };
-
+        }
         self.plan.action(risk, label, &target, ctx.conditional);
         Some(target)
     }
@@ -942,40 +895,21 @@ impl Walker<'_> {
                     self.list(&sub.list, ctx.branch());
                 }
                 Item::IoRedirect(r) => {
+                    let mode = Redirect::of(r);
                     has_input |= matches!(
-                        r,
-                        IoRedirect::File(_, Kind::Read | Kind::ReadAndWrite, _)
-                            | IoRedirect::HereString(..)
-                            | IoRedirect::HereDocument(..)
+                        mode,
+                        Redirect::Read | Redirect::ReadWrite | Redirect::Embedded
                     );
-                    if matches!(
-                        r,
-                        IoRedirect::File(_, Kind::Write | Kind::Clobber | Kind::Append, _)
-                            | IoRedirect::OutputAndError(..)
-                    ) {
-                        redirected = true;
-                    }
-                    let filtered = name == "head"
-                        && matches!(
-                            r,
-                            IoRedirect::File(_, Kind::Write | Kind::Clobber, _)
-                                | IoRedirect::OutputAndError(..)
-                        );
+                    redirected |= matches!(mode, Redirect::Replace | Redirect::Append);
+                    let filtered = name == "head" && mode == Redirect::Replace && mode.stdout(r);
                     let path = self.redirect(r, ctx, filtered, &mut operation);
-                    match r {
-                        _ if filtered => filtered_outputs.extend(path),
-                        IoRedirect::File(None | Some(0), Kind::Read, _) => stdin_path = path,
-                        IoRedirect::File(None | Some(1), Kind::Write | Kind::Clobber, _)
-                        | IoRedirect::OutputAndError(_, false) => {
-                            stdout_path = path;
-                            append = false;
-                        }
-                        IoRedirect::File(None | Some(1), Kind::Append, _)
-                        | IoRedirect::OutputAndError(_, true) => {
-                            stdout_path = path;
-                            append = true;
-                        }
-                        _ => {}
+                    if filtered {
+                        filtered_outputs.extend(path);
+                    } else if matches!(r, IoRedirect::File(None | Some(0), Kind::Read, _)) {
+                        stdin_path = path;
+                    } else if mode.stdout(r) {
+                        stdout_path = path;
+                        append = mode == Redirect::Append;
                     }
                 }
             }

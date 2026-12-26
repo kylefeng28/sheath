@@ -371,13 +371,9 @@ impl Policy {
         } in result.effects
         {
             let expanded;
-            let generated;
+            let generated = target.path();
             let target = match target {
                 Target::Stdin => continue,
-                Target::Suffixed(path, suffix) => {
-                    generated = format!("{path}{suffix}");
-                    Some(generated.as_str())
-                }
                 Target::Process(name) | Target::Service(name) => {
                     review.access.push(Access {
                         cap,
@@ -389,7 +385,7 @@ impl Policy {
                     continue;
                 }
                 Target::None => None,
-                Target::Path(path) => Some(path),
+                Target::Path(_) | Target::Suffixed(..) => generated.as_deref(),
                 Target::Default(path) => {
                     expanded = home(Path::new(path));
                     Some(expanded.to_str().unwrap_or(path))

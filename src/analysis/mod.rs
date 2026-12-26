@@ -6,6 +6,8 @@ mod binaries;
 pub mod detectors;
 mod findings;
 mod intent;
+mod redirect;
+pub use redirect::Redirect;
 pub mod report;
 pub mod review;
 pub mod value;
@@ -221,6 +223,16 @@ pub enum Target<'a> {
     Process(&'a str),
     Service(&'a str),
     Default(&'a str),
+}
+
+impl<'a> Target<'a> {
+    pub fn path(self) -> Option<std::borrow::Cow<'a, str>> {
+        match self {
+            Self::Path(p) | Self::Default(p) => Some(p.into()),
+            Self::Suffixed(p, suffix) => Some(format!("{p}{suffix}").into()),
+            _ => None,
+        }
+    }
 }
 
 /// Certainty of an individual effect, independent of whether control flow

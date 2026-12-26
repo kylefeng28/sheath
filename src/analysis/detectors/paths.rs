@@ -3,7 +3,7 @@
 use crate::analysis::{Cap, Finding, FindingKind, Severity};
 use std::path::{Component, Path, PathBuf};
 
-fn normalize(path: &Path) -> PathBuf {
+pub(crate) fn normalize(path: &Path) -> PathBuf {
     let mut result = PathBuf::new();
     for part in path.components() {
         match part {

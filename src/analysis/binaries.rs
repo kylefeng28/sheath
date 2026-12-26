@@ -1,6 +1,6 @@
 //! Destination classification is independent of executable search and trust.
 use super::Cap;
-use std::path::{Component, Path, PathBuf};
+use std::path::Path;
 
 impl Cap {
     pub fn changes_path(self) -> bool {
@@ -27,16 +27,7 @@ impl Cap {
 // Keep this lexical. Unpipe must never resolve a script-supplied symlink.
 // The concrete adapter checks physical aliases separately.
 pub fn binary_cap(path: &Path, home: Option<&Path>) -> Option<Cap> {
-    let mut normalized = PathBuf::new();
-    for component in path.components() {
-        match component {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                normalized.pop();
-            }
-            c => normalized.push(c),
-        }
-    }
+    let normalized = super::detectors::paths::normalize(path);
     if [
         "/bin",
         "/sbin",

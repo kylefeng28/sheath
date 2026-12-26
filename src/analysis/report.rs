@@ -101,8 +101,7 @@ impl Operation {
                 Target::Stdin => ("stdin", None),
                 Target::Service(name) => ("service", Some(name.to_owned())),
                 Target::Process(p) => ("process", Some(p.to_owned())),
-                Target::Path(p) | Target::Default(p) => ("path", Some(path(p))),
-                Target::Suffixed(p, s) => ("path", Some(path(&format!("{p}{s}")))),
+                target => ("path", target.path().as_deref().map(path)),
             };
             Effect {
                 cap: e.cap,
