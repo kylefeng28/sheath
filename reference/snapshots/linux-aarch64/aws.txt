@@ -1,0 +1,68 @@
+── unpipe · Script review ───────────────────────────────
+  Source   stdin
+  Host     linux/aarch64
+  Risk     HIGH    REVIEW ONLY
+  Analysis incomplete · Incomplete value or source tracking
+  [HIGH] sensitive path · accesses credentials or key storage
+
+Warnings
+  ! Runtime value from https://awscli.amazonaws.com/v2/version.txt cannot be resolved statically
+  ! Analysis limit reached. Review remaining commands manually
+  ! Analysis incomplete: value or provenance limit reached
+
+Script messages (untrusted)
+  │ <U+001B>[31maws-cli installer: error:<U+001B>[0m ⟦runtime⟧
+  │ aws-cli installer: error: ⟦runtime⟧
+  │ ⟦runtime⟧
+  │ <U+001B>[33maws-cli installer: warning:<U+001B>[0m ⟦runtime⟧
+  │ aws-cli installer: warning: ⟦runtime⟧
+  │ <U+001B>[32m⟦runtime⟧<U+001B>[0m
+
+Possible actions  Unresolved branches are conditional
+    1. [low]      non-ASCII text · 1 character(s)
+                  593:49 U+2192 · info "Installing AWS CLI $PRE_INSTALL_VERSION <U+2192> $TARGET_VERSION"
+    2. [high]     execute or unknown command · getconf GNU_LIBC_VERSION  [conditional]
+    3. [high]     execute or unknown command · compgen -G /lib/ld-musl-*
+    4. [high]     execute or unknown command · compgen -G /lib64/ld-musl-*  [conditional]
+    5. [low]      create scratch directory · $UNPIPE_TMP/tmp1
+    6. [high]     register shell handler · trap cleanup EXIT INT TERM
+    7. [high]     execute · ⟦data_home⟧/aws-cli/v2/current/bin/aws --version  [conditional] (x2)
+    8. [medium]   download · https://awscli.amazonaws.com/v2/version.txt -> <captured>  [conditional]
+    9. [high]     network options require review · curl --fail --location --show-error --progress-bar --connect-timeout 10 --retry 0 --output $UNPIPE_TMP/tmp1/awscliv2.zip [URL credentials or parameters hidden] (x2)
+                  Endpoint · [URL credentials or parameters hidden]
+   10. [high]     network options require review · curl --fail --location --show-error --progress-bar --connect-timeout 10 --retry 0 --output $UNPIPE_TMP/tmp1/awscliv2.sig [URL credentials or parameters hidden] (x2)
+                  Endpoint · [URL credentials or parameters hidden]
+   11. [low]      create directory · mkdir -m 700 $UNPIPE_TMP/tmp1/gpghome
+   12. [high]     write or replace file · $UNPIPE_TMP/tmp1/aws-cli.key
+   13. [medium]   import keys · gpg ⟦runtime⟧ --import $UNPIPE_TMP/tmp1/aws-cli.key
+   14. [medium]   attempt signature verification · gpg ⟦runtime⟧ --verify $UNPIPE_TMP/tmp1/awscliv2.sig $UNPIPE_TMP/tmp1/awscliv2.zip
+   15. [medium]   extract archive · unzip -o -q $UNPIPE_TMP/tmp1/awscliv2.zip  [conditional]
+   16. [low]      create directory · mkdir -p ⟦bin_home⟧  [conditional]
+   17. [low]      create directory · mkdir -p ⟦data_home⟧/aws-cli  [conditional]
+   18. [high]     execute · $UNPIPE_TMP/tmp1/aws/install --install-dir ⟦data_home⟧/aws-cli --bin-dir ⟦bin_home⟧ ⟦update_flag⟧  [conditional]
+   19. [high]     write or replace file · ⟦data_home⟧/aws-cli/v2/current/dist/awscli/data/install.json
+   20. [high]     embedded input not evaluated · <<EOF<U+000A>{<U+000A>  "distribution_source": "$(json_escape "$DISTRIBUTION_SOURCE")",<U+000A>  "install_dir": "$(json_escape "$INSTALL_DIR")",<U+000A>  "bin_dir": "$(json_escape "$BIN_DIR")",<U+000A>  "script_install": {<U+000A>    "system": $system_b,<U+000A>    "version_resolved": "$(...
+
+Inventory · files and network
+  Reads 5 · writes 6 · modifies 0 · executes 2 · removes 0 · directories 4
+  read      $UNPIPE_TMP/tmp1/aws-cli.key
+  read      $UNPIPE_TMP/tmp1/awscliv2.sig
+  read      $UNPIPE_TMP/tmp1/awscliv2.zip
+  read      ⟦data_home⟧/aws-cli/v2/current/bin/aws
+  read      ⟦runtime⟧
+  write     $UNPIPE_TMP/tmp1
+  write     $UNPIPE_TMP/tmp1/aws-cli.key
+  write     $UNPIPE_TMP/tmp1/awscliv2.sig
+  write     $UNPIPE_TMP/tmp1/awscliv2.zip
+  write     ~/.gnupg
+  write     ⟦data_home⟧/aws-cli/v2/current/dist/awscli/data/install.json
+  mkdir     $UNPIPE_TMP/tmp1
+  mkdir     $UNPIPE_TMP/tmp1/gpghome
+  mkdir     ⟦bin_home⟧
+  mkdir     ⟦data_home⟧/aws-cli
+  Network   5 request(s) to awscli.amazonaws.com
+  execute   $UNPIPE_TMP/tmp1/aws/install
+  execute   ⟦data_home⟧/aws-cli/v2/current/bin/aws
+
+No script commands executed. Static analysis may miss behavior.
+────────────────────────────────────────────────────────

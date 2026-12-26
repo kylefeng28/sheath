@@ -1,0 +1,236 @@
+── unpipe · Script review ───────────────────────────────
+  Source   stdin
+  Host     linux/x86
+  Risk     CRITICAL    REVIEW ONLY
+  Analysis incomplete · Incomplete value or source tracking
+
+ DANGER · The script may execute content it wrote earlier.
+
+[MEDIUM] decoded numeric escapes: [conditional]
+  obfuscated: printf '\r\033[K'
+  deobfuscated: <U+000D><U+001B>[K
+
+[MEDIUM] decoded numeric escapes: [conditional]
+  obfuscated: printf '\r\033[K'
+  deobfuscated: <U+000D><U+001B>[K
+
+[MEDIUM] decoded numeric escapes: [conditional]
+  obfuscated: printf '\r\033[K'
+  deobfuscated: <U+000D><U+001B>[K
+
+[MEDIUM] decoded numeric escapes: [conditional]
+  obfuscated: printf '\r\033[K'
+  deobfuscated: <U+000D><U+001B>[K
+
+[MEDIUM] decoded numeric escapes: [conditional]
+  obfuscated: printf '\r\033[K'
+  deobfuscated: <U+000D><U+001B>[K
+
+[MEDIUM] decoded numeric escapes: [conditional]
+  obfuscated: printf '\r\033[K'
+  deobfuscated: <U+000D><U+001B>[K
+
+[MEDIUM] decoded numeric escapes: [conditional]
+  obfuscated: printf '\r\033[K'
+  deobfuscated: <U+000D><U+001B>[K
+
+[MEDIUM] decoded numeric escapes: [conditional]
+  obfuscated: printf '\r\033[K'
+  deobfuscated: <U+000D><U+001B>[K
+  [HIGH] persistence · modifies shell startup configuration
+
+Warnings
+  ! Script reads input. The response is unknown at analysis time
+  ! Analysis limit reached. Review remaining commands manually
+  ! Nested substitutions exceed the analysis limit
+  ! Analysis incomplete: value or provenance limit reached
+
+Script messages (untrusted)
+  │ --channel must be stable or main, not
+  │ <U+000A>⟦C_MAGENTA⟧⟦C_BOLD⟧
+  │ <U+250C><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2510>
+  │ <U+2502>             <U+2624> Hermes Agent Installer                    <U+2502>
+  │ <U+251C><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2524>
+  │ <U+2502>  An open source AI agent by Nous Research.              <U+2502>
+  │ <U+2514><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2518>
+  │ ⟦C_NC⟧
+  … showing the first 8 messages
+
+Possible actions  Unresolved branches are conditional
+    1. [low]      non-ASCII text · 189 character(s)
+                  124:19 U+2192 · log() { printf '%s<U+2192>%s %s\n' "$C_CYAN" "$C_NC" "$1"; }
+                  125:27 U+2713 · log_success() { printf '%s<U+2713>%s %s\n' "$C_GREEN" "$C_NC" "$1"; }
+                  126:24 U+26A0 · log_warn() { printf '%s<U+26A0>%s %s\n' "$C_YELLOW" "$C_NC" "$1"; }
+                  127:25 U+2717 · log_error() { printf '%s<U+2717>%s %s\n' "$C_RED" "$C_NC" "$1" >&2; }
+                  205:20 U+250C · printf '%s\n' "<U+250C><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2510>"
+                  205:21 U+2500 · printf '%s\n' "<U+250C><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2500><U+2510>"
+    2. [high]     options require review · od -An -N16 -tx1 /dev/urandom  [conditional]
+    3. [high]     register shell handler · trap [ "$?" -eq 0 ] || write_install_receipt failed prerequisites "${FAILURE_CLASS:-other}" EXIT  [conditional]
+    4. [high]     register shell handler · trap install_signal INT INT  [conditional]
+    5. [high]     register shell handler · trap install_signal TERM TERM  [conditional]
+    6. [high]     register shell handler · trap install_signal HUP HUP  [conditional]
+    7. [high]     register shell handler · trap stage_result "$?" EXIT  [conditional]
+    8. [high]     register shell handler · trap stage_signal "$?" 130 INT  [conditional]
+    9. [high]     register shell handler · trap stage_signal "$?" 143 TERM  [conditional]
+   10. [high]     register shell handler · trap stage_signal "$?" 129 HUP  [conditional]
+   11. [high]     execute or unknown command · git --version  [conditional]
+   12. [high]     execute or unknown command · compgen -G ⟦_libdir⟧/libstdc++.so.6*  [conditional]
+   13. [low]      read file · /dev/tty  [conditional] (x6)
+   14. [high]     execute or unknown command · ldconfig -p  [conditional]
+   15. [high]     execute or unknown command · /sbin/ldconfig -p  [conditional]
+   16. [high]     child command requires review · sudo -v  [conditional]
+   17. [high]     privilege escalation · sudo -v  [conditional]
+   18. [high]     execute or unknown command · unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_NAMESPACE  [conditional] (x2)
+   19. [high]     execute or unknown command · git -C $HOME/.hermes/hermes-agent rev-parse --verify HEAD  [conditional]
+   20. [medium]   move · $HOME/.hermes/hermes-agent -> $HOME/.hermes/hermes-agent.broken-⟦runtime⟧  [conditional]
+   21. [high]     awk program may execute commands or access files · awk -v id=⟦runtime⟧ -v q=' <U+000A>        function bare(s,  f) {<U+000A>            sub(/^[ \t]+/, "", s); sub(/[ \t]+#.*$/, "", s); sub(/[ \t\r]+$/, "", s)<U+000A>            f = substr(s, 1, 1)<U+000A>            if (length(s) > 1 && (f == "\"" || f == q) && substr...  [conditional]
+   22. [high]     execute or unknown command · git -C $HOME/.hermes/hermes-agent config --get remote.origin.url  [conditional]
+   23. [high]     execute or unknown command · git -C $HOME/.hermes/hermes-agent config --bool --get remote.origin.promisor  [conditional]
+   24. [high]     write or replace file · ⟦runtime⟧.promisor  [conditional]
+   25. [high]     execute or unknown command · git -C $HOME/.hermes/hermes-agent config maintenance.commit-graph.enabled false  [conditional] (x2)
+   26. [high]     execute or unknown command · git -C $HOME/.hermes/hermes-agent config gc.writeCommitGraph false  [conditional] (x2)
+   27. [high]     execute or unknown command · git -C $HOME/.hermes/hermes-agent config fetch.writeCommitGraph false  [conditional] (x2)
+   28. [high]     execute or unknown command · git -C $HOME/.hermes/hermes-agent config --get remote.origin.partialclonefilter  [conditional]
+   29. [high]     execute or unknown command · git -C $HOME/.hermes/hermes-agent config remote.origin.partialclonefilter blob:none  [conditional]
+   30. [high]     execute or unknown command · git -C $HOME/.hermes/hermes-agent merge-base --is-ancestor ⟦release⟧ HEAD  [conditional]
+   31. [high]     execute or unknown command · git -C $HOME/.hermes/hermes-agent merge-base --is-ancestor HEAD ⟦release⟧  [conditional]
+   32. [high]     remove files · rm -f ⟦err⟧  [conditional] (x7)
+   33. [high]     execute or unknown command · tput cols  [conditional] (x8)
+   34. [medium]   append file · $HOME/.hermes/logs/install.log  [conditional] (x45)
+   35. [high]     execute · ⟦runtime⟧  [conditional] (x17)
+   36. [high]     execute · ⟦runtime⟧ \r \n  [conditional] (x15)
+   37. [high]     execute or unknown command · git -C $HOME/.hermes/hermes-agent status --porcelain  [conditional]
+   38. [high]     execute or unknown command · git -C $HOME/.hermes/hermes-agent ls-files --unmerged  [conditional]
+   39. [high]     execute or unknown command · git -C $HOME/.hermes/hermes-agent reset -q  [conditional]
+   40. [high]     execute or unknown command · git -C $HOME/.hermes/hermes-agent show-ref --verify --quiet refs/heads/main  [conditional]
+   41. [high]     execute or unknown command · git -C $HOME/.hermes/hermes-agent rev-list --count origin/main..HEAD  [conditional]
+   42. [high]     execute or unknown command · git -C $HOME/.hermes/hermes-agent merge-base HEAD origin/main  [conditional]
+   43. [high]     execute or unknown command · git -C $HOME/.hermes/hermes-agent rev-parse --short=12 HEAD  [conditional]
+   44. [high]     execute or unknown command · git -C $HOME/.hermes/hermes-agent update-ref refs/hermes-update-backups/⟦rescue_kind⟧-main-⟦stamp⟧-⟦prior⟧ HEAD  [conditional]
+   45. [high]     remove files · rmdir $HOME/.hermes/hermes-agent  [conditional]
+   46. [low]      create directory · mkdir -p $HOME/.hermes  [conditional]
+   47. [low]      create scratch directory · $HOME/.hermes/.hermes-clone-⟦tmp1⟧  [conditional]
+   48. [high]     remove files · rm -rf $HOME/.hermes/.hermes-clone-⟦tmp1⟧/tree  [conditional]
+   49. [high]     remove files · rm -rf $HOME/.hermes/.hermes-clone-⟦tmp1⟧  [conditional] (x4)
+   50. [medium]   move · $HOME/.hermes/.hermes-clone-⟦tmp1⟧/tree -> $HOME/.hermes/hermes-agent  [conditional]
+   51. [high]     remove files · rmdir $HOME/.hermes/.hermes-clone-⟦tmp1⟧  [conditional]
+   52. [low]      create directory · mkdir -p ⟦_tmp⟧  [conditional] (x2)
+   53. [low]      create directory · mkdir -p $HOME/.hermes/tools/uv-0.13.5-⟦_target⟧  [conditional] (x2)
+   54. [medium]   move · ⟦_unpacked⟧ -> $HOME/.hermes/tools/uv-0.13.5-⟦_target⟧/uv  [conditional] (x2)
+   55. [medium]   move · ⟦runtime⟧/uvx -> $HOME/.hermes/tools/uv-0.13.5-⟦_target⟧/uvx  [conditional] (x2)
+   56. [medium]   change permissions (chmod +x) · chmod +x $HOME/.hermes/tools/uv-0.13.5-⟦_target⟧/uv  [conditional] (x2)
+   57. [medium]   change permissions (chmod +x) · chmod +x $HOME/.hermes/tools/uv-0.13.5-⟦_target⟧/uvx  [conditional] (x2)
+   58. [high]     remove files · rm -rf ⟦_tmp⟧  [conditional] (x2)
+   59. [critical] write then execute · $HOME/.hermes/tools/uv-0.13.5-⟦_target⟧/uv --version  [conditional] (x4)
+   60. [critical] write then execute · $HOME/.hermes/tools/uv-0.13.5-⟦_target⟧/uv python find --managed-python ⟦_py⟧  [conditional] (x4)
+   61. [critical] write then execute · $HOME/.hermes/tools/uv-0.13.5-⟦_target⟧/uv python find --system --no-project ⟦_py⟧  [conditional] (x2)
+   62. [high]     execute · ⟦boot_py⟧ --version  [conditional] (x4)
+   63. [high]     child command requires review · sudo -n -v  [conditional]
+   64. [high]     privilege escalation · sudo -n -v  [conditional]
+   65. [low]      create directory · mkdir -p $HOME/.hermes/cron $HOME/.hermes/sessions $HOME/.hermes/logs $HOME/.hermes/pairing $HOME/.hermes/hooks $HOME/.hermes/image_cache $HOME/.hermes/audio_cache $HOME/.hermes/memories $HOME/.hermes/skills  [conditional]
+   66. [medium]   copy · $HOME/.hermes/hermes-agent/.env.example -> $HOME/.hermes/.env  [conditional]
+   67. [medium]   modify files · touch $HOME/.hermes/.env  [conditional]
+   68. [medium]   change permissions · chmod 600 $HOME/.hermes/.env  [conditional]
+   69. [medium]   copy · $HOME/.hermes/hermes-agent/cli-config.yaml.example -> $HOME/.hermes/config.yaml  [conditional]
+   70. [low]      create scratch file · $UNPIPE_TMP/tmp2  [conditional]
+   71. [medium]   modify files · $UNPIPE_TMP/tmp2  [conditional]
+   72. [low]      read file · $UNPIPE_TMP/tmp2  [conditional]
+   73. [high]     remove files · rm -f $UNPIPE_TMP/tmp2 (in $HOME/.hermes/hermes-agent)  [conditional]
+   74. [low]      create directory · mkdir -p ⟦runtime⟧  [conditional] (x5)
+   75. [medium]   append file · $HOME/.zshrc  [conditional]
+   76. [medium]   append file · $HOME/.zprofile  [conditional]
+   77. [medium]   append file · $HOME/.config/fish/config.fish  [conditional]
+   78. [medium]   append file · $HOME/.bashrc  [conditional]
+   79. [medium]   append file · $HOME/.profile  [conditional]
+   80. [high]     execute · $HOME/.hermes/hermes-agent/.hermes/bin/hermes setup  [conditional]
+   81. [high]     execute · $HOME/.hermes/hermes-agent/.hermes/bin/hermes gateway install --if-missing  [conditional]
+   82. [high]     execute or unknown command · git -C $HOME/.hermes/hermes-agent rev-parse HEAD  [conditional]
+   83. [high]     write or replace file · $HOME/.hermes/hermes-agent/.hermes-bootstrap-complete.tmp  [conditional]
+   84. [medium]   move · $HOME/.hermes/hermes-agent/.hermes-bootstrap-complete.tmp -> $HOME/.hermes/hermes-agent/.hermes-bootstrap-complete  [conditional]
+   85. [low]      create directory · mkdir -p $HOME/.hermes/telemetry/shared_metrics/pending_installs  [conditional] (x4)
+   86. [high]     write or replace file · $HOME/.hermes/telemetry/shared_metrics/pending_installs/.⟦INSTALL_RUN_ID⟧.tmp  [conditional] (x4)
+   87. [medium]   move · $HOME/.hermes/telemetry/shared_metrics/pending_installs/.⟦INSTALL_RUN_ID⟧.tmp -> $HOME/.hermes/telemetry/shared_metrics/pending_installs/⟦INSTALL_RUN_ID⟧.json  [conditional] (x4)
+   88. [high]     remove files · rm -f $HOME/.hermes/telemetry/shared_metrics/pending_installs/.⟦INSTALL_RUN_ID⟧.tmp  [conditional] (x4)
+   89. [high]     send process signal · kill -s ⟦INSTALL_SIGNAL⟧ ⟦pid⟧  [conditional] (x2)
+
+Inventory · files and network
+  Reads 22 · writes 18 · modifies 3 · executes 3 · removes 10 · directories 15
+  read      $HOME/.hermes/.env
+  read      $HOME/.hermes/.hermes-clone-⟦tmp1⟧/tree
+  read      $HOME/.hermes/config.yaml
+  read      $HOME/.hermes/hermes-agent
+  read      $HOME/.hermes/hermes-agent/.env.example
+  read      $HOME/.hermes/hermes-agent/.git
+  read      $HOME/.hermes/hermes-agent/.hermes-bootstrap-complete.tmp
+  read      $HOME/.hermes/hermes-agent/apps/desktop/release/⟦dir⟧
+  read      $HOME/.hermes/hermes-agent/cli-config.yaml.example
+  read      $HOME/.hermes/hermes-agent/pm/lock.json
+  read      $HOME/.hermes/logs/install.log
+  read      $HOME/.hermes/telemetry/shared_metrics/pending_installs/.⟦INSTALL_RUN_ID⟧.tmp
+  read      $HOME/.hermes/telemetry/shared_metrics/pending_installs/⟦INSTALL_RUN_ID⟧.json
+  read      $HOME/.hermes/tools/uv-0.13.5-⟦_target⟧/uv
+  read      $UNPIPE_TMP/tmp2
+  read      /dev/tty
+  read      ⟦_unpacked⟧
+  read      ⟦boot_py⟧
+  read      ⟦pack⟧
+  read      ⟦rc⟧
+  read      ⟦runtime⟧.promisor
+  read      ⟦runtime⟧/uvx
+  write     $HOME/.bashrc
+  write     $HOME/.config/fish/config.fish
+  write     $HOME/.hermes/.env
+  write     $HOME/.hermes/config.yaml
+  write     $HOME/.hermes/hermes-agent
+  write     $HOME/.hermes/hermes-agent.broken-⟦runtime⟧
+  write     $HOME/.hermes/hermes-agent/.hermes-bootstrap-complete
+  write     $HOME/.hermes/hermes-agent/.hermes-bootstrap-complete.tmp
+  write     $HOME/.hermes/logs/install.log
+  write     $HOME/.hermes/telemetry/shared_metrics/pending_installs/.⟦INSTALL_RUN_ID⟧.tmp
+  write     $HOME/.hermes/telemetry/shared_metrics/pending_installs/⟦INSTALL_RUN_ID⟧.json
+  write     $HOME/.hermes/tools/uv-0.13.5-⟦_target⟧/uv
+  write     $HOME/.hermes/tools/uv-0.13.5-⟦_target⟧/uvx
+  write     $HOME/.profile
+  write     $HOME/.zprofile
+  write     $HOME/.zshrc
+  write     $UNPIPE_TMP/tmp2
+  write     ⟦runtime⟧.promisor
+  modify    $HOME/.hermes/.env
+  modify    $HOME/.hermes/tools/uv-0.13.5-⟦_target⟧/uv
+  modify    $HOME/.hermes/tools/uv-0.13.5-⟦_target⟧/uvx
+  remove    $HOME/.hermes/.hermes-clone-⟦tmp1⟧
+  remove    $HOME/.hermes/.hermes-clone-⟦tmp1⟧/tree
+  remove    $HOME/.hermes/hermes-agent
+  remove    $HOME/.hermes/hermes-agent/.hermes-bootstrap-complete.tmp
+  remove    $HOME/.hermes/telemetry/shared_metrics/pending_installs/.⟦INSTALL_RUN_ID⟧.tmp
+  remove    $UNPIPE_TMP/tmp2
+  remove    ⟦_tmp⟧
+  remove    ⟦_unpacked⟧
+  remove    ⟦err⟧
+  remove    ⟦runtime⟧/uvx
+  mkdir     $HOME/.hermes
+  mkdir     $HOME/.hermes/.hermes-clone-⟦tmp1⟧
+  mkdir     $HOME/.hermes/audio_cache
+  mkdir     $HOME/.hermes/cron
+  mkdir     $HOME/.hermes/hooks
+  mkdir     $HOME/.hermes/image_cache
+  mkdir     $HOME/.hermes/logs
+  mkdir     $HOME/.hermes/memories
+  mkdir     $HOME/.hermes/pairing
+  mkdir     $HOME/.hermes/sessions
+  mkdir     $HOME/.hermes/skills
+  mkdir     $HOME/.hermes/telemetry/shared_metrics/pending_installs
+  mkdir     $HOME/.hermes/tools/uv-0.13.5-⟦_target⟧
+  mkdir     ⟦_tmp⟧
+  mkdir     ⟦runtime⟧
+  chmod +x  $HOME/.hermes/tools/uv-0.13.5-⟦_target⟧/uv
+  chmod +x  $HOME/.hermes/tools/uv-0.13.5-⟦_target⟧/uvx
+  execute*  $HOME/.hermes/tools/uv-0.13.5-⟦_target⟧/uv (write then execute)
+  execute   $HOME/.hermes/hermes-agent/.hermes/bin/hermes
+  execute   /sbin/ldconfig
+
+No script commands executed. Static analysis may miss behavior.
+
+ DANGER · The script may execute content it wrote earlier.
+ Do not run this script. Review the findings above.
+────────────────────────────────────────────────────────

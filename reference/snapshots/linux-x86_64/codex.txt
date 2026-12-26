@@ -1,0 +1,251 @@
+── unpipe · Script review ───────────────────────────────
+  Source   stdin
+  Host     linux/x86_64
+  Risk     CRITICAL    REVIEW ONLY
+  Analysis incomplete · Incomplete value or source tracking
+
+ DANGER · The script may execute content it wrote earlier.
+
+ DANGER · Runtime input can determine which code runs.
+  [HIGH] binary change · changes files in a user binary directory
+
+Warnings
+  ! Runtime value from https://releases.openai.com/codex/channels/latest cannot be resolved statically
+  ! Analysis limit reached. Review remaining commands manually
+  ! Runtime value from https://api.github.com/repos/openai/codex/releases/latest cannot be resolved statically
+  ! Script reads input. The response is unknown at analysis time
+  ! Analysis incomplete: value or provenance limit reached
+
+Script messages (untrusted)
+  │ mktemp is required to install Codex.
+  │ tar is required to install Codex.
+  │ Could not parse releases.openai.com release metadata for Codex latest.
+  │ Failed to resolve the latest Codex release version.
+  │ Invalid Codex release version: ⟦metadata_version⟧. Expected latest or x.y.z[-alpha[.N[.M]]|-beta[.N]].
+  │ ⟦digest⟧
+  │ Could not find Codex package or platform npm release assets for Codex ⟦metadata_version⟧.
+  │ WARNING: releases.openai.com is unavailable; falling back to GitHub Releases.
+  … showing the first 8 messages
+
+Possible actions  Unresolved branches are conditional
+    1. [medium]   download · https://releases.openai.com/codex/channels/latest -> <captured>  [conditional] (x2)
+    2. [medium]   download · https://api.github.com/repos/openai/codex/releases/latest -> <captured>  [conditional] (x2)
+    3. [high]     execute · $HOME/.codex/packages/standalone/current/bin/codex --version
+    4. [high]     execute · $HOME/.codex/packages/standalone/current/codex --version
+    5. [low]      create scratch directory · $UNPIPE_TMP/tmp1
+    6. [low]      create directory · mkdir -p $HOME/.codex/packages/standalone
+    7. [high]     write or replace file · $HOME/.codex/packages/standalone/install.lock  [conditional]
+    8. [low]      lock file descriptor · flock 9  [conditional]
+    9. [low]      create directory · mkdir $HOME/.codex/packages/standalone/install.lock.d
+   10. [high]     remove files · rm -rf $HOME/.codex/packages/standalone/install.lock.d  [conditional]
+   11. [high]     write or replace file · $HOME/.codex/packages/standalone/install.lock.d/pid
+   12. [high]     write or replace file · $HOME/.codex/packages/standalone/install.lock.d/started_at
+   13. [low]      create directory · mkdir -p $HOME/.codex/packages/standalone/releases $HOME/.codex/packages/standalone
+   14. [high]     remove matching files · find $HOME/.codex/packages/standalone/releases -mindepth 1 -maxdepth 1 -name .staging.* -exec rm -rf {} +
+   15. [high]     remove matching files · find $HOME/.codex/packages/standalone -mindepth 1 -maxdepth 1 -name .current.* -exec rm -f {} +
+   16. [high]     remove matching files · find $HOME/.local/bin -mindepth 1 -maxdepth 1 -name .codex.* -exec rm -f {} +  [conditional]
+   17. [high]     execute · $HOME/.codex/packages/standalone/releases/⟦metadata_version⟧-x86_64-unknown-linux-musl/bin/codex --version  [conditional] (x2)
+   18. [high]     execute · $HOME/.codex/packages/standalone/releases/⟦metadata_version⟧-x86_64-unknown-linux-musl/codex --version  [conditional] (x2)
+   19. [medium]   download · ⟦checksum_url⟧ -> $UNPIPE_TMP/tmp1/codex-package_SHA256SUMS  [conditional] (x4)
+   20. [medium]   compute digest · openssl dgst -sha256 $UNPIPE_TMP/tmp1/codex-package_SHA256SUMS  [conditional]
+   21. [medium]   download · https://github.com/openai/codex/releases/download/rust-v⟦metadata_version⟧/⟦asset⟧ -> ⟦archive_path⟧  [conditional] (x4)
+   22. [medium]   compute digest · openssl dgst -sha256 ⟦archive_path⟧  [conditional]
+   23. [low]      create directory · mkdir -p $HOME/.codex/packages/standalone/releases  [conditional] (x2)
+   24. [high]     remove files · rm -rf $HOME/.codex/packages/standalone/releases/.staging.⟦runtime⟧.⟦pid⟧  [conditional]
+   25. [low]      create directory · mkdir -p $HOME/.codex/packages/standalone/releases/.staging.⟦runtime⟧.⟦pid⟧  [conditional]
+   26. [medium]   extract archive · ⟦archive_path⟧ into $HOME/.codex/packages/standalone/releases/.staging.⟦runtime⟧.⟦pid⟧  [conditional]
+   27. [medium]   change permissions (chmod +x) · chmod 0755 $HOME/.codex/packages/standalone/releases/.staging.⟦runtime⟧.⟦pid⟧/bin/codex $HOME/.codex/packages/standalone/releases/.staging.⟦runtime⟧.⟦pid⟧/bin/codex-code-mode-host $HOME/.codex/packages/standalone/releases/.staging.⟦runtime⟧...  [conditional]
+   28. [medium]   change permissions (chmod +x) · chmod 0755 $HOME/.codex/packages/standalone/releases/.staging.⟦runtime⟧.⟦pid⟧/codex-resources/bwrap  [conditional] (x2)
+   29. [medium]   change permissions (chmod +x) · chmod 0755 $HOME/.codex/packages/standalone/releases/.staging.⟦runtime⟧.⟦pid⟧/bin/codex-exec-server  [conditional]
+   30. [medium]   symlink · bin/codex -> $HOME/.codex/packages/standalone/releases/.staging.⟦runtime⟧.⟦pid⟧/codex  [conditional]
+   31. [high]     remove files · rm -rf $HOME/.codex/packages/standalone/releases/⟦metadata_version⟧-x86_64-unknown-linux-musl  [conditional] (x2)
+   32. [medium]   move · $HOME/.codex/packages/standalone/releases/.staging.⟦runtime⟧.⟦pid⟧ -> $HOME/.codex/packages/standalone/releases/⟦metadata_version⟧-x86_64-unknown-linux-musl  [conditional] (x2)
+   33. [high]     remove files · rm -rf $HOME/.codex/packages/standalone/releases/.staging.⟦runtime⟧.⟦pid⟧ $UNPIPE_TMP/tmp1/extract  [conditional]
+   34. [low]      create directory · mkdir -p $HOME/.codex/packages/standalone/releases/.staging.⟦runtime⟧.⟦pid⟧/codex-resources $UNPIPE_TMP/tmp1/extract  [conditional]
+   35. [medium]   extract archive · ⟦archive_path⟧ into $UNPIPE_TMP/tmp1/extract  [conditional]
+   36. [medium]   copy · $UNPIPE_TMP/tmp1/extract/package/vendor/x86_64-unknown-linux-musl/codex/codex -> $HOME/.codex/packages/standalone/releases/.staging.⟦runtime⟧.⟦pid⟧/codex  [conditional]
+   37. [medium]   copy · $UNPIPE_TMP/tmp1/extract/package/vendor/x86_64-unknown-linux-musl/path/rg -> $HOME/.codex/packages/standalone/releases/.staging.⟦runtime⟧.⟦pid⟧/codex-resources/rg  [conditional]
+   38. [medium]   change permissions (chmod +x) · chmod 0755 $HOME/.codex/packages/standalone/releases/.staging.⟦runtime⟧.⟦pid⟧/codex $HOME/.codex/packages/standalone/releases/.staging.⟦runtime⟧.⟦pid⟧/codex-resources/rg  [conditional]
+   39. [medium]   copy · $UNPIPE_TMP/tmp1/extract/package/vendor/x86_64-unknown-linux-musl/codex-resources/bwrap -> $HOME/.codex/packages/standalone/releases/.staging.⟦runtime⟧.⟦pid⟧/codex-resources/bwrap  [conditional]
+   40. [high]     remove files · rm -f $HOME/.codex/packages/standalone/.current.⟦pid⟧  [conditional]
+   41. [medium]   symlink · $HOME/.codex/packages/standalone/releases/⟦metadata_version⟧-x86_64-unknown-linux-musl -> $HOME/.codex/packages/standalone/.current.⟦pid⟧  [conditional]
+   42. [medium]   move · $HOME/.codex/packages/standalone/.current.⟦pid⟧ -> $HOME/.codex/packages/standalone/current  [conditional] (x3)
+   43. [high]     remove files · rm -f $HOME/.codex/packages/standalone/current  [conditional]
+   44. [high]     write or replace file · $HOME/.codex/packages/standalone/selection-history.tmp.⟦pid⟧  [conditional]
+   45. [medium]   move · $HOME/.codex/packages/standalone/selection-history.tmp.⟦pid⟧ -> $HOME/.codex/packages/standalone/selection-history  [conditional]
+   46. [high]     write or replace file · $HOME/.codex/packages/standalone/auto-update-version.tmp.⟦pid⟧
+   47. [medium]   move · $HOME/.codex/packages/standalone/auto-update-version.tmp.⟦pid⟧ -> $HOME/.codex/packages/standalone/auto-update-version
+   48. [low]      create directory · mkdir -p $HOME/.local/bin
+   49. [high]     remove files · rm -f $HOME/.local/bin/.codex.⟦pid⟧  [conditional]
+   50. [medium]   symlink · $HOME/.codex/packages/standalone/current/⟦codex_relative_path⟧ -> $HOME/.local/bin/.codex.⟦pid⟧
+   51. [medium]   move · $HOME/.local/bin/.codex.⟦pid⟧ -> $HOME/.local/bin/codex (x3)
+   52. [high]     remove files · rm -f $HOME/.local/bin/codex
+   53. [high]     remove files · rm -f $HOME/.local/bin/codex-code-mode-host  [conditional]
+   54. [high]     write or replace file · $UNPIPE_TMP/tmp1/profile.⟦pid⟧.tmp  [conditional]
+   55. [medium]   move · $UNPIPE_TMP/tmp1/profile.⟦pid⟧.tmp -> ⟦profile⟧  [conditional]
+   56. [medium]   append file · ⟦profile⟧
+   57. [critical] write then execute · $HOME/.local/bin/codex --version
+   58. [high]     write or replace file · $UNPIPE_TMP/tmp1/df-error
+   59. [high]     write or replace file · $UNPIPE_TMP/tmp1/in-use
+   60. [medium]   append file · $UNPIPE_TMP/tmp1/in-use  [conditional] (x2)
+   61. [high]     register shell handler · trap if [ -n "$restore_candidate" ] && [ -d "$retired/release" ] &&<U+000A>    [ ! -e "$candidate" ] && [ ! -L "$candidate" ]; then<U+000A>    mv "$retired/release" "$candidate" && rmdir "$retired"<U+000A>  fi EXIT
+   62. [low]      read file · ⟦candidate⟧/codex-package.json  [conditional]
+   63. [high]     write or replace file · $UNPIPE_TMP/tmp1/unowned  [conditional]
+   64. [low]      create scratch directory · $HOME/.codex/packages/standalone/releases/.retired.⟦tmp2⟧  [conditional]
+   65. [medium]   move · ⟦candidate⟧ -> $HOME/.codex/packages/standalone/releases/.retired.⟦tmp2⟧/release  [conditional]
+   66. [high]     write or replace file · $UNPIPE_TMP/tmp1/in-use  [conditional]
+   67. [medium]   move · $HOME/.codex/packages/standalone/releases/.retired.⟦tmp2⟧/release -> ⟦candidate⟧  [conditional]
+   68. [high]     remove files · rmdir $HOME/.codex/packages/standalone/releases/.retired.⟦tmp2⟧  [conditional] (x2)
+   69. [high]     delete matching files · find $HOME/.codex/packages/standalone/releases/.retired.⟦tmp2⟧ -xdev -depth -delete  [conditional]
+   70. [high]     remove files · rm -rf $HOME/.codex/packages/standalone/install.lock.d
+   71. [low]      read file · /dev/tty (x2)
+   72. [high]     write or replace file · /dev/tty  [conditional] (x2)
+   73. [low]      read file · /dev/tty  [conditional] (x3)
+   74. [critical] execute runtime code · sh -c ⟦uninstall_cmd⟧  [conditional]
+   75. [critical] write then execute · $HOME/.local/bin/codex  [conditional] (x2)
+   76. [high]     remove files · rm -rf $UNPIPE_TMP/tmp1  [conditional]
+   77. [high]     write_user_bin · $HOME/.local/bin
+   78. [high]     write_user_bin · $HOME/.local/bin/.codex.⟦pid⟧  [conditional]
+   79. [high]     write_user_bin · $HOME/.local/bin/codex
+   80. [high]     write_user_bin · $HOME/.local/bin/codex-code-mode-host
+
+Inventory · files and network
+  Reads 55 · writes 27 · modifies 7 · executes 5 · removes 17 · directories 9
+  read      $HOME/.codex/app-server-daemon/app-server-updater.pid
+  read      $HOME/.codex/packages
+  read      $HOME/.codex/packages/standalone
+  read      $HOME/.codex/packages/standalone/.current.⟦pid⟧
+  read      $HOME/.codex/packages/standalone/auto-update-version
+  read      $HOME/.codex/packages/standalone/auto-update-version.tmp.⟦pid⟧
+  read      $HOME/.codex/packages/standalone/current
+  read      $HOME/.codex/packages/standalone/current/bin/codex
+  read      $HOME/.codex/packages/standalone/current/codex
+  read      $HOME/.codex/packages/standalone/install.lock.d
+  read      $HOME/.codex/packages/standalone/install.lock.d/pid
+  read      $HOME/.codex/packages/standalone/install.lock.d/started_at
+  read      $HOME/.codex/packages/standalone/releases
+  read      $HOME/.codex/packages/standalone/releases/.retired.⟦tmp2⟧
+  read      $HOME/.codex/packages/standalone/releases/.retired.⟦tmp2⟧/release
+  read      $HOME/.codex/packages/standalone/releases/.staging.⟦runtime⟧.⟦pid⟧
+  read      $HOME/.codex/packages/standalone/releases/.staging.⟦runtime⟧.⟦pid⟧/bin/codex-exec-server
+  read      $HOME/.codex/packages/standalone/releases/.staging.⟦runtime⟧.⟦pid⟧/codex-resources/bwrap
+  read      $HOME/.codex/packages/standalone/releases/⟦metadata_version⟧-x86_64-unknown-linux-musl
+  read      $HOME/.codex/packages/standalone/releases/⟦metadata_version⟧-x86_64-unknown-linux-musl/bin/codex
+  read      $HOME/.codex/packages/standalone/releases/⟦metadata_version⟧-x86_64-unknown-linux-musl/bin/codex-code-mode-host
+  read      $HOME/.codex/packages/standalone/releases/⟦metadata_version⟧-x86_64-unknown-linux-musl/bin/codex-exec-server
+  read      $HOME/.codex/packages/standalone/releases/⟦metadata_version⟧-x86_64-unknown-linux-musl/codex
+  read      $HOME/.codex/packages/standalone/releases/⟦metadata_version⟧-x86_64-unknown-linux-musl/codex-package.json
+  read      $HOME/.codex/packages/standalone/releases/⟦metadata_version⟧-x86_64-unknown-linux-musl/codex-path/rg
+  read      $HOME/.codex/packages/standalone/releases/⟦metadata_version⟧-x86_64-unknown-linux-musl/codex-resources/bwrap
+  read      $HOME/.codex/packages/standalone/releases/⟦metadata_version⟧-x86_64-unknown-linux-musl/codex-resources/rg
+  read      $HOME/.codex/packages/standalone/selection-history
+  read      $HOME/.codex/packages/standalone/selection-history.tmp.⟦pid⟧
+  read      $HOME/.local/bin
+  read      $HOME/.local/bin/.codex.⟦pid⟧
+  read      $HOME/.local/bin/codex-code-mode-host
+  read      $UNPIPE_TMP/tmp1/codex-package_SHA256SUMS
+  read      $UNPIPE_TMP/tmp1/df-error
+  read      $UNPIPE_TMP/tmp1/extract/package/vendor/x86_64-unknown-linux-musl/codex-resources/bwrap
+  read      $UNPIPE_TMP/tmp1/extract/package/vendor/x86_64-unknown-linux-musl/codex/codex
+  read      $UNPIPE_TMP/tmp1/extract/package/vendor/x86_64-unknown-linux-musl/path/rg
+  read      $UNPIPE_TMP/tmp1/in-use
+  read      $UNPIPE_TMP/tmp1/profile.⟦pid⟧.tmp
+  read      $UNPIPE_TMP/tmp1/unowned
+  read      /dev/tty
+  read      /proc/self/exe
+  read      /proc/self/mountinfo
+  read      /proc/⟦pid⟧/stat
+  read      ⟦archive_path⟧
+  read      ⟦candidate⟧
+  read      ⟦candidate⟧/bin/codex
+  read      ⟦candidate⟧/codex
+  read      ⟦candidate⟧/codex-package.json
+  read      ⟦existing_path⟧
+  read      ⟦process⟧
+  read      ⟦process⟧/comm
+  read      ⟦process⟧/exe
+  read      ⟦process⟧/status
+  read      ⟦profile⟧
+  write     $HOME/.codex/packages/standalone/.current.⟦pid⟧
+  write     $HOME/.codex/packages/standalone/auto-update-version
+  write     $HOME/.codex/packages/standalone/auto-update-version.tmp.⟦pid⟧
+  write     $HOME/.codex/packages/standalone/current
+  write     $HOME/.codex/packages/standalone/install.lock
+  write     $HOME/.codex/packages/standalone/install.lock.d/pid
+  write     $HOME/.codex/packages/standalone/install.lock.d/started_at
+  write     $HOME/.codex/packages/standalone/releases/.retired.⟦tmp2⟧/release
+  write     $HOME/.codex/packages/standalone/releases/.staging.⟦runtime⟧.⟦pid⟧
+  write     $HOME/.codex/packages/standalone/releases/.staging.⟦runtime⟧.⟦pid⟧/codex
+  write     $HOME/.codex/packages/standalone/releases/.staging.⟦runtime⟧.⟦pid⟧/codex-resources/bwrap
+  write     $HOME/.codex/packages/standalone/releases/.staging.⟦runtime⟧.⟦pid⟧/codex-resources/rg
+  write     $HOME/.codex/packages/standalone/releases/⟦metadata_version⟧-x86_64-unknown-linux-musl
+  write     $HOME/.codex/packages/standalone/selection-history
+  write     $HOME/.codex/packages/standalone/selection-history.tmp.⟦pid⟧
+  write     $HOME/.local/bin/.codex.⟦pid⟧
+  write     $HOME/.local/bin/codex
+  write     $UNPIPE_TMP/tmp1/codex-package_SHA256SUMS
+  write     $UNPIPE_TMP/tmp1/df-error
+  write     $UNPIPE_TMP/tmp1/extract
+  write     $UNPIPE_TMP/tmp1/in-use
+  write     $UNPIPE_TMP/tmp1/profile.⟦pid⟧.tmp
+  write     $UNPIPE_TMP/tmp1/unowned
+  write     /dev/tty
+  write     ⟦archive_path⟧
+  write     ⟦candidate⟧
+  write     ⟦profile⟧
+  modify    $HOME/.codex/packages/standalone/releases/.staging.⟦runtime⟧.⟦pid⟧/bin/codex
+  modify    $HOME/.codex/packages/standalone/releases/.staging.⟦runtime⟧.⟦pid⟧/bin/codex-code-mode-host
+  modify    $HOME/.codex/packages/standalone/releases/.staging.⟦runtime⟧.⟦pid⟧/bin/codex-exec-server
+  modify    $HOME/.codex/packages/standalone/releases/.staging.⟦runtime⟧.⟦pid⟧/codex
+  modify    $HOME/.codex/packages/standalone/releases/.staging.⟦runtime⟧.⟦pid⟧/codex-path/rg
+  modify    $HOME/.codex/packages/standalone/releases/.staging.⟦runtime⟧.⟦pid⟧/codex-resources/bwrap
+  modify    $HOME/.codex/packages/standalone/releases/.staging.⟦runtime⟧.⟦pid⟧/codex-resources/rg
+  remove    $HOME/.codex/packages/standalone/.current.⟦pid⟧
+  remove    $HOME/.codex/packages/standalone/auto-update-version.tmp.⟦pid⟧
+  remove    $HOME/.codex/packages/standalone/current
+  remove    $HOME/.codex/packages/standalone/install.lock.d
+  remove    $HOME/.codex/packages/standalone/releases/.retired.⟦tmp2⟧
+  remove    $HOME/.codex/packages/standalone/releases/.retired.⟦tmp2⟧/release
+  remove    $HOME/.codex/packages/standalone/releases/.staging.⟦runtime⟧.⟦pid⟧
+  remove    $HOME/.codex/packages/standalone/releases/.staging.⟦runtime⟧.⟦pid⟧/codex
+  remove    $HOME/.codex/packages/standalone/releases/⟦metadata_version⟧-x86_64-unknown-linux-musl
+  remove    $HOME/.codex/packages/standalone/selection-history.tmp.⟦pid⟧
+  remove    $HOME/.local/bin/.codex.⟦pid⟧
+  remove    $HOME/.local/bin/codex
+  remove    $HOME/.local/bin/codex-code-mode-host
+  remove    $UNPIPE_TMP/tmp1
+  remove    $UNPIPE_TMP/tmp1/extract
+  remove    $UNPIPE_TMP/tmp1/profile.⟦pid⟧.tmp
+  remove    ⟦candidate⟧
+  mkdir     $HOME/.codex/packages/standalone
+  mkdir     $HOME/.codex/packages/standalone/install.lock.d
+  mkdir     $HOME/.codex/packages/standalone/releases
+  mkdir     $HOME/.codex/packages/standalone/releases/.retired.⟦tmp2⟧
+  mkdir     $HOME/.codex/packages/standalone/releases/.staging.⟦runtime⟧.⟦pid⟧
+  mkdir     $HOME/.codex/packages/standalone/releases/.staging.⟦runtime⟧.⟦pid⟧/codex-resources
+  mkdir     $HOME/.local/bin
+  mkdir     $UNPIPE_TMP/tmp1
+  mkdir     $UNPIPE_TMP/tmp1/extract
+  Network   2 request(s) to api.github.com
+  Network   4 request(s) to github.com
+  Network   2 request(s) to releases.openai.com
+  chmod +x  $HOME/.codex/packages/standalone/releases/.staging.⟦runtime⟧.⟦pid⟧/bin/codex
+  chmod +x  $HOME/.codex/packages/standalone/releases/.staging.⟦runtime⟧.⟦pid⟧/bin/codex-code-mode-host
+  chmod +x  $HOME/.codex/packages/standalone/releases/.staging.⟦runtime⟧.⟦pid⟧/bin/codex-exec-server
+  chmod +x  $HOME/.codex/packages/standalone/releases/.staging.⟦runtime⟧.⟦pid⟧/codex
+  chmod +x  $HOME/.codex/packages/standalone/releases/.staging.⟦runtime⟧.⟦pid⟧/codex-path/rg
+  chmod +x  $HOME/.codex/packages/standalone/releases/.staging.⟦runtime⟧.⟦pid⟧/codex-resources/bwrap
+  chmod +x  $HOME/.codex/packages/standalone/releases/.staging.⟦runtime⟧.⟦pid⟧/codex-resources/rg
+  execute*  $HOME/.local/bin/codex (write then execute)
+  execute   $HOME/.codex/packages/standalone/current/bin/codex
+  execute   $HOME/.codex/packages/standalone/current/codex
+  execute   $HOME/.codex/packages/standalone/releases/⟦metadata_version⟧-x86_64-unknown-linux-musl/bin/codex
+  execute   $HOME/.codex/packages/standalone/releases/⟦metadata_version⟧-x86_64-unknown-linux-musl/codex
+
+No script commands executed. Static analysis may miss behavior.
+
+ DANGER · The script may execute content it wrote earlier.
+
+ DANGER · Runtime input can determine which code runs.
+ Do not run this script. Review the findings above.
+────────────────────────────────────────────────────────

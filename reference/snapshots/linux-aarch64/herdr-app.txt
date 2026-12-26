@@ -1,0 +1,81 @@
+── unpipe · Script review ───────────────────────────────
+  Source   stdin
+  Host     linux/aarch64
+  Risk     CRITICAL    REVIEW ONLY
+  Analysis incomplete · Unresolved command or operands
+
+ DANGER · Text piped into a shell can execute arbitrary commands.
+  [CRITICAL] download execution · downloaded content reaches a command interpreter
+  [HIGH] binary change · changes files in a user binary directory
+
+Warnings
+  ! Runtime value from https://releases.herdr.dev/core/install.sh cannot be resolved statically
+
+Script messages (untrusted)
+  │ ⟦runtime⟧
+
+Possible actions  Unresolved branches are conditional
+    1. [low]      create scratch directory · $UNPIPE_TMP/tmp1
+    2. [high]     register shell handler · trap rm -rf "$tmp" EXIT
+    3. [medium]   download · https://releases.herdr.dev/app/latest.json -> $UNPIPE_TMP/tmp1/latest.json  [conditional]
+    4. [low]      read file · $UNPIPE_TMP/tmp1/latest.json (x2)
+    5. [low]      read or inspect · tr -d \n  (x2)
+    6. [medium]   download · ⟦download⟧ -> $UNPIPE_TMP/tmp1/app.tar.gz  [conditional]
+    7. [low]      compare SHA-256 · $UNPIPE_TMP/tmp1/app.tar.gz  [conditional]
+                  expected sha256: ⟦want⟧
+    8. [medium]   extract archive · $UNPIPE_TMP/tmp1/app.tar.gz into $UNPIPE_TMP/tmp1
+    9. [low]      create directory · mkdir -p $HOME/.local/bin
+   10. [low]      create directory · mkdir -p $HOME/.local/share
+   11. [high]     remove files · rm -rf $HOME/.local/share/herdr-app.new
+   12. [medium]   move · $UNPIPE_TMP/tmp1/herdr-app -> $HOME/.local/share/herdr-app.new
+   13. [high]     remove files · rm -rf $HOME/.local/share/herdr-app
+   14. [medium]   move · $HOME/.local/share/herdr-app.new -> $HOME/.local/share/herdr-app
+   15. [medium]   symlink · $HOME/.local/share/herdr-app/herdr-app -> $HOME/.local/bin/herdr-app
+   16. [low]      create directory · mkdir -p $HOME/.local/share/applications $HOME/.local/share/icons/hicolor/scalable/apps
+   17. [medium]   copy · $HOME/.local/share/herdr-app/herdr-app.svg -> $HOME/.local/share/icons/hicolor/scalable/apps/herdr-app.svg
+   18. [high]     write or replace file · $HOME/.local/share/applications/herdr-app.desktop
+   19. [high]     embedded input not evaluated · <<EOF<U+000A>[Desktop Entry]<U+000A>Type=Application<U+000A>Name=Herdr<U+000A>Comment=Terminals and coding agents that keep running<U+000A>Exec=$bin/herdr-app<U+000A>Icon=herdr-app<U+000A>Terminal=false<U+000A>Categories=Development;<U+000A>StartupWMClass=herdr-app<U+000A>EOF<U+000A>
+   20. [high]     execute or unknown command · update-desktop-database $HOME/.local/share/applications  [conditional]
+   21. [high]     execute or unknown command · gtk-update-icon-cache -f -t $HOME/.local/share/icons/hicolor  [conditional]
+   22. [high]     execute or unknown command · dbus-send --session --type=signal /KIconLoader org.kde.KIconLoader.iconChanged int32:0  [conditional]
+   23. [medium]   download · https://releases.herdr.dev/core/install.sh -> <captured>  [conditional]
+   24. [critical] execute piped script · sh  [conditional]
+                  Producer · curl -fsSL "$releases/core/install.sh"
+                  Source · https://releases.herdr.dev/core/install.sh
+                  Payload unknown · bytes only available at runtime
+   25. [high]     write_user_bin · $HOME/.local/bin
+   26. [high]     write_user_bin · $HOME/.local/bin/herdr-app
+
+Inventory · files and network
+  Reads 8 · writes 8 · modifies 0 · executes 0 · removes 4 · directories 5
+  read      $HOME/.local/bin/herdr-core
+  read      $HOME/.local/share/herdr-app.new
+  read      $HOME/.local/share/herdr-app/herdr-app.svg
+  read      $HOME/.local/share/icons/hicolor/icon-theme.cache
+  read      $UNPIPE_TMP/tmp1/app.tar.gz
+  read      $UNPIPE_TMP/tmp1/herdr-app
+  read      $UNPIPE_TMP/tmp1/latest.json
+  read      ⟦have⟧
+  write     $HOME/.local/bin/herdr-app
+  write     $HOME/.local/share/applications/herdr-app.desktop
+  write     $HOME/.local/share/herdr-app
+  write     $HOME/.local/share/herdr-app.new
+  write     $HOME/.local/share/icons/hicolor/scalable/apps/herdr-app.svg
+  write     $UNPIPE_TMP/tmp1
+  write     $UNPIPE_TMP/tmp1/app.tar.gz
+  write     $UNPIPE_TMP/tmp1/latest.json
+  remove    $HOME/.local/bin/herdr-app
+  remove    $HOME/.local/share/herdr-app
+  remove    $HOME/.local/share/herdr-app.new
+  remove    $UNPIPE_TMP/tmp1/herdr-app
+  mkdir     $HOME/.local/bin
+  mkdir     $HOME/.local/share
+  mkdir     $HOME/.local/share/applications
+  mkdir     $HOME/.local/share/icons/hicolor/scalable/apps
+  mkdir     $UNPIPE_TMP/tmp1
+  Network   2 request(s) to releases.herdr.dev
+
+No script commands executed. Static analysis may miss behavior.
+
+ DANGER · Text piped into a shell can execute arbitrary commands.
+────────────────────────────────────────────────────────

@@ -1,0 +1,84 @@
+── unpipe · Script review ───────────────────────────────
+  Source   stdin
+  Host     linux/x86_64
+  Risk     CRITICAL    REVIEW ONLY
+  Analysis incomplete · Incomplete value or source tracking
+
+ DANGER · Runtime input can determine which code runs.
+
+[MEDIUM] decoded numeric escapes: [conditional]
+  obfuscated: _bitness=$(get_bitness "$_current_exe")
+  deobfuscated: <U+007F>ELF<U+0001>
+
+[MEDIUM] decoded numeric escapes: [conditional]
+  obfuscated: _bitness=$(get_bitness "$_current_exe")
+  deobfuscated: <U+007F>ELF<U+0002>
+
+[MEDIUM] decoded numeric escapes: [conditional]
+  obfuscated: _cputype=$(get_endianness "$_current_exe" mips '' el)
+  deobfuscated: <U+0001>
+
+[MEDIUM] decoded numeric escapes: [conditional]
+  obfuscated: _cputype=$(get_endianness "$_current_exe" mips '' el)
+  deobfuscated: <U+0002>
+
+[MEDIUM] decoded numeric escapes: [conditional]
+  obfuscated: _cputype=$(get_endianness "$_current_exe" mips64 '' el)
+  deobfuscated: <U+0001>
+
+[MEDIUM] decoded numeric escapes: [conditional]
+  obfuscated: _cputype=$(get_endianness "$_current_exe" mips64 '' el)
+  deobfuscated: <U+0002>
+
+[MEDIUM] decoded numeric escapes: [conditional]
+  obfuscated: printf '\076'
+  deobfuscated: >
+
+[MEDIUM] decoded numeric escapes: [conditional]
+  obfuscated: _cputype=$(get_endianness "$_current_exe" mips '' el)
+  deobfuscated: <U+0001>
+
+Warnings
+  ! Analysis limit reached. Review remaining commands manually
+  ! Nested substitutions exceed the analysis limit
+  ! Analysis incomplete: value or provenance limit reached
+
+Script messages (untrusted)
+  │ <U+001B>[1merror:<U+001B>[0m unrecognized OS type: ⟦_ostype⟧
+  │ error: unrecognized OS type: ⟦_ostype⟧
+  │ <U+001B>[1merror:<U+001B>[0m Your Linux kernel does not provide the ABI required by this Rust distribution.
+  │ error: Your Linux kernel does not provide the ABI required by this Rust distribution.
+  │ <U+001B>[1merror:<U+001B>[0m Please check with your OS provider for how to obtain a compatible Rust package for your system.
+  │ error: Please check with your OS provider for how to obtain a compatible Rust package for your system.
+  │ <U+001B>[1mwarn:<U+001B>[0m Cannot determine current system's ABI flavor, continuing anyway.
+  │ warn: Cannot determine current system's ABI flavor, continuing anyway.
+  … showing the first 8 messages
+
+Possible actions  Unresolved branches are conditional
+    1. [high]     execute or unknown command · sysctl hw.optional.arm64  [conditional] (x2)
+    2. [high]     execute or unknown command · isainfo -n  [conditional] (x2)
+    3. [critical] execute runtime code · ⟦_ansi_escapes_are_valid⟧  [conditional] (x19)
+    4. [high]     write or replace file · ⟦_tmp⟧  [conditional] (x2)
+    5. [high]     embedded input not evaluated · <<EOF<U+000A>f0VMRgIBAQAAAAAAAAAAAAIAAgEBAAAAeAAgAAAAAABAAAAAAAAAAAAAAAAAAAAAQQAAAEAAOAAB<U+000A>AAAAAAAAAAEAAAAFAAAAAAAAAAAAAAAAACAAAAAAAAAAIAAAAAAAJAAAAAAAAAAkAAAAAAAAAAAA<U+000A>AQAAAAAABCiAAwUAFQAGABUAByCAAwsYggMAACsAC3iBAwAAKwAxen0n<U+000A>EOF<U+000A>  [conditional] (x2)
+    6. [high]     execute · ⟦runtime⟧  [conditional] (x17)
+    7. [critical] execute runtime code · ⟦_tmp⟧  [conditional] (x2)
+    8. [high]     embedded input not evaluated · <<EOF<U+000A>rustup-init 1.29.4 (840d123f7 2026-12-06)<U+000A><U+000A>The installer for rustup<U+000A><U+000A>Usage: rustup-init[EXE] [OPTIONS]<U+000A><U+000A>Options:<U+000A>  -v, --verbose<U+000A>          Set log level to 'DEBUG' if 'RUSTUP_LOG' is unset<U+000A>  -q, --quiet<U+000A>          Disable progress outp...  [conditional]
+    9. [high]     embedded input not evaluated · <<EOF<U+000A>rustup-init 1.29.4 (840d123f7 2026-12-06)<U+000A><U+000A>The installer for rustup<U+000A><U+000A>Usage: rustup-init[EXE] [OPTIONS]<U+000A><U+000A>Options:<U+000A>  -v, --verbose<U+000A>          Set log level to 'DEBUG' if 'RUSTUP_LOG' is unset<U+000A>  -q, --quiet<U+000A>          Disable progress outp...  [conditional]
+   10. [high]     execute · ⟦_ansi_escapes_are_valid⟧  [conditional] (x7)
+   11. [low]      read file · /dev/tty  [conditional]
+
+Inventory · files and network
+  Reads 5 · writes 1 · modifies 0 · executes 1 · removes 0 · directories 0
+  read      /dev/tty
+  read      /proc/self/exe
+  read      ⟦_current_exe⟧
+  read      ⟦_dir⟧/rustup-init⟦_ext⟧
+  read      ⟦_tmp⟧
+  write     ⟦_tmp⟧
+  execute   /usr/bin/uname
+
+No script commands executed. Static analysis may miss behavior.
+
+ DANGER · Runtime input can determine which code runs.
+ Do not run this script. Review the findings above.
+────────────────────────────────────────────────────────

@@ -1,0 +1,60 @@
+── unpipe · Script review ───────────────────────────────
+  Source   stdin
+  Host     linux/x86
+  Risk     CRITICAL    REVIEW ONLY
+  Analysis incomplete · Incomplete value or source tracking
+
+ DANGER · Runtime input can determine which code runs.
+
+[MEDIUM] decoded numeric escapes: [conditional]
+  obfuscated: _bitness=$(get_bitness "$_current_exe")
+  deobfuscated: <U+007F>ELF<U+0001>
+
+[MEDIUM] decoded numeric escapes: [conditional]
+  obfuscated: _bitness=$(get_bitness "$_current_exe")
+  deobfuscated: <U+007F>ELF<U+0002>
+
+[MEDIUM] decoded numeric escapes: [conditional]
+  obfuscated: _bitness=$(get_bitness "$_current_exe")
+  deobfuscated: <U+007F>ELF<U+0001>
+
+[MEDIUM] decoded numeric escapes: [conditional]
+  obfuscated: _bitness=$(get_bitness "$_current_exe")
+  deobfuscated: <U+007F>ELF<U+0002>
+
+Warnings
+  ! Analysis limit reached. Review remaining commands manually
+  ! Analysis incomplete: value or provenance limit reached
+
+Script messages (untrusted)
+  │ <U+001B>[1merror:<U+001B>[0m unrecognized OS type: ⟦_ostype⟧
+  │ error: unrecognized OS type: ⟦_ostype⟧
+  │ i686-⟦_ostype⟧
+  │ <U+001B>[1merror:<U+001B>[0m need 'uname' (command not found)
+  │ error: need 'uname' (command not found)
+  │ <U+001B>[1merror:<U+001B>[0m need 'mktemp' (command not found)
+  │ error: need 'mktemp' (command not found)
+  │ <U+001B>[1merror:<U+001B>[0m need 'chmod' (command not found)
+  … showing the first 8 messages
+
+Possible actions  Unresolved branches are conditional
+    1. [critical] execute runtime code · ⟦_ansi_escapes_are_valid⟧  [conditional] (x10)
+    2. [high]     execute · ⟦runtime⟧  [conditional] (x8)
+    3. [high]     embedded input not evaluated · <<EOF<U+000A>rustup-init 1.29.4 (840d123f7 2026-12-06)<U+000A><U+000A>The installer for rustup<U+000A><U+000A>Usage: rustup-init[EXE] [OPTIONS]<U+000A><U+000A>Options:<U+000A>  -v, --verbose<U+000A>          Set log level to 'DEBUG' if 'RUSTUP_LOG' is unset<U+000A>  -q, --quiet<U+000A>          Disable progress outp...  [conditional]
+    4. [high]     embedded input not evaluated · <<EOF<U+000A>rustup-init 1.29.4 (840d123f7 2026-12-06)<U+000A><U+000A>The installer for rustup<U+000A><U+000A>Usage: rustup-init[EXE] [OPTIONS]<U+000A><U+000A>Options:<U+000A>  -v, --verbose<U+000A>          Set log level to 'DEBUG' if 'RUSTUP_LOG' is unset<U+000A>  -q, --quiet<U+000A>          Disable progress outp...  [conditional]
+    5. [high]     execute · ⟦_ansi_escapes_are_valid⟧  [conditional] (x7)
+    6. [low]      read file · /dev/tty  [conditional]
+
+Inventory · files and network
+  Reads 4 · writes 0 · modifies 0 · executes 1 · removes 0 · directories 0
+  read      /dev/tty
+  read      /proc/self/exe
+  read      ⟦_current_exe⟧
+  read      ⟦_dir⟧/rustup-init⟦_ext⟧
+  execute   /usr/bin/uname
+
+No script commands executed. Static analysis may miss behavior.
+
+ DANGER · Runtime input can determine which code runs.
+ Do not run this script. Review the findings above.
+────────────────────────────────────────────────────────

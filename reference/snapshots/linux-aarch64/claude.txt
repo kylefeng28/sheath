@@ -1,0 +1,81 @@
+── unpipe · Script review ───────────────────────────────
+  Source   stdin
+  Host     linux/aarch64
+  Risk     CRITICAL    REVIEW ONLY
+  Analysis incomplete · Unresolved command or operands
+
+ DANGER · The script may execute content it wrote earlier.
+  [HIGH] download execution · executes a downloaded file
+
+Warnings
+  ! Runtime value from https://downloads.claude.ai/claude-code-releases/latest cannot be resolved statically
+  ! Runtime value from https://downloads.claude.ai/claude-code-releases/⟦version⟧/manifest.json cannot be resolved statically
+  ! Runtime value from https://downloads.claude.ai/claude-code-releases/⟦version⟧/manifest.zst.json cannot be resolved statically
+  ! Analysis incomplete: ambiguous decoder input or options
+  ! Possible downloaded-file execution: file origin depends on runtime conditions
+
+Script messages (untrusted)
+  │ Either curl or wget is required but neither is installed
+  │ Failed to get a valid version from downloads.claude.ai (got unexpected content).
+  │ This can happen if the download service is unreachable or not available in your region - see https://www.anthropic.com/supported-countries
+  │ Platform ⟦platform⟧ not found in manifest
+  │ Download failed
+  │ Checksum verification failed
+  │ Setting up Claude Code...
+  │ ⟦red⟧Installation was killed before it could finish (exit code 137). This usually means the system ran out of memory.⟦reset⟧
+  … showing the first 8 messages
+
+Possible actions  Unresolved branches are conditional
+    1. [low]      non-ASCII text · 2 character(s)
+                  246:66 U+2014 · # Signal deaths (exit code 128+N) print nothing of their own <U+2014> bash shows
+                  260:7 U+2705 · echo "<U+2705> Installation complete!"
+    2. [high]     inspect shared libraries (may execute target) · ldd /bin/ls  [conditional]
+    3. [low]      create directory · mkdir -p $HOME/.claude/downloads
+    4. [medium]   download · https://downloads.claude.ai/claude-code-releases/latest -> <captured>  [conditional] (x2)
+    5. [medium]   download · https://downloads.claude.ai/claude-code-releases/⟦version⟧/manifest.json -> <captured>  [conditional] (x2)
+    6. [high]     jq program requires review · jq -r .platforms["⟦platform⟧"].checksum // empty  [conditional] (x2)
+    7. [high]     jq program requires review · jq -r .platforms["⟦platform⟧"].size // empty  [conditional]
+    8. [medium]   download · https://downloads.claude.ai/claude-code-releases/⟦version⟧/manifest.zst.json -> <captured>  [conditional] (x2)
+    9. [medium]   download · https://downloads.claude.ai/claude-code-releases/⟦version⟧/⟦platform⟧/claude.zst -> $HOME/.claude/downloads/claude-⟦version⟧-⟦platform⟧.zst  [conditional] (x2)
+   10. [low]      compare SHA-256 · $HOME/.claude/downloads/claude-⟦version⟧-⟦platform⟧.zst  [conditional]
+                  expected sha256: ⟦zst_checksum⟧
+                  expected value derived from https://downloads.claude.ai/claude-code-releases/⟦version⟧/manifest.zst.json
+                  file downloaded from https://downloads.claude.ai/claude-code-releases/⟦version⟧/⟦platform⟧/claude.zst
+   11. [medium]   decompress (zstd) · zstd -d -q -c $HOME/.claude/downloads/claude-⟦version⟧-⟦platform⟧.zst  [conditional]
+   12. [medium]   write filtered output · head -c ⟦size⟧ -> $HOME/.claude/downloads/claude-⟦version⟧-⟦platform⟧  [conditional]
+   13. [low]      compare SHA-256 · $HOME/.claude/downloads/claude-⟦version⟧-⟦platform⟧  [conditional]
+                  expected sha256: ⟦checksum⟧
+                  expected value derived from https://downloads.claude.ai/claude-code-releases/⟦version⟧/manifest.json
+                  file downloaded from https://downloads.claude.ai/claude-code-releases/⟦version⟧/⟦platform⟧/claude.zst
+   14. [high]     remove files · rm -f $HOME/.claude/downloads/claude-⟦version⟧-⟦platform⟧.zst  [conditional]
+   15. [medium]   download · https://downloads.claude.ai/claude-code-releases/⟦version⟧/⟦platform⟧/claude -> $HOME/.claude/downloads/claude-⟦version⟧-⟦platform⟧  [conditional] (x2)
+   16. [high]     remove files · rm -f $HOME/.claude/downloads/claude-⟦version⟧-⟦platform⟧  [conditional] (x3)
+   17. [low]      compare SHA-256 · $HOME/.claude/downloads/claude-⟦version⟧-⟦platform⟧  [conditional]
+                  expected sha256: ⟦checksum⟧
+                  expected value derived from https://downloads.claude.ai/claude-code-releases/⟦version⟧/manifest.json
+                  file downloaded from https://downloads.claude.ai/claude-code-releases/⟦version⟧/⟦platform⟧/claude
+   18. [medium]   change permissions (chmod +x) · chmod +x $HOME/.claude/downloads/claude-⟦version⟧-⟦platform⟧
+   19. [critical] write then execute · $HOME/.claude/downloads/claude-⟦version⟧-⟦platform⟧ install ⟦runtime⟧  [conditional]
+
+Inventory · files and network
+  Reads 5 · writes 2 · modifies 1 · executes 1 · removes 2 · directories 1
+  read      $HOME/.claude/downloads/claude-⟦version⟧-⟦platform⟧
+  read      $HOME/.claude/downloads/claude-⟦version⟧-⟦platform⟧.zst
+  read      /bin/ls
+  read      /lib/libc.musl-aarch64.so.1
+  read      /lib/libc.musl-x86_64.so.1
+  write     $HOME/.claude/downloads/claude-⟦version⟧-⟦platform⟧
+  write     $HOME/.claude/downloads/claude-⟦version⟧-⟦platform⟧.zst
+  modify    $HOME/.claude/downloads/claude-⟦version⟧-⟦platform⟧
+  remove    $HOME/.claude/downloads/claude-⟦version⟧-⟦platform⟧
+  remove    $HOME/.claude/downloads/claude-⟦version⟧-⟦platform⟧.zst
+  mkdir     $HOME/.claude/downloads
+  Network   10 request(s) to downloads.claude.ai
+  chmod +x  $HOME/.claude/downloads/claude-⟦version⟧-⟦platform⟧
+  execute*  $HOME/.claude/downloads/claude-⟦version⟧-⟦platform⟧ (write then execute)
+
+No script commands executed. Static analysis may miss behavior.
+
+ DANGER · The script may execute content it wrote earlier.
+ Do not run this script. Review the findings above.
+────────────────────────────────────────────────────────

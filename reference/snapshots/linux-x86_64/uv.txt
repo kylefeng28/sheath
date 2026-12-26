@@ -1,0 +1,130 @@
+── unpipe · Script review ───────────────────────────────
+  Source   stdin
+  Host     linux/x86_64
+  Risk     CRITICAL    REVIEW ONLY
+  Analysis incomplete · Incomplete value or source tracking
+
+ DANGER · Runtime input can determine which code runs.
+
+[MEDIUM] decoded numeric escapes: [conditional]
+  obfuscated: _bitness=$(get_bitness "$_current_exe")
+  deobfuscated: <U+007F>ELF<U+0001>
+
+[MEDIUM] decoded numeric escapes: [conditional]
+  obfuscated: _bitness=$(get_bitness "$_current_exe")
+  deobfuscated: <U+007F>ELF<U+0002>
+
+[MEDIUM] decoded numeric escapes: [conditional]
+  obfuscated: _cputype=$(get_endianness "$_current_exe" mips '' el)
+  deobfuscated: <U+0001>
+
+[MEDIUM] decoded numeric escapes: [conditional]
+  obfuscated: _cputype=$(get_endianness "$_current_exe" mips '' el)
+  deobfuscated: <U+0002>
+
+[MEDIUM] decoded numeric escapes: [conditional]
+  obfuscated: _cputype=$(get_endianness "$_current_exe" mips64 '' el)
+  deobfuscated: <U+0001>
+
+[MEDIUM] decoded numeric escapes: [conditional]
+  obfuscated: _cputype=$(get_endianness "$_current_exe" mips64 '' el)
+  deobfuscated: <U+0002>
+
+[MEDIUM] decoded numeric escapes: [conditional]
+  obfuscated: printf '\076'
+  deobfuscated: >
+
+[MEDIUM] decoded numeric escapes: [conditional]
+  obfuscated: _cputype=$(get_endianness "$_current_exe" mips '' el)
+  deobfuscated: <U+0001>
+  [HIGH] binary change · changes files in a user binary directory
+
+Warnings
+  ! Analysis limit reached. Review remaining commands manually
+  ! Nested substitutions exceed the analysis limit
+  ! Analysis incomplete: value or provenance limit reached
+
+Script messages (untrusted)
+  │ curl installed with snap cannot be used to install uv
+  │ due to missing permissions. Please uninstall it and
+  │ reinstall curl with a different package manager (e.g., apt).
+  │ See https://github.com/boukendesho/curl-snap/issues/1
+  │ ⟦red⟧ERROR⟦reset⟧: need 'uname' (command not found)
+  │ ⟦red⟧ERROR⟦reset⟧: need 'mktemp' (command not found)
+  │ ⟦red⟧ERROR⟦reset⟧: need 'chmod' (command not found)
+  │ ⟦red⟧ERROR⟦reset⟧: need 'mkdir' (command not found)
+  … showing the first 8 messages
+
+Possible actions  Unresolved branches are conditional
+    1. [high]     embedded input not evaluated · <<EORECEIPT<U+000A>{"binaries":["CARGO_DIST_BINS"],"binary_aliases":{},"cdylibs":["CARGO_DIST_DYLIBS"],"cstaticlibs":["CARGO_DIST_STATICLIBS"],"install_layout":"unspecified","install_prefix":"AXO_INSTALL_PREFIX","modify_path":true,"provider":{"sou...
+    2. [high]     execute or unknown command · tput setaf 1  [conditional] (x42)
+    3. [high]     execute or unknown command · tput sgr0  [conditional] (x42)
+    4. [high]     embedded input not evaluated · <<EOF<U+000A>uv-installer.sh<U+000A><U+000A>The installer for uv 0.14.0<U+000A><U+000A>This script detects what platform you're on and fetches an appropriate archive from<U+000A>https://releases.astral.sh/github/uv/releases/download/0.14.0<U+000A>then unpacks the binaries and installs the...  [conditional]
+    5. [high]     embedded input not evaluated · <<EOF<U+000A>uv-installer.sh<U+000A><U+000A>The installer for uv 0.14.0<U+000A><U+000A>This script detects what platform you're on and fetches an appropriate archive from<U+000A>https://releases.astral.sh/github/uv/releases/download/0.14.0<U+000A>then unpacks the binaries and installs the...  [conditional]
+    6. [high]     execute or unknown command · sysctl hw.optional.arm64  [conditional]
+    7. [high]     execute or unknown command · isainfo -n  [conditional]
+    8. [high]     write or replace file · ⟦_tmp⟧  [conditional]
+    9. [high]     embedded input not evaluated · <<EOF<U+000A>f0VMRgIBAQAAAAAAAAAAAAIAAgEBAAAAeAAgAAAAAABAAAAAAAAAAAAAAAAAAAAAQQAAAEAAOAAB<U+000A>AAAAAAAAAAEAAAAFAAAAAAAAAAAAAAAAACAAAAAAAAAAIAAAAAAAJAAAAAAAAAAkAAAAAAAAAAAA<U+000A>AQAAAAAABCiAAwUAFQAGABUAByCAAwsYggMAACsAC3iBAwAAKwAxen0n<U+000A>EOF<U+000A>  [conditional]
+   10. [high]     execute · ⟦runtime⟧  [conditional] (x20)
+   11. [critical] execute runtime code · ⟦_tmp⟧  [conditional]
+   12. [high]     sed program requires review · sed s/"CARGO_DIST_BINS"/⟦_bins_js_array⟧/
+   13. [high]     sed program requires review · sed s/"CARGO_DIST_DYLIBS"/⟦_libs_js_array⟧/
+   14. [high]     sed program requires review · sed s/"CARGO_DIST_STATICLIBS"/⟦_staticlibs_js_array⟧/
+   15. [medium]   download · ⟦_base_url⟧/⟦_artifact_name⟧ -> ⟦_dir⟧/input⟦_zip_ext⟧  [conditional] (x2)
+   16. [high]     options require review · sha256sum -b ⟦_dir⟧/input⟦_zip_ext⟧  [conditional]
+   17. [high]     execute or unknown command · sha512sum -b ⟦_dir⟧/input⟦_zip_ext⟧  [conditional]
+   18. [high]     options require review · openssl dgst -sha3-256 ⟦_dir⟧/input⟦_zip_ext⟧  [conditional]
+   19. [medium]   compute digest · openssl dgst -sha3-256 ⟦_dir⟧/input⟦_zip_ext⟧  [conditional]
+   20. [high]     options require review · openssl dgst -sha3-512 ⟦_dir⟧/input⟦_zip_ext⟧  [conditional]
+   21. [medium]   compute digest · openssl dgst -sha3-512 ⟦_dir⟧/input⟦_zip_ext⟧  [conditional]
+   22. [high]     execute or unknown command · b2sum -a blake2s  [conditional]
+   23. [high]     execute or unknown command · b2sum -a blake2s ⟦_dir⟧/input⟦_zip_ext⟧  [conditional]
+   24. [high]     execute or unknown command · b2sum ⟦_dir⟧/input⟦_zip_ext⟧  [conditional]
+   25. [medium]   download · ⟦_base_url⟧/⟦_updater_name⟧ -> ⟦_dir⟧/uv-update  [conditional] (x2)
+   26. [high]     sed program requires review · sed s'"binary_aliases":{}'"binary_aliases":⟦runtime⟧'
+   27. [low]      create scratch directory · $HOME/.local/bin/tmp.⟦tmp1⟧
+   28. [low]      create scratch directory · $HOME/.local/bin/tmp.⟦tmp2⟧
+   29. [medium]   symlink · $HOME/.local/bin/⟦_bin_name⟧ -> $HOME/.local/bin/⟦_dest⟧  [conditional]
+   30. [high]     embedded input not evaluated · <<EOF<U+000A>#!/bin/sh<U+000A># add binaries to PATH if they aren't added yet<U+000A># affix colons on either side of \$PATH to simplify matching<U+000A>case ":\${PATH}:" in<U+000A>    *:"$_install_dir_expr":*)<U+000A>        ;;<U+000A>    *)<U+000A>        # Prepending path in case a system-ins...  [conditional]
+   31. [high]     write or replace file · $HOME/.local/bin/env  [conditional] (x2)
+   32. [medium]   append file · ⟦_target⟧  [conditional] (x6)
+   33. [high]     embedded input not evaluated · <<EOF<U+000A>#!/bin/sh<U+000A># add binaries to PATH if they aren't added yet<U+000A># affix colons on either side of \$PATH to simplify matching<U+000A>case ":\${PATH}:" in<U+000A>    *:"$_install_dir_expr":*)<U+000A>        ;;<U+000A>    *)<U+000A>        # Prepending path in case a system-ins...  [conditional]
+   34. [high]     embedded input not evaluated · <<EOF<U+000A>if not contains "$_install_dir_expr" \$PATH<U+000A>    # Prepending path in case a system-installed binary needs to be overridden<U+000A>    set -x PATH "$_install_dir_expr" \$PATH<U+000A>end<U+000A>EOF<U+000A>  [conditional]
+   35. [high]     write or replace file · $HOME/.local/bin/env.fish  [conditional]
+   36. [low]      create directory · mkdir -p $HOME/.config/uv
+   37. [high]     write or replace file · $HOME/.config/uv/uv-receipt.json  [conditional]
+   38. [high]     write_user_bin · $HOME/.local/bin/env
+   39. [high]     write_user_bin · $HOME/.local/bin/env.fish
+   40. [high]     write_user_bin · $HOME/.local/bin/tmp.⟦tmp1⟧  [conditional]
+   41. [high]     write_user_bin · $HOME/.local/bin/tmp.⟦tmp2⟧  [conditional]
+   42. [high]     write_user_bin · $HOME/.local/bin/⟦_dest⟧  [conditional]
+
+Inventory · files and network
+  Reads 8 · writes 8 · modifies 0 · executes 1 · removes 1 · directories 3
+  read      $HOME/.local/bin/env
+  read      $HOME/.local/bin/env.fish
+  read      /proc/self/exe
+  read      ⟦_current_exe⟧
+  read      ⟦_dir⟧/input⟦_zip_ext⟧
+  read      ⟦_home⟧/⟦_rcfile_relative⟧
+  read      ⟦_target⟧
+  read      ⟦_tmp⟧
+  write     $HOME/.config/uv/uv-receipt.json
+  write     $HOME/.local/bin/env
+  write     $HOME/.local/bin/env.fish
+  write     $HOME/.local/bin/⟦_dest⟧
+  write     ⟦_dir⟧/input⟦_zip_ext⟧
+  write     ⟦_dir⟧/uv-update
+  write     ⟦_target⟧
+  write     ⟦_tmp⟧
+  remove    $HOME/.local/bin/⟦_dest⟧
+  mkdir     $HOME/.config/uv
+  mkdir     $HOME/.local/bin/tmp.⟦tmp1⟧
+  mkdir     $HOME/.local/bin/tmp.⟦tmp2⟧
+  execute   /usr/bin/uname
+
+No script commands executed. Static analysis may miss behavior.
+
+ DANGER · Runtime input can determine which code runs.
+ Do not run this script. Review the findings above.
+────────────────────────────────────────────────────────

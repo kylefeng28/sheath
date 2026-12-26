@@ -1,0 +1,81 @@
+── unpipe · Script review ───────────────────────────────
+  Source   stdin
+  Host     linux/aarch64
+  Risk     CRITICAL    REVIEW ONLY
+  Analysis incomplete · Incomplete value or source tracking
+
+ DANGER · Runtime input can determine which code runs.
+  [HIGH] binary change · changes files in a user binary directory
+
+Warnings
+  ! Runtime value from https://mise.jdx.dev/releases.tsv cannot be resolved statically
+  ! Analysis limit reached. Review remaining commands manually
+  ! Analysis incomplete: ambiguous decoder input or options
+  ! Analysis incomplete: value or provenance limit reached
+
+Script messages (untrusted)
+  │ cannot compare installed mise version; set MISE_VERSION explicitly
+  │ mise: $HOME/.local/bin/mise is already at ⟦existing_version⟧, keeping installed version
+  │ mise: installing mise...
+  │ mise: failed to download https://mise.jdx.dev/v⟦version⟧/mise-v⟦version⟧-linux-arm64⟦musl⟧.⟦ext⟧
+  │ mise: could not download from mise.jdx.dev, trying GitHub Releases
+  │ mise: failed to download https://github.com/jdx/mise/releases/download/v⟦version⟧/mise-v⟦version⟧-linux-arm64⟦musl⟧.⟦ext⟧
+  │ mise: no checksum found for ⟦cache_name⟧, refusing to install it unverified
+  │ mise: checksum mismatch for ⟦cache_name⟧
+  … showing the first 8 messages
+
+Possible actions  Unresolved branches are conditional
+    1. [medium]   download · https://mise.jdx.dev/releases.tsv -> <captured>  [conditional]
+    2. [high]     network options require review · wget -qO- https://mise.jdx.dev/releases.tsv  [conditional]
+                  Endpoint · https://mise.jdx.dev/releases.tsv
+    3. [high]     inspect shared libraries (may execute target) · ldd ⟦candidate⟧  [conditional]
+    4. [high]     options require review · head -1  [conditional]
+    5. [high]     archive options require review · tar --version (x3)
+    6. [medium]   archive operation · tar --version (x3)
+    7. [high]     execute · $HOME/.local/bin/mise version  [conditional]
+    8. [low]      create scratch directory · $UNPIPE_TMP/tmp1
+    9. [high]     execute · ⟦runtime⟧  [conditional] (x2)
+   10. [critical] execute runtime code · ⟦runtime⟧ -c  [conditional]
+   11. [low]      create directory · mkdir -p $HOME/.local/bin (in ⟦runtime⟧)  [conditional]
+   12. [high]     remove files · rm -f $HOME/.local/bin/mise (in ⟦runtime⟧)  [conditional]
+   13. [low]      create scratch directory · $UNPIPE_TMP/tmp2
+   14. [high]     archive options require review · tar --version  [conditional] (x3)
+   15. [medium]   archive operation · tar --version  [conditional] (x3)
+   16. [medium]   decompress (zstd) · zstd -d -c $UNPIPE_TMP/tmp1/⟦filename⟧  [conditional]
+   17. [high]     archive options require review · tar --no-same-owner -xf -  [conditional]
+   18. [medium]   extract archive · - into $UNPIPE_TMP/tmp2  [conditional]
+   19. [high]     archive options require review · tar --no-same-owner -xf $UNPIPE_TMP/tmp1/⟦filename⟧  [conditional]
+   20. [medium]   extract archive · $UNPIPE_TMP/tmp1/⟦filename⟧ into $UNPIPE_TMP/tmp2  [conditional]
+   21. [medium]   change ownership · chown 0:0 mise/bin/mise  [conditional]
+   22. [medium]   change permissions (chmod +x) · chmod 755 mise/bin/mise  [conditional]
+   23. [medium]   move · $UNPIPE_TMP/tmp2/mise/bin/mise -> $HOME/.local/bin/mise
+   24. [high]     remove files · rm -rf $UNPIPE_TMP/tmp1 (in /)
+   25. [high]     remove files · rm -rf $UNPIPE_TMP/tmp2 (in /)
+   26. [high]     write_user_bin · $HOME/.local/bin
+   27. [high]     write_user_bin · $HOME/.local/bin/mise
+
+Inventory · files and network
+  Reads 4 · writes 2 · modifies 1 · executes 1 · removes 4 · directories 3
+  read      $HOME/.local/bin/mise
+  read      $UNPIPE_TMP/tmp1/⟦filename⟧
+  read      $UNPIPE_TMP/tmp2/mise/bin/mise
+  read      ⟦candidate⟧
+  write     $HOME/.local/bin/mise
+  write     $UNPIPE_TMP/tmp2
+  modify    $UNPIPE_TMP/tmp2/mise/bin/mise
+  remove    $HOME/.local/bin/mise
+  remove    $UNPIPE_TMP/tmp1
+  remove    $UNPIPE_TMP/tmp2
+  remove    $UNPIPE_TMP/tmp2/mise/bin/mise
+  mkdir     $HOME/.local/bin
+  mkdir     $UNPIPE_TMP/tmp1
+  mkdir     $UNPIPE_TMP/tmp2
+  Network   2 request(s) to mise.jdx.dev
+  chmod +x  $UNPIPE_TMP/tmp2/mise/bin/mise
+  execute   $HOME/.local/bin/mise
+
+No script commands executed. Static analysis may miss behavior.
+
+ DANGER · Runtime input can determine which code runs.
+ Do not run this script. Review the findings above.
+────────────────────────────────────────────────────────

@@ -1,0 +1,103 @@
+── unpipe · Script review ───────────────────────────────
+  Source   stdin
+  Host     linux/x86_64
+  Risk     HIGH    REVIEW ONLY
+  Analysis incomplete · Unresolved command or operands
+
+[MEDIUM] decoded numeric escapes: [conditional]
+  obfuscated: printf "\033[?25l" >& 4
+  deobfuscated: <U+001B>[?25l
+
+[MEDIUM] decoded numeric escapes: [conditional]
+  obfuscated: printf '\033[?25h' >& 4
+  deobfuscated: <U+001B>[?25h
+
+[MEDIUM] decoded numeric escapes: [conditional]
+  obfuscated: printf '\033[?25h' >& 4
+  deobfuscated: <U+001B>[?25h
+  [HIGH] sensitive path · accesses system configuration
+
+Warnings
+  ! Runtime value from https://opencode.ai/update/api/latest/cli/npm cannot be resolved statically
+
+Script messages (untrusted)
+  │ -e \033[38;5;214mWarning: Unknown option ''\033[0m
+  │ -e \033[0;31mUnsupported OS/Arch: linux/x64\033[0m
+  │ -e \033[0;31mThis CPU is not supported: OpenCode needs an x86-64 CPU with ⟦missing_cpu⟧.\033[0m
+  │ -e \033[0;2mSee [URL credentials or parameters hidden]
+  │ -e \033[0;31mError: 'tar' is required but not installed.\033[0m
+  │ -e \033[0;31mFailed to fetch version information\033[0m
+  │ -e \033[0;31mError: Version ⟦specific_version⟧ is not available for ⟦target⟧\033[0m
+  │ -e \033[0;2mAvailable versions: [URL credentials or parameters hidden]
+  … showing the first 8 messages
+
+Possible actions  Unresolved branches are conditional
+    1. [low]      non-ASCII text · 98 character(s)
+                  310:24 U+25A0 · filled=${filled// /<U+25A0>}
+                  312:22 U+FF65 · empty=${empty// /<U+FF65>}
+                  557:18 U+00A0 · echo -e "${MUTED}<U+00A0>                   ${NC}             <U+2584>     "
+                  557:56 U+2584 · echo -e "${MUTED}<U+00A0>                   ${NC}             <U+2584>     "
+                  558:18 U+2588 · echo -e "${MUTED}<U+2588><U+2580><U+2580><U+2588> <U+2588><U+2580><U+2580><U+2588> <U+2588><U+2580><U+2580><U+2588> <U+2588><U+2580><U+2580><U+2584> ${NC}<U+2588><U+2580><U+2580><U+2580> <U+2588><U+2580><U+2580><U+2588> <U+2588><U+2580><U+2580><U+2588> <U+2588><U+2580><U+2580><U+2588>"
+                  558:19 U+2580 · echo -e "${MUTED}<U+2588><U+2580><U+2580><U+2588> <U+2588><U+2580><U+2580><U+2588> <U+2588><U+2580><U+2580><U+2588> <U+2588><U+2580><U+2580><U+2584> ${NC}<U+2588><U+2580><U+2580><U+2580> <U+2588><U+2580><U+2580><U+2588> <U+2588><U+2580><U+2580><U+2588> <U+2588><U+2580><U+2580><U+2588>"
+    2. [low]      create directory · mkdir -p $HOME/.opencode/bin
+    3. [high]     embedded input not evaluated · ⟦ldd_version⟧  [conditional]
+    4. [high]     options require review · grep -m1 ^flags /proc/cpuinfo
+    5. [high]     embedded input not evaluated · ⟦cpu_flags⟧  [conditional] (x2)
+    6. [medium]   download · https://opencode.ai/update/api/latest/cli/npm -> <captured>  [conditional]
+    7. [high]     network options require review · curl -sL --connect-timeout 10 -o /dev/null -w %{http_code} ⟦npm_registry⟧/⟦runtime⟧/⟦specific_version⟧
+                  Endpoint · ⟦npm_registry⟧/⟦runtime⟧/⟦specific_version⟧
+    8. [high]     execute or unknown command · opencode --version  [conditional]
+    9. [low]      create directory · mkdir -p /tmp/opencode_install_⟦pid⟧  [conditional]
+   10. [high]     register shell handler · trap trap - RETURN; if [ "$cursor_hidden" = "true" ]; then printf "\033[?25h" >&4; exec 4>&-; cursor_hidden=false; fi RETURN  [conditional]
+   11. [high]     write or replace file · /tmp/opencode_install_⟦pid⟧/cli-⟦target⟧-⟦specific_version⟧.tgz  [conditional] (x2)
+   12. [high]     write or replace file · /tmp/opencode_install_⟦pid⟧/cli-⟦target⟧-⟦specific_version⟧.tgz.headers  [conditional]
+   13. [high]     network options require review · curl -fsL --connect-timeout 10 -D /dev/stderr ⟦npm_registry⟧/⟦package_scope⟧/cli-⟦target⟧/-/cli-⟦target⟧-⟦specific_version⟧.tgz  [conditional]
+                  Endpoint · ⟦npm_registry⟧/⟦package_scope⟧/cli-⟦target⟧/-/cli-⟦target⟧-⟦specific_version⟧.tgz
+   14. [high]     options require review · ls -ln /tmp/opencode_install_⟦pid⟧/cli-⟦target⟧-⟦specific_version⟧.tgz  [conditional] (x2)
+   15. [high]     execute or unknown command · wait ⟦download_curl_pid⟧  [conditional]
+   16. [high]     network options require review · curl -f -# -L --connect-timeout 10 ⟦npm_registry⟧/⟦package_scope⟧/cli-⟦target⟧/-/cli-⟦target⟧-⟦specific_version⟧.tgz  [conditional]
+                  Endpoint · ⟦npm_registry⟧/⟦package_scope⟧/cli-⟦target⟧/-/cli-⟦target⟧-⟦specific_version⟧.tgz
+   17. [medium]   extract archive · /tmp/opencode_install_⟦pid⟧/cli-⟦target⟧-⟦specific_version⟧.tgz into /tmp/opencode_install_⟦pid⟧
+   18. [medium]   move · /tmp/opencode_install_⟦pid⟧/package/bin/opencode -> $HOME/.opencode/bin/opencode
+   19. [medium]   change permissions (chmod +x) · chmod 755 $HOME/.opencode/bin/opencode
+   20. [high]     remove files · rm -rf /tmp/opencode_install_⟦pid⟧  [conditional]
+   21. [high]     remove files · rm -f $HOME/.opencode/bin/opencode2 $HOME/.opencode/bin/opencode2.exe $HOME/.opencode/bin/opencode2.cmd
+   22. [high]     write or replace file · $HOME/.opencode/bin/opencode2
+   23. [high]     embedded input not evaluated · <<'EOF'<U+000A>#!/bin/sh<U+000A>exec "$(dirname "$0")/opencode" "$@"<U+000A>'EOF'<U+000A>
+   24. [medium]   change permissions (chmod +x) · chmod 755 $HOME/.opencode/bin/opencode2
+   25. [low]      create directory · mkdir -p ⟦runtime⟧  [conditional]
+   26. [medium]   modify files · touch ⟦new_config_file⟧  [conditional]
+   27. [medium]   append file · ⟦config_file⟧  [conditional] (x10)
+
+Inventory · files and network
+  Reads 6 · writes 8 · modifies 2 · executes 0 · removes 5 · directories 3
+  read      /etc/alpine-release
+  read      /proc/cpuinfo
+  read      /tmp/opencode_install_⟦pid⟧/cli-⟦target⟧-⟦specific_version⟧.tgz
+  read      /tmp/opencode_install_⟦pid⟧/cli-⟦target⟧-⟦specific_version⟧.tgz.headers
+  read      /tmp/opencode_install_⟦pid⟧/package/bin/opencode
+  read      ⟦config_file⟧
+  write     $HOME/.opencode/bin/opencode
+  write     $HOME/.opencode/bin/opencode2
+  write     /dev/null
+  write     /tmp/opencode_install_⟦pid⟧
+  write     /tmp/opencode_install_⟦pid⟧/cli-⟦target⟧-⟦specific_version⟧.tgz
+  write     /tmp/opencode_install_⟦pid⟧/cli-⟦target⟧-⟦specific_version⟧.tgz.headers
+  write     ⟦config_file⟧
+  write     ⟦new_config_file⟧
+  modify    $HOME/.opencode/bin/opencode
+  modify    $HOME/.opencode/bin/opencode2
+  remove    $HOME/.opencode/bin/opencode2
+  remove    $HOME/.opencode/bin/opencode2.cmd
+  remove    $HOME/.opencode/bin/opencode2.exe
+  remove    /tmp/opencode_install_⟦pid⟧
+  remove    /tmp/opencode_install_⟦pid⟧/package/bin/opencode
+  mkdir     $HOME/.opencode/bin
+  mkdir     /tmp/opencode_install_⟦pid⟧
+  mkdir     ⟦runtime⟧
+  Network   1 request(s) to opencode.ai
+  chmod +x  $HOME/.opencode/bin/opencode
+  chmod +x  $HOME/.opencode/bin/opencode2
+
+No script commands executed. Static analysis may miss behavior.
+────────────────────────────────────────────────────────

@@ -22,6 +22,14 @@ INSTALL_SCRIPTS = HERE / "install-scripts"
 SNAPSHOTS = HERE / "snapshots"
 CARGO_TARGET = CARGO_ROOT / Path(os.environ.get("CARGO_TARGET_DIR", "target"))
 UNPIPE_REPORTS = CARGO_TARGET / "unpipe-reports"
+PLATFORMS = ("darwin-arm64", "linux-x86", "linux-x86_64", "linux-aarch64")
+
+
+def platform_name(value):
+    if not re.fullmatch(r"[a-z0-9][a-z0-9_]{0,63}-[a-z0-9][a-z0-9_]{0,63}", value):
+        raise argparse.ArgumentTypeError("expected os-arch, e.g. linux-x86_64")
+    return value
+
 
 def sources():
     urls = json.loads(URLS.read_text(encoding="utf-8"))
@@ -83,18 +91,21 @@ def verified_inputs(urls):
         yield name, data
 
 
-def review(binary, data, work):
+def review(binary, data, work, platform):
+    system, arch = platform.split("-")
     result = subprocess.run(
-        [binary, "--inventory", "-"], input=data, stdout=subprocess.PIPE,
+        [binary, "--inventory", "--os", system, "--arch", arch, "-"], input=data, stdout=subprocess.PIPE,
         cwd=work, env={"HOME": work, "PATH": "", "NO_COLOR": "1", "LC_ALL": "C"},
         check=True, timeout=60,
     )
-    # Use the target reported by the binary (including under emulation).
+    # Never accept a native report under a different platform label.
     report = "\n".join(line.rstrip() for line in result.stdout.decode().split("\n"))
     host = re.search(r"^  Host +([a-z0-9_]+)/([a-z0-9_]+)$", report, re.M)
     if not host or not re.search(r"^  Risk +\S+", report, re.M):
         raise ValueError("unrecognized unpipe output; inspect the report header")
-    return "-".join(host.groups()), report
+    if host.groups() != (system, arch):
+        raise ValueError(f"expected {platform}, got {host[1]}-{host[2]}")
+    return report
 
 
 def run(args):
@@ -113,18 +124,20 @@ def run(args):
         subprocess.run(["cargo", "build", "--locked", "--offline", "--bin", "unpipe"],
                        cwd=CARGO_ROOT, check=True)
         binary = (CARGO_TARGET / "debug" / "unpipe").resolve()
+    platforms = list(dict.fromkeys(args.platform or PLATFORMS))
     reports = {}
     with tempfile.TemporaryDirectory() as work:
-        for name, data in inputs.items():
-            try:
-                host, report = review(binary, data, work)
-            except (ValueError, subprocess.SubprocessError) as error:
-                raise ValueError(f"{name}: {error}") from error
-            reports[Path(host) / f"{name}.txt"] = report
+        for platform in platforms:
+            for name, data in inputs.items():
+                try:
+                    report = review(binary, data, work, platform)
+                except (ValueError, subprocess.SubprocessError) as error:
+                    raise ValueError(f"{platform}/{name}: {error}") from error
+                reports[Path(platform) / f"{name}.txt"] = report
 
     changed = 0
     for name, report in reports.items():
-        baseline = SNAPSHOTS/ name
+        baseline = SNAPSHOTS / name
         if args.command == "update":
             save(baseline, report.encode())
             continue
@@ -139,9 +152,9 @@ def run(args):
             changed += 1
             sys.stdout.writelines(difflib.unified_diff(
                 expected.splitlines(True), report.splitlines(True),
-                str(baseline.relative_to(CARGO_ROOT)), str(actual.relative_to(CARGO_ROOT)),
+                str(baseline.relative_to(CARGO_ROOT)), os.path.relpath(actual, CARGO_ROOT),
             ))
-    print(f"{args.command}: {len(reports)} reports for {host}" +
+    print(f"{args.command}: {len(reports)} reports for {', '.join(platforms)}" +
           (f", {changed} differences" if args.command == "check" else ""))
     return int(bool(changed))
 
@@ -150,6 +163,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", nargs="?", default="check",
                         choices=("check", "verify", "update", "refresh"))
+    parser.add_argument("--platform", action="append", type=platform_name, metavar="OS-ARCH",
+                        help="select a platform (repeatable); defaults to " + ", ".join(PLATFORMS))
     parser.add_argument("--binary", type=Path, help="use this unpipe instead of building")
     try:
         sys.exit(run(parser.parse_args()))
