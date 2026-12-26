@@ -48,6 +48,7 @@ pub struct PipeFacts {
     pub shell: bool,
     pub download: bool,
     pub passthrough: bool,
+    pub single_file: bool,
 }
 
 // The child results already contain normalized effects and option handling.
@@ -60,6 +61,8 @@ pub(super) fn commands(result: &mut Analysis<'_>, tool: &str, args: &[&str]) {
             is_shell(tool)
         },
         download: matches!(result.op, Op::Download { output: None, url: Some(url), .. } if remote(url)),
+        single_file: basename(tool) == "cat"
+            && matches!(args, [file] | ["--", file] if *file != "-"),
         passthrough: basename(tool) == "cat" && matches!(args, [] | ["-"]),
     };
     if let Some(finding) = transfer::inspect(result, false, &transfer::sensitive, &|_| false) {

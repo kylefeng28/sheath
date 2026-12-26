@@ -15,6 +15,9 @@ impl Walker<'_> {
                     let source = self.read_file(&path);
                     origins.extend(source.origin);
                     value.inherit(&source);
+                    if result.pipe.single_file {
+                        value.file_input = source.file_input;
+                    }
                 }
                 (Cap::WriteFile, Target::Path(file)) => {
                     let path = self.scope.path(file);
@@ -25,6 +28,9 @@ impl Walker<'_> {
         }
         if !has_files {
             value = result.op.filter_output(input);
+            if result.pipe.passthrough {
+                value.file_input.clone_from(&input.file_input);
+            }
             origins.extend(input.origin);
         }
         self.plan

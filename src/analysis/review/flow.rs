@@ -800,6 +800,7 @@ impl Walker<'_> {
                 ..Value::unknown("file")
             },
         };
+        value.file_input = Some(path.to_owned());
         value.sensitive |= detectors::transfer::sensitive(path);
         self.plan.provenance.step(&mut value, "read_file");
         value

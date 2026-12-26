@@ -117,6 +117,9 @@ pub struct Value {
     pub expansion_limit: Option<usize>,
     pub sensitive: bool,
     pub from_write: bool,
+    // Exact file supplying a stream. General transforms inherit sensitivity
+    // and write provenance, but cannot claim to execute the original file.
+    pub file_input: Option<String>,
     pub substituted: bool,
     pub symbolic: bool,
     pub possible: bool,
@@ -224,6 +227,7 @@ impl Value {
             self.trace.joins = joins;
             self.symbolic |= other.symbolic;
             self.binary = None;
+            self.file_input = None;
             self.text.push_str(&other.text);
             self.digest = None;
             let origin = self.origin;
@@ -244,6 +248,9 @@ impl Value {
             self.binary = None;
             self.text = Self::unknown(name).text;
             self.symbolic = true;
+        }
+        if !other.is_some_and(|v| self.file_input == v.file_input) {
+            self.file_input = None;
         }
         if !other.is_some_and(|v| self.digest == v.digest) {
             self.digest = None;

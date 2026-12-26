@@ -48,7 +48,9 @@
         "removes": [],
         "dirs": [],
         "modifies": [],
-        "executables": []
+        "executables": [],
+        "executes": [],
+        "write_then_execute": []
     },
     "findings": [],
     "provenance": {

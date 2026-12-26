@@ -29,6 +29,7 @@ impl Operation {
         }
         self.severity = self.severity.max(flow.severity);
         self.executable |= flow.executable;
+        self.executions.extend(flow.executions);
         self.host = self.host.take().or(flow.host);
         self.label = self.label.take().or(flow.label);
         for effect in flow.effects {

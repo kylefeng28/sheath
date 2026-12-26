@@ -411,3 +411,84 @@ fn action_descriptions_survive_concrete_review_and_wrappers() {
     assert_eq!(report["operations"][0]["label"], "preview scratch name");
     assert_eq!(report["operations"][0]["effects"], json!([]));
 }
+
+#[test]
+fn execution_inventory_distinguishes_prior_writes_from_permission_changes() {
+    let fixture = Fixture::new();
+    let source = "echo hello >/tmp/a; echo hello >/tmp/b; chmod +x /tmp/a /tmp/b; \
+        /tmp/a; sh /tmp/a; bash -c 'zsh /tmp/b'; /usr/lib/some-existing-script.sh; rm /tmp/a /tmp/b";
+    for report in fixture.pair(source) {
+        let inv = &report["inventory"];
+        assert_eq!(
+            inv["executes"],
+            json!(["/tmp/a", "/tmp/b", "/usr/lib/some-existing-script.sh"])
+        );
+        assert_eq!(inv["write_then_execute"], json!(["/tmp/a", "/tmp/b"]));
+        assert_eq!(inv["executables"], json!(["/tmp/a", "/tmp/b"]));
+    }
+    for binary in [SHEATH, UNPIPE] {
+        let output = fixture.run(binary, source, false);
+        let text = String::from_utf8(output.stdout).unwrap();
+        let (_, inventory) = text.split_once("Inventory · files and network").unwrap();
+        assert!(
+            inventory.contains("modifies 2 · executes 3 · removes 2"),
+            "{inventory}"
+        );
+        assert_eq!(inventory.matches("execute*  ").count(), 2);
+        assert!(inventory.contains("execute*  /tmp/a (write then execute)"));
+        assert!(inventory.contains("execute*  /tmp/b (write then execute)"));
+        assert!(inventory.contains("execute   /usr/lib/some-existing-script.sh"));
+    }
+    for report in fixture.pair("sh old; echo hello > old; chmod +x unused; echo /tmp/data; cat old")
+    {
+        let inv = &report["inventory"];
+        assert_eq!(inv["executes"], json!(["$PWD/old"]));
+        assert_eq!(inv["write_then_execute"], json!([]));
+        assert_eq!(inv["executables"], json!(["$PWD/unused"]));
+    }
+}
+
+#[test]
+fn executed_paths_survive_wrappers_and_exact_file_streams() {
+    let fixture = Fixture::new();
+    for source in [
+        "./demo",
+        "exec ./demo",
+        "source demo",
+        "env sh demo",
+        "sh <demo",
+        "cat demo | sh",
+        r#"sh -c "$(cat demo)""#,
+        "$(cat demo)",
+    ] {
+        for report in fixture.pair(source) {
+            assert_eq!(
+                report["inventory"]["executes"],
+                json!(["$PWD/demo"]),
+                "{source}"
+            );
+            assert_eq!(
+                report["inventory"]["write_then_execute"],
+                json!([]),
+                "{source}"
+            );
+        }
+        for report in fixture.pair(&format!("echo hello >demo; {source}")) {
+            assert_eq!(
+                report["inventory"]["write_then_execute"],
+                json!(["$PWD/demo"]),
+                "{source}"
+            );
+        }
+    }
+    for source in [
+        "sh -c 'echo /tmp/data'",
+        "echo hello | sh",
+        "cat demo | grep hello | sh",
+        "sh </dev/null",
+    ] {
+        for report in fixture.pair(source) {
+            assert_eq!(report["inventory"]["executes"], json!([]), "{source}");
+        }
+    }
+}

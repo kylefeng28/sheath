@@ -157,7 +157,7 @@ Build one owned report containing ordered operations, their effects and children
 | `effects` | Capability, target kind, optional target, certainty and redirect flag. A possible effect and a conditional operation describe separate uncertainties. |
 | `findings` | Deduplicated security observations with kind, severity and bounded evidence. Per-operation finding kinds link to those categories. Source-wide findings may have no command. |
 | `provenance` | Operations reference IDs in `provenance.records`. Inputs point backward to earlier records. Each record describes a value kind and transformation. The `possible` flag preserves branch uncertainty. The `unresolved` flag marks unavailable output even when a transformation is known. |
-| `inventory` | Unique path sets derived from effects and request counts by known host. Directory navigation and unresolved find matches are excluded from file counts. |
+| `inventory` | Unique paths and request counts by known host. `executables` records executable-mode changes. `executes` lists explicit execution paths and script files. Its subset `write_then_execute` records an earlier write at the time of use. Directory navigation and unresolved find matches are excluded from file counts. |
 | `severity`, `incomplete` | Highest observed severity and an explicit indication of unresolved operations, warnings or exceeded budgets. Opaque output can still have a known operation. A complete report never certifies safety. |
 
 ## Phase 6 — Reconcile operations and executable identity

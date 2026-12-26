@@ -244,16 +244,18 @@ fn inventory_summary(out: &mut String, report: &Report, style: Style, inventory:
         || !report.inventory.reads.is_empty()
         || !report.inventory.writes.is_empty()
         || !report.inventory.modifies.is_empty()
+        || !report.inventory.executes.is_empty()
         || !report.inventory.removes.is_empty()
         || !report.inventory.dirs.is_empty()
     {
         writeln!(out, "\n{}", style.heading("Inventory · files and network")).unwrap();
         writeln!(
             out,
-            "  Reads {} · writes {} · modifies {} · removes {} · directories {}",
+            "  Reads {} · writes {} · modifies {} · executes {} · removes {} · directories {}",
             report.inventory.reads.len(),
             report.inventory.writes.len(),
             report.inventory.modifies.len(),
+            report.inventory.executes.len(),
             report.inventory.removes.len(),
             report.inventory.dirs.len()
         )
@@ -286,6 +288,20 @@ fn inventory_summary(out: &mut String, report: &Report, style: Style, inventory:
         }
         for exe in &report.inventory.executables {
             writeln!(out, "  chmod +x  {}", excerpt(exe)).unwrap();
+        }
+        let executed = &report.inventory.executes;
+        let written = &report.inventory.write_then_execute;
+        // Show the most consequential paths first, including in compact reviews.
+        for path in written.iter().chain(executed.difference(written)).take(100) {
+            if written.contains(path) {
+                let line = format!("execute*  {} (write then execute)", excerpt(path));
+                writeln!(out, "  {}", style.paint(Risk::Critical.color(), &line)).unwrap();
+            } else {
+                writeln!(out, "  execute   {}", excerpt(path)).unwrap();
+            }
+        }
+        if executed.len() > 100 {
+            writeln!(out, "  … {} more execute paths", executed.len() - 100).unwrap();
         }
     }
 }

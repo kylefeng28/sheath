@@ -41,8 +41,17 @@ pub struct Identity {
     pub confidence: &'static str,
 }
 
+#[derive(Clone, Debug)]
+pub(crate) struct ExecutedFile {
+    pub path: String,
+    pub written: bool,
+}
+
 #[derive(Default, Clone, Debug, Serialize)]
 pub struct Operation {
+    // Snapshot the file's origin at execution, before subsequent writes or deletes.
+    #[serde(skip)]
+    pub(crate) executions: Vec<ExecutedFile>,
     #[serde(skip)]
     pub(crate) scratch_target: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -170,6 +179,7 @@ impl Operation {
 
     pub fn redact(&mut self) {
         self.tool = "[redacted]".into();
+        self.executions.clear();
         self.host = None;
         self.identity = None;
         for effect in &mut self.effects {
@@ -196,6 +206,12 @@ impl Operation {
         }
         if let Some(host) = &self.host {
             *inventory.requests.entry(host.clone()).or_default() += 1;
+        }
+        for file in &self.executions {
+            inventory.executes.insert(file.path.clone());
+            if file.written {
+                inventory.write_then_execute.insert(file.path.clone());
+            }
         }
         for effect in &self.effects {
             use Cap::*;
@@ -240,6 +256,8 @@ pub struct Inventory {
     pub dirs: BTreeSet<String>,
     pub modifies: BTreeSet<String>,
     pub executables: BTreeSet<String>,
+    pub executes: BTreeSet<String>,
+    pub write_then_execute: BTreeSet<String>,
 }
 
 pub mod escape;

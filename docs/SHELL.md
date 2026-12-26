@@ -160,7 +160,11 @@ after review. Use standalone `unpipe` for an ordinary review command.
   `⟦name⟧` marks a runtime value. Checksum comparisons show the inferred
   origins of the expected value and file when available. No payloads are
   fetched or verified. Counts describe possible actions, including unresolved
-  branches. Use `--inventory` to list inferred paths. Complex expressions,
+  branches. The inventory counts each executed path once. An `execute*` row
+  marks a file written before at least one invocation. A plain `execute` row
+  has no observed prior write. Neither implies the program actually ran.
+  `chmod +x` alone does not count as execution. Use `--inventory` to list
+  other inferred paths. Complex expressions,
   loops and dynamic code can hide behavior. A low rating cannot guarantee safety.
 - Unpipe tracks how values reach a command name or shell code such as
   `sh -c`. Numeric escapes or output from decoders such as `xxd -r` and

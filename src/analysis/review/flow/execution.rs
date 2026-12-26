@@ -4,6 +4,7 @@ use super::{Context, Value, Walker};
 use crate::analysis::{
     Analysis, Op, Script, Severity,
     detectors::{self, Execution},
+    report::ExecutedFile,
 };
 
 struct Hit {
@@ -24,11 +25,39 @@ impl Hit {
     }
 }
 
+fn record_stream(value: &Value, files: &mut Vec<ExecutedFile>) {
+    if let Some(path) = &value.file_input
+        && path != "/dev/null"
+    {
+        files.push(ExecutedFile {
+            path: path.clone(),
+            written: value.from_write,
+        });
+    }
+}
+
 impl Walker<'_> {
-    fn written(&self, name: &str) -> Option<Hit> {
-        self.files
-            .get(&self.scope.path(name))
-            .map(|v| Hit::new(Execution::Written, v))
+    fn executed_path(
+        &self,
+        name: &str,
+        files: &mut Vec<ExecutedFile>,
+        visible: bool,
+    ) -> Option<Hit> {
+        let path = self.scope.path(name);
+        let prior = self.files.get(&path);
+        if visible
+            && !name.is_empty()
+            && name != "-"
+            && path != "/dev/null"
+            && !name.contains("{}")
+            && (prior.is_some() || !name.starts_with('⟦') || name.contains('/'))
+        {
+            files.push(ExecutedFile {
+                path,
+                written: prior.is_some(),
+            });
+        }
+        prior.map(|v| Hit::new(Execution::Written, v))
     }
 
     fn execution_input(
@@ -37,27 +66,31 @@ impl Walker<'_> {
         args: &[Value],
         input: &Value,
         result: Option<&Analysis<'_>>,
+        files: &mut Vec<ExecutedFile>,
     ) -> Option<Hit> {
         // A bare command is searched in PATH, not necessarily in the cwd.
-        if tool.contains('/')
-            && let Some(hit) = self.written(tool)
-        {
-            return Some(hit);
-        }
+        let mut hit = if tool.contains('/') {
+            self.executed_path(tool, files, true)
+        } else {
+            None
+        };
         let (kind, index) = detectors::code_input(tool, args);
         if let Some(i) = index
             && let Some(code) = args.get(i)
         {
             match kind {
                 Script::File | Script::Source => {
-                    if let Some(hit) = self.written(&code.text) {
-                        return Some(hit);
-                    }
+                    // Preserve findings even if we cannot display the operand.
+                    // exec's target is already represented by its decoded child.
+                    let visible =
+                        !code.sensitive && !matches!(result.map(|r| &r.op), Some(Op::Execute));
+                    let file = self.executed_path(&code.text, files, visible);
+                    hit = hit.or(file);
                     if (code.reference || code.substituted)
                         && !code.text.contains('/')
                         && let Some(kind) = Execution::code(code)
                     {
-                        return Some(Hit::new(kind, code));
+                        hit.get_or_insert_with(|| Hit::new(kind, code));
                     }
                 }
                 Script::Inline | Script::Eval => {
@@ -67,18 +100,22 @@ impl Walker<'_> {
                         i + 1
                     };
                     for value in &args[i..end] {
+                        record_stream(value, files);
                         if let Some(kind) = Execution::code(value) {
-                            return Some(Hit::new(kind, value));
+                            hit.get_or_insert_with(|| Hit::new(kind, value));
                         }
                     }
                 }
                 _ => {}
             }
         }
-        if kind == Script::Stdin && input.from_write {
-            return Some(Hit::new(Execution::Written, input));
+        if kind == Script::Stdin {
+            record_stream(input, files);
+            if input.from_write {
+                hit.get_or_insert_with(|| Hit::new(Execution::Written, input));
+            }
         }
-        let result = result?;
+        let Some(result) = result else { return hit };
         for (index, child) in result.children.iter().enumerate() {
             // The inline decoder creates a new literal argv. Wrapper children
             // instead retain the caller's original provenance by operand index.
@@ -94,14 +131,14 @@ impl Walker<'_> {
                 args.get(child.args_start..child.args_start + child.args.len())
                     .unwrap_or_default()
             };
-            if let Some(mut hit) =
-                self.execution_input(child.tool, values, input, Some(&child.result))
+            if let Some(mut nested) =
+                self.execution_input(child.tool, values, input, Some(&child.result), files)
             {
-                hit.children.push(index);
-                return Some(hit);
+                nested.children.push(index);
+                hit.get_or_insert(nested);
             }
         }
-        None
+        hit
     }
 
     pub(super) fn check_execution(
@@ -113,8 +150,10 @@ impl Walker<'_> {
         text: &str,
         ctx: Context,
     ) -> bool {
+        let mut files = Vec::new();
+        record_stream(tool, &mut files);
         let hit = self
-            .execution_input(&tool.text, args, input, result)
+            .execution_input(&tool.text, args, input, result, &mut files)
             .or_else(|| {
                 // A substitution in command position consumes its result as code.
                 // Interpolating a version into an otherwise literal path does not.
@@ -126,6 +165,11 @@ impl Walker<'_> {
                     None
                 }
             });
+        if let Some(op) = self.plan.operations.last_mut()
+            && op.tool != "[redacted]"
+        {
+            op.executions = files;
+        }
         let Some(hit) = hit else { return false };
         let finding = hit.kind.finding();
         if let Some(op) = self.plan.operations.last_mut() {
