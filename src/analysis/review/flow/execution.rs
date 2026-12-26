@@ -70,6 +70,18 @@ impl Walker<'_> {
             observations.push(ExecutionObservation::stream(input, false));
         }
         let Some(result) = result else { return };
+        // exec already supplied its file operand through code_input above.
+        // Other wrappers can establish a target position even when the
+        // command identity is unknown. Keep the original Value for redaction.
+        if result.op != Op::Execute {
+            for &index in &result.unresolved_targets {
+                if let Some(target) = args.get(index)
+                    && target.text.contains('/')
+                {
+                    observations.push(self.executed_path(target, true));
+                }
+            }
+        }
         for (index, child) in result.children.iter().enumerate() {
             // The inline decoder creates a new literal argv. Wrapper children
             // instead retain the caller's original provenance by operand index.

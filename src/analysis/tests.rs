@@ -617,3 +617,20 @@ fn automatic_review_requires_a_single_literal_https_get() {
         );
     }
 }
+
+#[test]
+fn symbolic_wrapper_positions_never_authorize_a_guessed_child() {
+    let result = analyze(
+        Policy::installer_rules(),
+        Call {
+            tool: "env",
+            args: &["-i", "./⟦version⟧/rm", "important"],
+            symbolic: &[false, true, false],
+        },
+    );
+    assert_eq!(result.unresolved_targets, [1]);
+    assert!(result.children.is_empty());
+    assert!(result.uncertainty.contains(&Reason::Runtime));
+    assert!(result.uncertainty.contains(&Reason::Ambiguous));
+    assert_eq!(result.effects, [Effect::possible(RunCommand, Target::None)]);
+}

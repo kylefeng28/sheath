@@ -587,3 +587,73 @@ fn exec_keeps_a_runtime_path_when_the_child_cannot_be_decoded() {
         );
     }
 }
+
+#[test]
+fn wrappers_keep_symbolic_executable_paths_without_guessing_identity() {
+    let fixture = Fixture::new();
+    let prefix = r#"version=$(cat version.txt); p="./tool-$version";"#;
+    let path = "$PWD/tool-⟦version⟧";
+    for invocation in [
+        r#"env "$p""#,
+        r#"env -i MODE=test -- "$p" arg"#,
+        r#"nice -n 5 env "$p""#,
+        r#"command -- "$p""#,
+        r#"xargs -0 "$p""#,
+        r#"flock state.lock "$p""#,
+        r#"find . -exec "$p" {} \;"#,
+    ] {
+        for report in fixture.pair(&format!(r#"{prefix} echo hello > "$p"; {invocation}"#)) {
+            let inv = &report["inventory"];
+            assert_eq!(inv["executes"], json!([path]), "{invocation}");
+            assert_eq!(inv["write_then_execute"], json!([path]), "{invocation}");
+            let mut op = report["operations"].as_array().unwrap().last().unwrap();
+            loop {
+                assert_eq!(op["severity"], "critical", "{invocation}");
+                assert_eq!(op["findings"], json!(["written_execution"]), "{invocation}");
+                if op["children"].as_array().unwrap().is_empty() {
+                    break;
+                }
+                op = &op["children"][0];
+            }
+            let reasons = op["uncertainty"].as_array().unwrap();
+            assert!(
+                reasons.contains(&json!("runtime")) && reasons.contains(&json!("ambiguous")),
+                "{op}"
+            );
+            assert!(op["provenance"].as_array().unwrap().iter().any(
+                |id| report["provenance"]["records"][id.as_u64().unwrap() as usize]["operation"]
+                    == "write_file"
+            ));
+        }
+    }
+    for report in fixture.pair(&format!(r#"{prefix} env "$p""#)) {
+        assert_eq!(report["inventory"]["executes"], json!([path]));
+        assert_eq!(report["inventory"]["write_then_execute"], json!([]));
+        assert_ne!(report["severity"], "critical");
+    }
+}
+
+#[test]
+fn wrapper_data_options_and_private_operands_are_not_executable_paths() {
+    let fixture = Fixture::new();
+    for source in [
+        "env echo sh",
+        r#"env "$unknown_tool""#,
+        r#"env "$(cat ~/.ssh/id_ed25519_example)/tool""#,
+        r#"env "KEY=./tool-$v" echo"#,
+        r#"env "--unknown=./tool-$v" echo"#,
+        r#"env "$options" "./tool-$v""#,
+        r#"env -u "./tool-$v" echo"#,
+        r#"env echo "./tool-$v""#,
+        r#"env -S "./tool-$v""#,
+    ] {
+        for report in fixture.pair(source) {
+            assert_eq!(report["inventory"]["executes"], json!([]), "{source}");
+            assert_eq!(
+                report["inventory"]["write_then_execute"],
+                json!([]),
+                "{source}"
+            );
+        }
+    }
+}
