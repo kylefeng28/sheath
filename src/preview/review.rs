@@ -73,6 +73,26 @@ pub(crate) fn render(
         }
     }
     out.push_str(&alerts);
+    if !report.flow_findings.is_empty() {
+        writeln!(out, "\n{}", style.heading("Information flow · review only")).unwrap();
+        for flow in report.flow_findings.iter().take(100) {
+            let severity = flow.severity();
+            let badge = format!("[{}]", severity.label().to_uppercase());
+            write!(out, "  {} ", style.paint(severity.color(), &badge)).unwrap();
+            if let Some(line) = flow.line {
+                write!(out, "line {line} · ").unwrap();
+            }
+            writeln!(out, "{}", flow.summary()).unwrap();
+        }
+        if report.flow_findings.len() > 100 {
+            writeln!(
+                out,
+                "  … {} more flow findings in --json",
+                report.flow_findings.len() - 100
+            )
+            .unwrap();
+        }
+    }
     // Show the invoking command in preference to a wall of intermediate
     // printf assignments. Standalone numeric decoding still warrants review.
     if !report.findings.has(FindingKind::ObfuscatedCommand) {

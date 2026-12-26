@@ -3,6 +3,7 @@ mod reconcile;
 use super::{
     Analysis, Cap, Certainty, FindingKind, Findings, Op, Reason, Severity, Target,
     detectors::{ExecutionObservation, ExecutionOrigin},
+    flow_policy::FlowFinding,
     value::Provenance,
 };
 pub use reconcile::reconcile;
@@ -61,6 +62,8 @@ pub struct Operation {
     pub children: Vec<Self>,
     pub uncertainty: Vec<Reason>,
     pub findings: Vec<FindingKind>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) flow_findings: Vec<FlowFinding>,
     pub provenance: Vec<usize>,
     pub executable: bool,
     pub host: Option<String>,
@@ -211,7 +214,13 @@ impl Operation {
         }
     }
 
-    fn collect(&mut self, inventory: &mut Inventory, findings: &Findings, incomplete: &mut bool) {
+    fn collect(
+        &mut self,
+        inventory: &mut Inventory,
+        findings: &Findings,
+        flows: &mut BTreeSet<FlowFinding>,
+        incomplete: &mut bool,
+    ) {
         let mut severity = findings
             .iter()
             .filter(|f| self.findings.contains(&f.kind))
@@ -219,6 +228,12 @@ impl Operation {
             .max()
             .unwrap_or(Severity::Low)
             .max(self.severity);
+        self.flow_findings.sort_unstable();
+        self.flow_findings.dedup();
+        for flow in &self.flow_findings {
+            severity = severity.max(flow.severity());
+            flows.insert(flow.clone());
+        }
         // Keep the same wire order regardless of when a walker visits redirects.
         self.effects.sort_by_key(|e| e.redirect);
         if !self.uncertainty.is_empty() {
@@ -264,7 +279,7 @@ impl Operation {
             }
         }
         for child in &mut self.children {
-            child.collect(inventory, findings, incomplete);
+            child.collect(inventory, findings, flows, incomplete);
             severity = severity.max(child.severity);
         }
         self.severity = severity;
@@ -298,6 +313,8 @@ pub struct Report {
     pub operations: Vec<Operation>,
     pub inventory: Inventory,
     pub findings: Findings,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) flow_findings: Vec<FlowFinding>,
     pub provenance: Provenance,
     pub severity: Severity,
     pub incomplete: bool,
@@ -313,12 +330,15 @@ impl Report {
         mut evidence: Evidence,
     ) -> Self {
         let mut inventory = Inventory::default();
+        let mut flows = BTreeSet::new();
         let mut severity = findings.highest().unwrap_or(Severity::Low);
         let mut incomplete = provenance.incomplete;
         for op in &mut operations {
-            op.collect(&mut inventory, &findings, &mut incomplete);
+            op.collect(&mut inventory, &findings, &mut flows, &mut incomplete);
             severity = severity.max(op.severity);
         }
+        let mut flow_findings: Vec<_> = flows.into_iter().collect();
+        flow_findings.sort_by_key(|flow| (std::cmp::Reverse(flow.severity()), flow.line));
         if incomplete {
             let reason = if provenance.incomplete {
                 "Incomplete value or source tracking"
@@ -326,6 +346,13 @@ impl Report {
                 "Unresolved command or operands"
             };
             evidence.record(Kind::Incomplete, Severity::High, reason);
+        }
+        if let Some(flow) = flow_findings.iter().find(|f| f.incomplete()) {
+            evidence.record(
+                Kind::Incomplete,
+                flow.severity(),
+                "Incomplete information flow evidence",
+            );
         }
         for item in &evidence.reasons {
             severity = severity.max(item.severity);
@@ -339,9 +366,44 @@ impl Report {
             operations,
             inventory,
             findings,
+            flow_findings,
             provenance,
             severity,
             incomplete,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::analysis::flow_policy::{Labels, network};
+
+    #[test]
+    fn nested_unknown_flow_makes_the_whole_review_incomplete() {
+        let child = Operation {
+            flow_findings: network(&Labels::unknown(), true, Some(8)),
+            ..Default::default()
+        };
+        let parent = Operation {
+            children: vec![child],
+            ..Default::default()
+        };
+        let report = Report::new(
+            Default::default(),
+            "symbolic",
+            vec![parent],
+            Default::default(),
+            Default::default(),
+            Default::default(),
+        );
+        assert!(report.incomplete);
+        let flow = report
+            .flow_findings
+            .iter()
+            .find(|f| f.incomplete())
+            .unwrap();
+        assert_eq!(report.operations[0].severity, flow.severity());
+        assert_eq!(report.severity, flow.severity());
     }
 }

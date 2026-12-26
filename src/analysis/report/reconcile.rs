@@ -17,8 +17,18 @@ impl Operation {
         }
     }
 
+    // A concrete redacted command can have fewer child slots than the
+    // symbolic walk. Retain only path-free evidence for unmatched children.
+    fn absorb_flow_findings(&mut self, source: Self) {
+        self.flow_findings.extend(source.flow_findings);
+        for child in source.children {
+            self.absorb_flow_findings(child);
+        }
+    }
+
     fn merge_flow(&mut self, flow: Self) {
         self.provenance = flow.provenance;
+        self.flow_findings.extend(flow.flow_findings);
         for kind in flow.findings {
             if !self.findings.contains(&kind) {
                 self.findings.push(kind);
@@ -28,11 +38,12 @@ impl Operation {
         if self.tool == "[redacted]" {
             // Redaction hides names and targets, but the existing slots can
             // still carry finding kinds and graph IDs. Never add raw children.
-            if self.children.len() == flow.children.len() {
-                for (slot, child) in self.children.iter_mut().zip(flow.children) {
-                    if slot.tool == "[redacted]" {
-                        slot.merge_flow(child);
-                    }
+            let aligned = self.children.len() == flow.children.len();
+            for (index, child) in flow.children.into_iter().enumerate() {
+                if aligned && self.children[index].tool == "[redacted]" {
+                    self.children[index].merge_flow(child);
+                } else {
+                    self.absorb_flow_findings(child);
                 }
             }
             return;
@@ -171,6 +182,45 @@ mod tests {
             !serde_json::to_string(&stage)
                 .unwrap()
                 .contains("private-path")
+        );
+    }
+
+    #[test]
+    fn redacted_flow_findings_survive_unmatched_children_and_deduplicate() {
+        use crate::analysis::{
+            Severity,
+            flow_policy::{Labels, network},
+            report::Report,
+        };
+        let labels = Labels::from_path("$HOME/.ssh/private-canary", None);
+        let findings = network(&labels, false, Some(1));
+        assert!(!findings.is_empty());
+        let mut flow = at(1);
+        let mut private = at(1);
+        private.tool = "private-canary".into();
+        private.flow_findings = findings.clone();
+        flow.children.push(private);
+        let mut stage = at(1);
+        stage.redact();
+        stage.merge_flow(flow);
+        assert!(stage.children.is_empty());
+        assert_eq!(stage.flow_findings, findings);
+
+        let report = Report::new(
+            Default::default(),
+            "concrete",
+            vec![stage.clone(), stage],
+            Default::default(),
+            Default::default(),
+            Default::default(),
+        );
+        assert_eq!(report.flow_findings, findings);
+        assert_eq!(report.severity, Severity::Critical);
+        assert_eq!(report.operations[0].severity, report.severity);
+        assert!(
+            !serde_json::to_string(&report)
+                .unwrap()
+                .contains("private-canary")
         );
     }
 
