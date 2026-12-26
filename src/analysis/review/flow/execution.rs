@@ -80,10 +80,15 @@ impl Walker<'_> {
         {
             match kind {
                 Script::File | Script::Source => {
-                    // Preserve findings even if we cannot display the operand.
-                    // exec's target is already represented by its decoded child.
-                    let visible =
-                        !code.sensitive && !matches!(result.map(|r| &r.op), Some(Op::Execute));
+                    // A symbolic exec target has no decoded child to record it.
+                    // Preserve explicit paths, but never guess a PATH lookup.
+                    let visible = !code.sensitive
+                        && match result {
+                            Some(r) if r.op == Op::Execute => {
+                                r.children.is_empty() && code.text.contains('/')
+                            }
+                            _ => true,
+                        };
                     let file = self.executed_path(&code.text, files, visible);
                     hit = hit.or(file);
                     if (code.reference || code.substituted)

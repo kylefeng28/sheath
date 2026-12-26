@@ -486,9 +486,46 @@ fn executed_paths_survive_wrappers_and_exact_file_streams() {
         "echo hello | sh",
         "cat demo | grep hello | sh",
         "sh </dev/null",
+        r#"exec "$unknown_tool""#,
+        r#"exec "$(cat ~/.ssh/id_ed25519_example)/tool""#,
     ] {
         for report in fixture.pair(source) {
             assert_eq!(report["inventory"]["executes"], json!([]), "{source}");
         }
+    }
+}
+
+#[test]
+fn exec_keeps_a_runtime_path_when_the_child_cannot_be_decoded() {
+    let fixture = Fixture::new();
+    let source = r#"
+        version=$(cat version.txt)
+        path="$HOME/.claude/downloads/claude-$version-darwin-arm64"
+        if test "$install" = yes; then
+            echo fixture > "$path"
+            chmod +x "$path"
+            exec "$path" install "$arg"
+        fi
+    "#;
+    let path = "$HOME/.claude/downloads/claude-⟦version⟧-darwin-arm64";
+    for report in fixture.pair(r#"version=$(cat version.txt); exec "./tool-$version""#) {
+        let inv = &report["inventory"];
+        assert_eq!(inv["executes"], json!(["$PWD/tool-⟦version⟧"]));
+        assert_eq!(inv["write_then_execute"], json!([]));
+    }
+    for report in fixture.pair(source) {
+        let inv = &report["inventory"];
+        assert_eq!(inv["executables"], json!([path]));
+        assert_eq!(inv["executes"], json!([path]));
+        assert_eq!(inv["write_then_execute"], json!([path]));
+    }
+    for binary in [SHEATH, UNPIPE] {
+        let output = fixture.run(binary, source, false);
+        let text = String::from_utf8(output.stdout).unwrap();
+        assert!(text.contains("executes 1"), "{text}");
+        assert!(
+            text.contains(&format!("execute*  {path} (write then execute)")),
+            "{text}"
+        );
     }
 }
