@@ -1,6 +1,8 @@
 # sheath
 A proposed security and sandbox model for interactive shells
 
+See the [information flow policy proposal](docs/INFORMATION_FLOW.md) for planned credential and executable protections.
+
 ## Try it
 
 ```sh
