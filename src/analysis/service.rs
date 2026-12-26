@@ -5,6 +5,7 @@ use super::{Analysis, Call, Cap, Op, Reason, Target};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Service {
     Query,
+    ScriptStatus,
     Control,
     Registration(&'static str),
     Unknown,
@@ -14,6 +15,7 @@ impl Service {
     pub(super) fn label(self) -> &'static str {
         match self {
             Self::Query => "inspect service configuration",
+            Self::ScriptStatus => "query service status (may run init script)",
             Self::Control => "control service",
             Self::Registration(reason) => reason,
             Self::Unknown => "service operation",
@@ -26,7 +28,12 @@ impl<'a> Analysis<'a> {
         use Service::*;
         let mut args = call.args.iter().copied();
         let mut targets = Vec::new();
-        let action = if call.tool == "crontab" {
+        let action = if matches!(
+            call.tool,
+            "service" | "update-rc.d" | "rc-update" | "rc-status" | "lighty-disable-mod"
+        ) {
+            self.linux_service(call, &mut targets)
+        } else if call.tool == "crontab" {
             let mut op = Registration("changes scheduled cron jobs");
             while let Some(word) = args.next() {
                 match word {
@@ -104,7 +111,10 @@ impl<'a> Analysis<'a> {
                 | ("launchctl", Some("list" | "print" | "print-disabled")) => Query,
                 (
                     _,
-                    Some("start" | "stop" | "restart" | "reload" | "daemon-reload" | "kickstart"),
+                    Some(
+                        "start" | "stop" | "restart" | "reload" | "daemon-reload" | "kickstart"
+                        | "reload-or-restart",
+                    ),
                 ) => Control,
                 _ => Unknown,
             };
@@ -144,7 +154,7 @@ impl<'a> Analysis<'a> {
                 self.unsure(Reason::Unsupported);
                 return;
             }
-            Query => Cap::ReadMeta,
+            Query | ScriptStatus => Cap::ReadMeta,
             Control | Registration(_) => Cap::ConfigureService,
         };
         if targets.is_empty() {
@@ -153,5 +163,65 @@ impl<'a> Analysis<'a> {
         for name in targets {
             self.effect(cap, Target::Service(name));
         }
+    }
+
+    fn linux_service(&mut self, call: Call<'a, '_>, targets: &mut Vec<&'a str>) -> Service {
+        use Service::*;
+        let args = call.args;
+        if call.tool == "service" {
+            self.effects
+                .push(super::Effect::possible(Cap::RunScript, Target::None));
+        }
+        let action = match (call.tool, args) {
+            ("service", [name, verb]) if call.known(1) => {
+                targets.push(*name);
+                match *verb {
+                    "status" => ScriptStatus,
+                    "stop" | "start" | "restart" | "reload" | "force-reload" => Control,
+                    _ => Unknown,
+                }
+            }
+            ("update-rc.d", ["-f", name, "remove"]) if call.known(0) && call.known(2) => {
+                targets.push(*name);
+                Registration("remove SysV boot links")
+            }
+            ("update-rc.d", [name, verb]) if call.known(1) => {
+                targets.push(*name);
+                match *verb {
+                    "defaults" | "defaults-disabled" => Registration("create SysV boot links"),
+                    "remove" => Registration("remove SysV boot links"),
+                    "enable" => Registration("enable service at boot"),
+                    "disable" => Registration("disable service at boot"),
+                    _ => Unknown,
+                }
+            }
+            ("rc-update", [verb, name, levels @ ..]) if call.known(0) => {
+                targets.push(*name);
+                if levels.iter().any(|s| s.starts_with('-')) {
+                    self.unsure(Reason::Unsupported);
+                }
+                match *verb {
+                    "add" => Registration("add service to OpenRC runlevel"),
+                    "del" => Registration("remove service from OpenRC runlevel"),
+                    _ => Unknown,
+                }
+            }
+            ("rc-status", levels) if levels.iter().all(|s| !s.starts_with('-')) => {
+                targets.extend_from_slice(levels);
+                Query
+            }
+            ("lighty-disable-mod", [name]) => {
+                targets.push(*name);
+                Registration("disable lighttpd module")
+            }
+            _ => Unknown,
+        };
+        if targets
+            .iter()
+            .any(|name| name.starts_with('-') || name.is_empty())
+        {
+            self.unsure(Reason::Unsupported);
+        }
+        action
     }
 }

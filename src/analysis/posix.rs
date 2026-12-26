@@ -159,6 +159,16 @@ impl<'a> Analysis<'a> {
     }
 
     pub(super) fn wrapper(&mut self, rules: Rules<'a>, call: Call<'a, '_>, depth: usize) {
+        if call.tool == "setpriv" {
+            self.op = Op::Wrapper(super::Wrapper::Identity);
+            if let Some(start) = self.setpriv(call) {
+                self.child(rules, call, start, call.args.len(), depth);
+            } else {
+                self.effect(Cap::RunCommand, Target::None);
+                self.unsure(Reason::Ambiguous);
+            }
+            return;
+        }
         self.op = Op::Wrapper(if call.tool == "sudo" {
             super::Wrapper::Elevated
         } else {
@@ -192,6 +202,58 @@ impl<'a> Analysis<'a> {
             }
         }
         self.child(rules, call, i, call.args.len(), depth);
+    }
+
+    // Stop at the first unbound option. A guessed operand must never become
+    // a trusted executable, even when some identity options were recognized.
+    fn setpriv(&mut self, call: Call<'a, '_>) -> Option<usize> {
+        let mut args = call.args.iter().copied().enumerate();
+        let (mut uid, mut gid, mut groups) = (None, None, None);
+        let mut start = None;
+        while let Some((i, word)) = args.next() {
+            if !call.known(i) {
+                return None;
+            }
+            if word == "--" || !word.starts_with('-') {
+                start = Some(i + usize::from(word == "--"));
+                break;
+            }
+            let (flag, attached) = word
+                .split_once('=')
+                .map_or((word, None), |(k, v)| (k, Some(v)));
+            let mut value = || {
+                attached
+                    .or_else(|| {
+                        let (i, value) = args.next()?;
+                        (call.known(i) && !value.starts_with('-')).then_some(value)
+                    })
+                    .filter(|v| !v.is_empty() && !v.starts_with('-'))
+            };
+            match flag {
+                "--reuid" | "--ruid" | "--euid" if uid.is_none() => uid = Some(value()?),
+                "--regid" | "--rgid" | "--egid" if gid.is_none() => gid = Some(value()?),
+                "--groups" if groups.is_none() => groups = Some(value()?),
+                "--clear-groups" | "--init-groups" | "--keep-groups"
+                    if groups.is_none() && attached.is_none() =>
+                {
+                    groups = Some(flag)
+                }
+                "--no-new-privs" if attached.is_none() => {}
+                _ => {
+                    self.unsure(Reason::Unsupported);
+                    return None;
+                }
+            }
+        }
+        if gid.is_some() && groups.is_none() {
+            return None;
+        }
+        for (kind, value) in [("uid", uid), ("gid", gid), ("groups", groups)] {
+            if let Some(value) = value {
+                self.effect(Cap::ChangeIdentity, Target::Account(kind, value));
+            }
+        }
+        start
     }
 
     pub(super) fn find(
