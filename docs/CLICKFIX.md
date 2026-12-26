@@ -37,7 +37,7 @@ printf '\145\x63\u0068\U0000006f\n'  # one line, echo
 
 The difference between the first two formats matters. With `%s\n`, `printf` repeats the format for each argument. With `%s%s\n`, both pieces are joined before the newline. A reviewer needs to preserve whitespace and fragment order.
 
-**What Unpipe can show today.** It reconstructs supported `printf` escapes. It recognizes Base64 decoding and reverse hex conversion but keeps their outputs symbolic. The table gives known answers for testing future decoders. It does not imply that today's analyzer recovers all those bytes.
+**What both reviewers recover.** Supported `printf` escapes, standard Base64 and plain reverse-hex streams can produce known text. The reviewers preserve the sequence of transformations even when an unknown input or a limit stops recovery. They never launch a decoder or execute reconstructed text.
 
 ## Layered examples
 
@@ -146,8 +146,8 @@ Stop the fixture before the last observation and the report should describe prep
 |---|---|---|
 | Shell execution | Shared critical finding for pipes into recognized shells and supported wrappers. Both text previews show bounded decoded, partial or unknown payloads. | Preserve the evidence when a wrapper, nested substitution or subshell intervenes. |
 | Escapes and assembly | The symbolic walker reconstructs supported `printf` formats, octal, hex and Unicode escapes. Shared detectors consider how the value was built and where it is used. | Extend the shared provenance graph to additional filter and shell forms. |
-| Binary transformations | Base64 decoding and reverse hex conversion via `xxd` mark outputs as derived. The bytes stay symbolic. The graph preserves ordered transformations across Base64, hex, gzip and zstd. | No binary contents are recovered or verified. Keep unknown bytes distinct from known text. |
-| Network | The shared curl and wget decoder recognizes common network, upload and output-file options. The graph tracks downloads through modeled streams, redirects, copies, moves and branches. | Link recovered tool names, upload sources, destinations and subsequent execution across files and branches. Avoid inferring exfiltration from network access alone. |
+| Binary transformations | Both modes track and recover bounded literal Base64, reverse hex, gzip and zstd streams. | Other formats, unknown input and ambiguous decoder options remain unresolved. Recovered data is untrusted. |
+| Network | The shared curl and wget decoder recognizes common network, upload and output-file options. The graph tracks downloads through modeled streams, redirects, copies, moves and branches. A sensitive upload finding links known private input to an outbound request. | Arbitrary programs and unsupported flag combinations can hide data flow. An upload finding describes possible disclosure, never confirmed delivery. |
 | File metadata | Both modes separate `modify_meta` from file writes, record executable intent and distinguish common `xattr` operations on quarantine and download-origin attributes. | Preserve uncertainty about existing attributes and the success of any change. |
 
 ## Detection contract
@@ -165,6 +165,8 @@ The important question is whether reconstructed bytes reach a position that inte
 ### Preserve the transformation chain
 
 The [version 1 report](UNIFIED_ANALYSIS.md#version-1-report) links each modeled command to bounded provenance records. The [provenance tests](../tests/provenance.rs) check that the final consumer retains the relevant origins. Maintain a bounded chain when data is split, reordered, concatenated, decoded or decompressed. Preserve a distinction between a known literal, a partially known value and opaque bytes.
+
+[Stream recovery](../src/analysis/value/recovery.rs) accepts standard Base64, plain hexadecimal input, a single gzip member or a single zstd frame. Each stream is limited to 4 KiB, eight layers and 32× expansion. One review has separate 64 KiB input and output budgets. Invalid data and exceeded limits produce incomplete analysis. Binary intermediates stay private and are never printed as terminal text. The [recovery tests](../tests/recovery.rs) generate harmless compressed fixtures in memory.
 
 An inert test can describe the expected intermediate report without shipping an executable payload.
 
@@ -192,14 +194,14 @@ Reconstruct only deterministic, bounded operations in process. Never launch a sh
 
 The [paired analysis tests](../tests/analyze.rs) cover CF-01 through CF-03 in `preserve_clickfix_reconstruction_during_migration`. Reuse those inert inputs and IDs when extending the [Unpipe tests](../tests/unpipe.rs).
 
-The following cases are acceptance criteria. **Extend** indicates remaining coverage or implementation work. Use synthetic values, inert names, placeholder hosts under `.invalid` or `.example` and temporary directories. Represent dangerous sequences as data-flow facts in unit tests. No live clipboard, remote service, actual sensitive file or malware sample is needed.
+The following cases are acceptance criteria. The [transfer tests](../tests/transfers.rs) use reserved hosts and synthetic file paths. Use synthetic values, inert names, placeholder hosts under `.invalid` or `.example` and temporary directories. Represent dangerous sequences as data-flow facts in unit tests. No live clipboard, remote service, actual sensitive file or malware sample is needed.
 
 | ID | Fixture | Required assertion |
 |---|---|---|
 | CF-04 · Preserve | Octal, hexadecimal and Unicode `printf` fragments reconstruct harmless text. Compare display with consumption by a shell. | Only the execution case receives the critical execution finding. Controls remain escaped. |
-| CF-05 · Extend | Base64 and reverse-hex stages separated by variable assignments and a filter. Feed their symbolic result into a command position inside a substitution. | Retain both transforms and the execution finding even if the bytes cannot be recovered. Group stages under one original pipeline. |
-| CF-06 · Extend | Synthetic gzip and zstd streams after multiple decoding layers. Include truncated data, an invalid stream and an expansion exceeding the configured budget. | Keep the ordered chain and downstream warning. Mark incomplete recovery explicitly. No external processes or unbounded allocation. |
-| CF-07 · Extend | Recovered curl and wget names, each with a synthetic download and a separate upload from a mock private source. | Distinguish inbound and outbound data, retain the host and redact sensitive evidence. Include a request with no private input as a negative control. |
+| CF-05 · Preserve | Base64 and reverse-hex stages separated by variable assignments and a filter. Feed their symbolic result into a command position inside a substitution. | Retain both transforms and the execution finding even if the bytes cannot be recovered. Group stages under one original pipeline. |
+| CF-06 · Preserve | Synthetic gzip and zstd streams after multiple decoding layers. Include truncated data, an invalid stream and an expansion exceeding the configured budget. | Keep the ordered chain and downstream warning. Mark incomplete recovery explicitly. No external processes or unbounded allocation. |
+| CF-07 · Preserve | Recovered curl and wget names, each with a synthetic download and a separate upload from a mock private source. | Distinguish inbound and outbound data, retain the host and redact sensitive evidence. Include a request with no private input as a negative control. |
 | CF-08 · Preserve | A downloaded file, a quarantine-attribute change and a mode change targeting the same file. Compare attribute listing, named removal and clearing all attributes. | Link the changes to one target. Preserve the distinction between observed intent and unknown attribute state. No execution claim from metadata alone. |
 | CF-09 · Preserve | A download reaches an interpreter through a pipe, redirected file or substituted value. Compare direct invocation, a renamed file, a replaced file and two branches with different origins. | Critical interpreted content, high direct execution, no stale association after definite replacement and possible origin for ambiguous branches. |
 | CF-10 · Preserve | A remote version string contributes to a filename. A different fixture actually downloads the file before invoking it. | Only the second fixture supports a downloaded-file execution finding. |
@@ -211,4 +213,4 @@ The following cases are acceptance criteria. **Extend** indicates remaining cove
 - Group one original pipeline with its reconstructed stages in order. Mark conditional stages individually. Render unknowns explicitly instead of silently dropping them.
 - Keep Unpipe's repeated danger and warning banners and final review instruction for obfuscated commands. Repeated presentation must not duplicate an underlying finding.
 - Exercise terminal color, redirected output and `NO_COLOR`. Compare evidence and severity independently of ANSI styling.
-- Run `cargo test --locked --offline --test analyze --test unpipe --test provenance --test decoders --test report_cli`. Preserve the passing cases before migrating each decoder. Add the missing assertions for every **Extend** row before declaring its associated phase complete.
+- Run `cargo test --locked --offline --test analyze --test unpipe --test provenance --test decoders --test report_cli --test recovery --test transfers --test differential`. Preserve the passing cases before migrating each decoder.

@@ -68,6 +68,17 @@ Read [the version 1 example](../tests/fixtures/review-v1.json) alongside the
 JSON omits raw argument lists, payload previews and request bodies. It includes
 tool names, affected paths and known hosts, so treat reports as private.
 
+Both text reviews include an overall risk rating, escaped evidence and an
+inventory. Critical shell and assembly warnings appear above and below
+the review. JSON exposes safe risk reasons in `evidence`. Top-level concrete
+commands also have an `identity` object unless the stage is redacted. Check
+`origin` and `confidence` before relying on a basename. For example, a local
+`./cat` can have very different behavior from the system utility.
+
+For malformed input, `sheath analyze` exits with status 2. Unpipe can still
+return an incomplete script review. Compare `mode` before comparing paths
+or treating a command name as resolved.
+
 ## Review an installer with unpipe
 
 ### Standalone executable
@@ -153,8 +164,13 @@ after review. Use standalone `unpipe` for an ordinary review command.
   loops and dynamic code can hide behavior. A low rating cannot guarantee safety.
 - Unpipe tracks how values reach a command name or shell code such as
   `sh -c`. Numeric escapes or output from decoders such as `xxd -r` and
-  `base64 -d` in those positions trigger **CRITICAL**. Decoder output stays
-  symbolic. Unpipe never invokes the decoder.
+  `base64 -d` in those positions trigger **CRITICAL**. Both reviewers can
+  recover small literal streams through standard Base64, plain reverse hex,
+  gzip and zstd in process. Unknown input, unsupported formats and failed
+  recovery stay symbolic. See the [recovery limits](CLICKFIX.md#preserve-the-transformation-chain).
+- A `sensitive_upload` finding means a modeled upload consumes a sensitive
+  file or data derived from one. The report identifies the request host
+  when known. A POST alone provides no evidence that private data was sent.
 - Unpipe also flags command names built from three or more joined fragments
   or three or more assignment layers. The depth heuristic excludes paths.
   Short package-manager aliases retain the underlying action's risk.
@@ -436,7 +452,7 @@ and executable names can still reveal sensitive information.
 
 ## Shared command analysis
 
-See the [five-phase design](UNIFIED_ANALYSIS.md) for the shared architecture. Each
+See the [unified analysis design](UNIFIED_ANALYSIS.md) for the shared architecture. Each
 effect records a capability, a target and whether the effect is inferred or
 possible. A finding explains the risk separately. For example, copying a file
 to `~/.ssh/authorized_keys` requests a write and raises a high-severity
@@ -470,8 +486,8 @@ reason. Stdin, an absent target and a default directory are distinct.
   allowlist for intercepted `curl | sh` pipelines remains an independent
   check before any download. Nested decoding stops after six child levels.
   Shared decoders cover file metadata (`modify_meta`), links, installation,
-  archive extraction, verification attempts, interpreter arguments and
-  service changes (`configure_service`). Unpipe models shell control flow and
+  archive extraction, verification attempts, interpreter arguments,
+  `ldd`, `lsof`, file locks and service changes (`configure_service`). Unpipe models shell control flow and
   locks. Runtime downloads, compressed streams and complex inline code can
   remain unresolved. No model grants permission to run a command.
 

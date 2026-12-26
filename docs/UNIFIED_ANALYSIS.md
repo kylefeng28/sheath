@@ -131,6 +131,8 @@ Build one owned report containing ordered operations, their effects and children
 |---|---|
 | `schema_version`, `mode` | Integer `1` and either `concrete` or `symbolic`. Sheath falls back to symbolic review for compound syntax. |
 | `operations` | Commands in analysis order, including nested `children`, severity, executable intent, known host, effects and uncertainty. A conditional operation may be skipped. Locations are one-based when available, relative to the parsed fragment. Wrapper children inherit the invocation location. |
+| `identity` | Concrete top-level commands include the invoked spelling, resolved path when available, lookup origin and confidence (`resolved`, `name_only` or `untrusted`). Redacted and symbolic operations omit this object. Resolution records the lookup result and cannot certify a binary’s behavior. |
+| `evidence` | A list of fixed risk explanations with kind, severity and reason. Terminal excerpts and reconstructed payloads stay private to the presenter. |
 | `effects` | Capability, target kind, optional target, certainty and redirect flag. A possible effect and a conditional operation describe separate uncertainties. |
 | `findings` | Deduplicated security observations with kind, severity and bounded evidence. Per-operation finding kinds link to those categories. Source-wide findings may have no command. |
 | `provenance` | Operations reference IDs in `provenance.records`. Inputs point backward to earlier records. Each record describes a value kind and transformation. The `possible` flag preserves branch uncertainty. The `unresolved` flag marks unavailable output even when a transformation is known. |
@@ -145,6 +147,8 @@ Match a concrete pipeline stage to the symbolic command at its source location. 
 2. Share permission inference for `ldd`, `lsof`, locks and common shell utilities. Leave branch evaluation, traps and variable state in the walker. Keep unknown forms conservative.
 3. Normalize null-device redirects and wrapper children across consumers. Preserve the redirect in the approval path. Give temporary creations a symbolic identity without claiming an actual filename.
 
+[Reconciliation](../src/analysis/report/reconcile.rs) uses the command word’s line and column in simple pipelines. If a location cannot be matched uniquely, the report retains the extra operation and marks tracking incomplete. [Utility decoders](../src/analysis/utilities.rs) provide the shared facts. Redirects to `/dev/null` have target kind `device` and stay out of file counts.
+
 **Exit criteria** — Compare direct, wrapped, redirected and local-lookalike invocations. A custom policy may change permissions but must preserve security evidence. No duplicate wrapper effect, unresolved path replacement or misattributed provenance should survive reconciliation.
 
 ## Phase 7 — Share evidence and risk explanations
@@ -152,6 +156,8 @@ Match a concrete pipeline stage to the symbolic command at its source location. 
 Move security evidence into the owned report. Keep raw excerpts private to escaped text presentation. JSON should explain risk through safe categories and reasons without exposing source, payloads, credentials or sensitive environment values. Surface incomplete analysis and reasons when a review stops early.
 
 Both text previews should show the highest risk, standalone numeric reconstructions, shell payload evidence and critical alerts above and below the review. Preserve Sheath's permission list and Unpipe's script narrative. Keep the command-line syntax error contract explicit. Sheath rejects malformed command strings with status 2, while Unpipe can deliver a partial script review.
+
+The [shared renderer](../src/unpipe/analysis/render.rs) uses [report evidence](../src/analysis/report/evidence.rs) for both modes. [Evidence tests](../tests/evidence.rs) check the display and JSON boundaries.
 
 **Exit criteria** — Test standalone escaped text, a harmless shell pipeline, hidden characters and truncation. A reviewer can identify why a report has its severity even when no individual file operation accounts for it. Colors and layout never affect JSON.
 
@@ -161,6 +167,8 @@ Follow the [ClickFix contract](CLICKFIX.md). Recover deterministic data from sup
 
 Connect known file reads and piped data to modeled curl and wget upload operands. Report possible transfer of sensitive inputs with a sanitized host. Keep credentials, headers and bodies out of evidence. A network request alone cannot establish a transfer of private data.
 
+[Recovery](../src/analysis/value/recovery.rs) supports literal standard Base64, plain reverse hex, a single gzip member and a single zstd frame. It enforces the [ClickFix budgets](CLICKFIX.md#preserve-the-transformation-chain). The [transfer detector](../src/analysis/detectors/transfer.rs) tracks explicit file operands, stdin and modeled request body arguments. A `sensitive_upload` finding is a possible disclosure, never proof of delivery.
+
 **Exit criteria** — Use inert fixture bytes, synthetic private paths and reserved hosts. Check layered transforms, invalid and truncated streams, budget exhaustion, and positive and negative upload cases. Retain critical shell warnings when recovery fails.
 
 ## Phase 9 — Differential regression gate
@@ -168,6 +176,8 @@ Connect known file reads and piped data to modeled curl and wget upload operands
 Run both CLI binaries from isolated temporary directories with identical source as data. Compare structured operations recursively, including capability targets, certainty, redirects, findings, risk, uncertainty, inventory and provenance. Normalize only documented representations such as home and working-directory prefixes. Test stable text evidence separately.
 
 Keep explicit cases for expected differences in real glob expansion, environment lookup, executable resolution, policy overlays, sensitive-value redaction and input errors. Include compound syntax that selects the same symbolic evaluator. Never feed fixture text to a shell or a network client.
+
+Run `cargo test --offline --locked --test differential` to exercise the [paired CLI gate](../tests/differential.rs). The suite compares effect and finding multisets so order can differ but duplicates still fail. It preserves command order and value graph IDs. The [transfer](../tests/transfers.rs) and [recovery](../tests/recovery.rs) suites exercise additional security cases.
 
 **Exit criteria** — The differential tests run with the normal Cargo suite. Unexpected differences fail with the input and differing facts. Check the JSON fixture, execution sentinels, formatting and Clippy before release.
 
@@ -181,7 +191,7 @@ Keep explicit cases for expected differences in real glob expansion, environment
 
 ## Regression cases to preserve
 
-The cases below span all five phases. Use them as acceptance criteria when replacing an evaluator, decoder or renderer. **Preserve** means both modes already meet the stated expectation. **Intentional** records a difference that should remain.
+The cases below span the shared architecture. Use them as acceptance criteria when replacing an evaluator, decoder or renderer. **Preserve** means both modes already meet the stated expectation. **Intentional** records a difference that should remain.
 
 Pass each input as one argument after `sheath analyze --` and as script text on stdin to `unpipe --inventory -`. Use a process API with an argument vector and a temporary HOME and working directory. Never pass the fixture through an evaluating shell. For the REPL, exercise `analyze --` with correctly quoted input. Check that no script command runs, contacts a server or changes the test directory.
 
