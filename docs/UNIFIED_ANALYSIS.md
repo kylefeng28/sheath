@@ -4,6 +4,8 @@
 
 **Scope** — Phases 1–5 established shared classification. Phases 6–9 cover remaining differences in evaluation, evidence and regression testing. The coverage below applies to modeled command forms. See [the shell guide](SHELL.md) for supported commands and policy configuration.
 
+See the [shared analysis backlog](ANALYSIS_BACKLOG.md) for open refactors, reproduced gaps and acceptance tests.
+
 ## Final architecture
 
 ```text
