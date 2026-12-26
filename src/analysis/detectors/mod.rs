@@ -17,7 +17,7 @@ pub fn is_shell(s: &str) -> bool {
     )
 }
 
-pub fn shell_wrapper(s: &str) -> bool {
+fn shell_wrapper(s: &str) -> bool {
     matches!(
         basename(s),
         "sudo"
@@ -33,6 +33,12 @@ pub fn shell_wrapper(s: &str) -> bool {
     )
 }
 
+// Used when the wrapper cannot be decoded, and as a conservative backstop
+// before execution even when a shell-looking argument could be data.
+pub fn possible_shell(tool: &str, args: &[impl AsRef<str>]) -> bool {
+    is_shell(tool) || shell_wrapper(tool) && args.iter().any(|arg| is_shell(arg.as_ref()))
+}
+
 // Decoded wrapper children take precedence over argument spelling. A shell
 // name used as data (for example, env echo sh) is not a shell invocation.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -46,10 +52,11 @@ pub struct PipeFacts {
 // Keep wrapper traversal bounded by the classifier's existing recursion limit.
 pub(super) fn commands(result: &mut Analysis<'_>, tool: &str, args: &[&str]) {
     result.pipe = PipeFacts {
-        shell: is_shell(tool)
-            || result.children.is_empty()
-                && shell_wrapper(tool)
-                && args.iter().any(|arg| is_shell(arg)),
+        shell: if result.children.is_empty() {
+            possible_shell(tool, args)
+        } else {
+            is_shell(tool)
+        },
         download: matches!(result.op, Op::Download { output: None, url: Some(url), .. } if remote(url)),
         passthrough: basename(tool) == "cat" && matches!(args, [] | ["-"]),
     };

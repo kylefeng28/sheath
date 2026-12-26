@@ -56,12 +56,13 @@ pub struct Stage {
 }
 
 impl Stage {
-    pub fn resolves_to_shell(&self) -> bool {
-        self.origin != Origin::Builtin
-            && self
-                .executable
-                .canonicalize()
-                .is_ok_and(|path| analysis::detectors::is_shell(&path.to_string_lossy()))
+    pub fn shell_sink(&self) -> bool {
+        self.pipe.shell
+            || self.origin != Origin::Builtin
+                && self
+                    .executable
+                    .canonicalize()
+                    .is_ok_and(|path| analysis::detectors::is_shell(&path.to_string_lossy()))
     }
 
     pub fn needs_confirmation(&self, sandboxed: bool) -> bool {

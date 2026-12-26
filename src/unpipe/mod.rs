@@ -199,15 +199,6 @@ fn basename(s: &str) -> &str {
     s.rsplit('/').next().unwrap_or(s)
 }
 
-use crate::analysis::detectors::{is_shell, shell_wrapper};
-
-// The execution guard intentionally also blocks ambiguous wrappers.
-fn shell_sink(stage: &Stage) -> bool {
-    is_shell(&stage.name)
-        || stage.resolves_to_shell()
-        || shell_wrapper(&stage.name) && stage.args.iter().any(|arg| is_shell(arg))
-}
-
 fn curl_url(stage: &Stage) -> Option<&str> {
     let mut url = None;
     let mut args = stage.args.iter();
@@ -285,7 +276,9 @@ pub fn intercept(stages: &[Stage]) -> Option<Result<Request<'_>, String>> {
             _ => Err("unpipe requires a standalone command".into()),
         });
     }
-    if !stages.iter().skip(1).any(shell_sink) {
+    if !stages.iter().skip(1).any(|stage| {
+        stage.shell_sink() || crate::analysis::detectors::possible_shell(&stage.name, &stage.args)
+    }) {
         return None;
     }
     eprintln!("sheath: blocked pipe into shell · review only");

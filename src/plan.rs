@@ -258,7 +258,7 @@ pub fn operations(stages: &[Stage]) -> Vec<crate::analysis::report::Operation> {
                 op.tool = stage.name.clone();
                 op.mark_untrusted();
             }
-            if i > 0 && (stage.pipe.shell || stage.resolves_to_shell()) {
+            if i > 0 && stage.shell_sink() {
                 op.findings.push(FindingKind::ShellPipe);
             }
             for a in stage.access.iter().filter(|a| a.redirect) {
@@ -299,7 +299,7 @@ pub fn findings(stages: &[Stage]) -> crate::analysis::Findings {
     let mut downloaded = false;
     for (index, stage) in stages.iter().enumerate() {
         findings.merge(&stage.findings);
-        if index > 0 && (stage.pipe.shell || stage.resolves_to_shell()) {
+        if index > 0 && stage.shell_sink() {
             crate::analysis::detectors::shell_pipe(&mut findings, downloaded);
         }
         downloaded = stage.pipe.download || (stage.pipe.passthrough && downloaded);
@@ -365,6 +365,35 @@ async fn expand_one(
 mod tests {
     use super::*;
     use brush_core::{ProfileLoadBehavior, RcLoadBehavior, builtins::Registration};
+
+    #[tokio::test]
+    async fn pipe_interception_uses_decoded_children_and_keeps_the_execution_backstop() {
+        let mut shell = Shell::builder()
+            .profile(ProfileLoadBehavior::Skip)
+            .rc(RcLoadBehavior::Skip)
+            .build()
+            .await
+            .unwrap();
+        let policy = Policy::parse(include_str!("../policies/default.toml")).unwrap();
+        for (source, detected, blocked) in [
+            ("echo fixture | flock state.lock sh", true, true),
+            ("echo fixture | lockf state.lock env bash", true, true),
+            ("echo fixture | env echo sh", false, true),
+            ("echo fixture | env cat", false, false),
+        ] {
+            let mut program = shell.parse_string(source).unwrap();
+            let stages = describe(&policy, &mut shell, pipeline(&mut program).unwrap())
+                .await
+                .ok()
+                .unwrap();
+            assert_eq!(stages[1].shell_sink(), detected, "{source}");
+            assert_eq!(
+                crate::unpipe::intercept(&stages).is_some(),
+                blocked,
+                "{source}"
+            );
+        }
+    }
 
     #[tokio::test]
     async fn cd_dash_reviews_previous_directory_and_supports_round_trips() {
