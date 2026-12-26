@@ -108,3 +108,56 @@ impl Provenance {
         Ok(output)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nested_layers_stop_even_when_every_stage_is_valid() {
+        let mut data = b"ok".to_vec();
+        for _ in 0..=LAYERS {
+            data = STANDARD.encode(data).into_bytes();
+        }
+        let mut value = Value::literal(String::from_utf8(data).unwrap());
+        let mut graph = Provenance::default();
+        for _ in 0..LAYERS {
+            value = graph.recover("base64_decode", &value).unwrap();
+        }
+        assert_eq!(value.text, "b2s=");
+        assert!(graph.recover("base64_decode", &value).is_err());
+    }
+
+    #[test]
+    fn independent_streams_share_input_and_output_budgets() {
+        let mut graph = Provenance::default();
+        let value = Value::literal("61".repeat(VALUE_LIMIT / 2));
+        for _ in 0..REVIEW_BYTES / VALUE_LIMIT {
+            assert!(graph.recover("hex_decode", &value).is_ok());
+        }
+        assert!(graph.recover("hex_decode", &value).is_err());
+
+        let mut graph = Provenance::default();
+        let input = (0..VALUE_LIMIT).map(|i| i as u8).collect::<Vec<_>>();
+        let value = Value {
+            binary: Some(zstd::bulk::compress(&input, 1).unwrap().into()),
+            ..Value::unknown("binary output")
+        };
+        for _ in 0..REVIEW_BYTES / VALUE_LIMIT {
+            assert!(graph.recover("zstd_decompress", &value).is_ok());
+        }
+        assert!(graph.recover("zstd_decompress", &value).is_err());
+    }
+
+    #[test]
+    fn strict_frames_reject_trailing_data() {
+        let frame = zstd::bulk::compress(b"test", 1).unwrap();
+        let pair = [frame.as_slice(), frame.as_slice()].concat();
+        assert!(decompress_zstd(&pair, VALUE_LIMIT).is_none());
+        let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        std::io::Write::write_all(&mut encoder, b"test").unwrap();
+        let mut gzip = encoder.finish().unwrap();
+        gzip.push(1);
+        assert!(inflate(&gzip, VALUE_LIMIT).is_none());
+    }
+}
