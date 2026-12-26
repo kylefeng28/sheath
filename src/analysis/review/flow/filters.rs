@@ -1,10 +1,10 @@
 use super::super::Risk::*;
 use super::{Context, Output, Value, Walker};
-use crate::analysis::{Analysis, Cap, Target};
+use crate::analysis::{Analysis, Cap, Target, flow_policy::Labels};
 
 impl Walker<'_> {
     pub(super) fn filter(&mut self, result: &Analysis<'_>, input: &Value) -> Output {
-        let mut value = Value::unknown("runtime");
+        let mut value = Value::derived("runtime");
         let mut origins = vec![];
         let mut has_files = false;
         for effect in &result.effects {
@@ -28,6 +28,7 @@ impl Walker<'_> {
         }
         if !has_files {
             value = result.op.filter_output(input);
+            value.labels = input.labels;
             if result.pipe.passthrough {
                 value.file_input.clone_from(&input.file_input);
             }
@@ -55,7 +56,8 @@ impl Walker<'_> {
         let mut value = Value {
             source: Some(url.to_owned()),
             possible: ctx.conditional,
-            ..Value::unknown("runtime")
+            labels: Labels::remote(),
+            ..Value::derived("runtime")
         };
         let inputs = self
             .plan

@@ -3,7 +3,7 @@
 mod filter;
 pub(crate) mod printf;
 mod recovery;
-use super::detectors;
+use super::{detectors, flow_policy::Labels};
 use serde::Serialize;
 use std::collections::BTreeMap;
 
@@ -24,6 +24,10 @@ pub enum ValueKind {
 // the graph. Nodes are in topological order. IDs are local to one review.
 #[derive(Clone, Debug, Serialize)]
 pub struct Record {
+    // Resource labels stay local to this review. The report exposes only
+    // redacted policy witnesses, never the underlying value or private path.
+    #[serde(skip)]
+    labels: Labels,
     pub id: usize,
     pub operation: &'static str,
     pub inputs: Vec<usize>,
@@ -46,24 +50,39 @@ impl Provenance {
         &mut self,
         operation: &'static str,
         kind: ValueKind,
-        value: &Value,
+        value: &mut Value,
         inputs: impl IntoIterator<Item = usize>,
     ) -> Option<usize> {
+        // Bound stored edges, but keep every known label even when an
+        // input appears beyond that budget. Missing evidence stays unknown.
+        let id = self.records.len();
+        let mut parents = Vec::new();
+        let mut possible = value.possible;
+        for input in inputs {
+            let Some(record) = self.records.get(input) else {
+                self.incomplete = true;
+                value.labels.join(&Labels::unknown());
+                continue;
+            };
+            value.labels.join(&record.labels);
+            possible |= record.possible;
+            if parents.len() < INPUT_LIMIT {
+                parents.push(input);
+            } else {
+                self.incomplete = true;
+                value.labels.join(&Labels::unknown());
+            }
+        }
         if self.records.len() >= RECORD_LIMIT {
             self.incomplete = true;
+            value.labels.join(&Labels::unknown());
             return None;
         }
-        let mut inputs: Vec<_> = inputs.into_iter().take(INPUT_LIMIT + 1).collect();
-        if inputs.len() > INPUT_LIMIT {
-            self.incomplete = true;
-            inputs.truncate(INPUT_LIMIT);
-        }
-        let id = self.records.len();
-        let possible = value.possible || inputs.iter().any(|&i| self.records[i].possible);
         self.records.push(Record {
+            labels: value.labels,
             id,
             operation,
-            inputs,
+            inputs: parents,
             kind,
             unresolved: value.symbolic && value.binary.is_none(),
             possible,
@@ -110,6 +129,7 @@ impl Provenance {
 
 #[derive(Default, Clone, PartialEq)]
 pub struct Value {
+    pub labels: Labels,
     // Binary intermediates may flow through pipes and simulated files only.
     // They are never passed to the parser or serialized in the graph.
     pub binary: Option<std::sync::Arc<[u8]>>,
@@ -148,7 +168,7 @@ impl Value {
         };
         Self {
             binary: Some(bytes.into()),
-            ..Self::unknown("binary output")
+            ..Self::derived("binary output")
         }
     }
 
@@ -161,6 +181,14 @@ impl Value {
         value
     }
     pub fn unknown(name: &str) -> Self {
+        Self {
+            labels: Labels::unknown(),
+            ..Self::derived(name)
+        }
+    }
+    // A transformation can have unavailable bytes and still have fully
+    // modeled inputs. Its caller supplies their labels independently.
+    pub fn derived(name: &str) -> Self {
         Self {
             symbolic: true,
             ..Self::literal(format!("⟦{name}⟧"))
@@ -184,11 +212,13 @@ impl Value {
                 .truncate(self.text.floor_char_boundary(VALUE_LIMIT - 32));
             self.text.push_str("⟦truncated⟧");
             self.truncated = true;
+            self.labels.join(&Labels::unknown());
             self.symbolic = true;
             self.digest = None;
         }
     }
     pub fn inherit(&mut self, other: &Self) {
+        self.labels.join(&other.labels);
         self.trace.merge(other.trace);
         self.sensitive |= other.sensitive;
         self.from_write |= other.from_write;
@@ -206,8 +236,11 @@ impl Value {
     pub fn append(&mut self, mut other: Self, graph: &mut Provenance) {
         graph.observe(&mut other);
         if self.text.is_empty() {
+            other.labels.join(&self.labels);
             *self = other;
-        } else if !other.text.is_empty() {
+        } else if other.text.is_empty() {
+            self.labels.join(&other.labels);
+        } else {
             graph.observe(self);
             // Count splits inside a name, not a path separator or a list of flags.
             let joins = if other.text.contains('/') || self.text.ends_with('/') {
@@ -255,8 +288,13 @@ impl Value {
         if !other.is_some_and(|v| self.digest == v.digest) {
             self.digest = None;
         }
+        if other.is_none_or(|v| v.labels != self.labels) {
+            self.labels.mark_possible();
+        }
         if let Some(other) = other {
             self.inherit(other);
+        } else {
+            self.labels.join(&Labels::unknown());
         }
         self.possible = true;
         graph.transform(
@@ -300,5 +338,94 @@ impl Files {
                 merged
             });
         }
+    }
+}
+
+#[cfg(test)]
+mod flow_tests {
+    use super::*;
+
+    fn private() -> Value {
+        Value {
+            labels: Labels::from_path("$HOME/.ssh/synthetic-key", None),
+            ..Value::derived("file")
+        }
+    }
+
+    #[test]
+    fn transforms_keep_private_and_remote_labels_without_recording_payloads() {
+        let mut graph = Provenance::default();
+        let mut source = private();
+        let mut remote = Value {
+            labels: Labels::remote(),
+            ..Value::derived("download")
+        };
+        graph.step(&mut source, "read_file");
+        graph.step(&mut remote, "download");
+        let mut combined = Value::literal("synthetic-private-data");
+        graph.transform(
+            &mut combined,
+            "filter",
+            source.origin.into_iter().chain(remote.origin),
+        );
+        graph.step(&mut combined, "substitution");
+        graph.step(&mut combined, "assignment");
+        assert!(combined.labels.has_secrets());
+        assert!(combined.labels.is_remote());
+        assert!(!combined.labels.is_unknown());
+        assert_eq!(
+            graph.records[combined.origin.unwrap()].labels,
+            combined.labels
+        );
+        let wire = serde_json::to_string(&graph).unwrap();
+        for hidden in ["labels", "synthetic-private-data", "synthetic-key"] {
+            assert!(!wire.contains(hidden));
+        }
+    }
+
+    #[test]
+    fn appends_and_branch_merges_preserve_secrets_until_replacement() {
+        let mut graph = Provenance::default();
+        let mut files = Files::default();
+        let mut secret = private();
+        secret.text.clear();
+        secret.append(Value::literal("public"), &mut graph);
+        assert!(secret.labels.has_secrets());
+        files.restore("stage", Some(secret));
+        files.join(&Files::default(), &mut graph);
+        let merged = files.get("stage").unwrap();
+        assert!(merged.labels.has_secrets());
+        assert!(merged.labels.is_unknown());
+        let mut possible = Labels::unknown();
+        possible.join(&private().labels);
+        possible.mark_possible();
+        assert_eq!(merged.labels, possible);
+        files.restore("stage", Some(Value::literal("replacement")));
+        assert_eq!(files.get("stage").unwrap().labels, Labels::default());
+    }
+
+    #[test]
+    fn incomplete_graph_edges_do_not_erase_known_secrecy() {
+        let mut graph = Provenance::default();
+        let mut public = Value::literal("public");
+        let mut secret = private();
+        graph.observe(&mut public);
+        graph.observe(&mut secret);
+        let mut output = Value::derived("runtime");
+        let inputs = std::iter::repeat_n(public.origin.unwrap(), INPUT_LIMIT)
+            .chain(secret.origin)
+            .chain([usize::MAX]);
+        graph.transform(&mut output, "filter", inputs);
+        assert!(graph.incomplete);
+        assert_eq!(graph.records.last().unwrap().inputs.len(), INPUT_LIMIT);
+        assert!(output.labels.has_secrets());
+        assert!(output.labels.is_unknown());
+
+        graph.records.resize(RECORD_LIMIT, graph.records[0].clone());
+        let mut overflow = Value::derived("runtime");
+        graph.transform(&mut overflow, "filter", secret.origin);
+        assert!(overflow.origin.is_none());
+        assert!(overflow.labels.has_secrets());
+        assert!(overflow.labels.is_unknown());
     }
 }

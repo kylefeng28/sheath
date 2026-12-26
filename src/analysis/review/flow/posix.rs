@@ -78,7 +78,7 @@ impl Walker<'_> {
         ctx: Context,
     ) -> Output {
         let mut origins = Vec::new();
-        let mut value = Value::unknown("runtime");
+        let mut value = Value::derived("runtime");
         let mut files = Vec::new();
         let mut stdin = false;
         for effect in &result.effects {
@@ -310,11 +310,20 @@ impl Walker<'_> {
             Op::Runtime if uncertain => warn("options require review"),
             Op::Filter { .. } => return Some(self.filter(result, input)),
             Op::Digest(file) => {
+                // Hashing transforms private data without releasing it.
+                let path = self.scope.path(file);
+                let source = self.read_file(&path);
                 self.invalidate_files(result, false);
-                return Some(Output::data(Value {
-                    digest: Some(self.scope.path(file)),
-                    ..Value::unknown("runtime")
-                }));
+                let mut digest = Value {
+                    digest: Some(path),
+                    labels: source.labels,
+                    ..Value::derived("runtime")
+                };
+                self.plan
+                    .provenance
+                    .transform(&mut digest, "digest", source.origin);
+                self.plan.link_values(digest.origin.as_slice());
+                return Some(Output::data(digest));
             }
             Op::Download {
                 url,

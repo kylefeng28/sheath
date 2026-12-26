@@ -10,6 +10,7 @@ impl Walker<'_> {
         values: &[Value],
         text: &str,
         ctx: Context,
+        input: &Value,
     ) -> Output {
         match utility {
             Utility::Test { start, end } => {
@@ -29,10 +30,24 @@ impl Walker<'_> {
                 return Output::data(Value::literal(if dir.is_empty() { "/" } else { dir }));
             }
             Utility::ReadInput => {
-                for var in values.iter().filter(|v| !v.text.starts_with('-')) {
-                    self.scope
-                        .vars
-                        .insert(var.text.clone(), Value::reference(&var.text));
+                let mut names = values
+                    .iter()
+                    .map(|v| v.text.as_str())
+                    .filter(|name| !name.starts_with('-'))
+                    .peekable();
+                let implicit = names.peek().is_none().then_some("REPLY");
+                for name in names.chain(implicit) {
+                    let mut value = Value::reference(name);
+                    if input.origin.is_some() {
+                        value.labels = input.labels;
+                    } else {
+                        value.labels.join(&input.labels);
+                    }
+                    value.sensitive = input.sensitive;
+                    self.plan
+                        .provenance
+                        .transform(&mut value, "read", input.origin);
+                    self.scope.vars.insert(name.to_owned(), value);
                 }
                 return Output::default();
             }
@@ -58,6 +73,14 @@ impl Walker<'_> {
     }
 
     pub(super) fn test(&mut self, args: &[Value], ctx: Context) -> Output {
+        let mut output = self.compare(args, ctx);
+        for arg in args {
+            output.value.labels.join(&arg.labels);
+        }
+        output
+    }
+
+    fn compare(&mut self, args: &[Value], ctx: Context) -> Output {
         match args {
             [flag, v]
                 if (v.known() || v.text.starts_with(['/', '$']))
