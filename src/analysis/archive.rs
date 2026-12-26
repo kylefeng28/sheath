@@ -29,6 +29,7 @@ impl<'a> Analysis<'a> {
         let mut directory = None;
         let mut operation = None;
         let mut stdout = false;
+        let mut no_same_owner = false;
         let mut operands = Vec::new();
         let mut args = call.args.iter().copied().enumerate();
         while let Some((i, word)) = args.next() {
@@ -38,6 +39,10 @@ impl<'a> Analysis<'a> {
             }
             let mut flags = match word {
                 "--extract" | "--get" => "x",
+                "--no-same-owner" if call.known(i) => {
+                    no_same_owner = true;
+                    continue;
+                }
                 "--create" => "c",
                 "--list" => "t",
                 "--to-stdout" => "O",
@@ -113,6 +118,9 @@ impl<'a> Analysis<'a> {
                 }
             }
         }
+        if no_same_owner && operation != Some('x') {
+            self.unsure(Reason::Unsupported);
+        }
         let file = file.unwrap_or("-");
         let dir = directory.unwrap_or(".");
         let op = match operation {
@@ -153,4 +161,22 @@ impl<'a> Analysis<'a> {
         };
         self.op = Op::Archive(op);
     }
+}
+
+#[test]
+fn extraction_without_owner_preservation_keeps_file_and_destination() {
+    use crate::{analysis::analyze, policy::Policy};
+    let decode = |args| analyze(Policy::installer_rules(), Call::concrete("tar", args));
+    let result = decode(&["--no-same-owner", "-xf", "file.tar", "-C", "output"]);
+    assert!(result.uncertainty.is_empty());
+    assert_eq!(
+        result.op,
+        Op::Archive(Archive::Extract {
+            file: "file.tar",
+            dir: "output"
+        })
+    );
+    assert!(result.has(Cap::WriteFile) && result.has(Cap::ReadFile));
+    let unsafe_mode = decode(&["--no-same-owner", "-xf", "-", "--to-command=helper"]);
+    assert!(unsafe_mode.has(Cap::RunCommand) && !unsafe_mode.uncertainty.is_empty());
 }

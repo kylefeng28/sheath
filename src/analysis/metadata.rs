@@ -4,7 +4,11 @@ use super::{Analysis, Call, Cap, Op, Reason, Target};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Metadata<'a> {
-    Permissions { executable: bool },
+    Permissions {
+        executable: bool,
+        conditional: bool,
+        recursive: bool,
+    },
     Ownership,
     Inspect,
     Clear,
@@ -15,8 +19,26 @@ pub enum Metadata<'a> {
 impl Metadata<'_> {
     pub(super) fn label(self) -> &'static str {
         match self {
-            Self::Permissions { executable: true } => "change permissions (chmod +x)",
-            Self::Permissions { executable: false } => "change permissions",
+            Self::Permissions {
+                executable: true,
+                recursive: true,
+                ..
+            } => "change permissions recursively (chmod +x)",
+            Self::Permissions {
+                executable: true, ..
+            } => "change permissions (chmod +x)",
+            Self::Permissions {
+                conditional: true,
+                recursive: true,
+                ..
+            } => "change permissions recursively (conditional execute)",
+            Self::Permissions {
+                conditional: true, ..
+            } => "change permissions (conditional execute)",
+            Self::Permissions {
+                recursive: true, ..
+            } => "change permissions recursively",
+            Self::Permissions { .. } => "change permissions",
             Self::Ownership => "change ownership",
             Self::Inspect => "inspect extended attributes",
             Self::Clear => "clear extended attributes (including quarantine)",
@@ -38,7 +60,7 @@ fn executable(mode: &str) -> Option<bool> {
     for part in mode.split(',') {
         let i = part.find(['-', '+', '='])?;
         if !part[..i].chars().all(|c| "ugoa".contains(c))
-            || !part[i + 1..].chars().all(|c| "rwxst".contains(c))
+            || !part[i + 1..].chars().all(|c| "rwxXst".contains(c))
         {
             return None;
         }
@@ -52,6 +74,7 @@ impl<'a> Analysis<'a> {
         let tool = call.tool;
         let mut args = call.args.iter().copied().peekable();
         let mut directory = false;
+        let mut recursive = false;
         let mut symbolic = false;
         let mut force = false;
         let mut mode = "755";
@@ -78,7 +101,9 @@ impl<'a> Analysis<'a> {
                 }
                 ("ln" | "install", "--target-directory") => target = args.next(),
                 ("install", "--mode") => mode = args.next().unwrap_or(""),
-                (_, "--recursive") if matches!(tool, "chown" | "chmod" | "chgrp") => {}
+                (_, "--recursive") if matches!(tool, "chown" | "chmod" | "chgrp") => {
+                    recursive = true
+                }
                 (_, s) if s.starts_with("--") => self.unsure(Reason::Unsupported),
                 _ => {
                     let mut flags = arg[1..].chars();
@@ -110,9 +135,10 @@ impl<'a> Analysis<'a> {
                                 }
                             }
                             ("xattr", 'r' | 'l' | 's' | 'v' | 'x') => {}
+                            ("chown" | "chmod" | "chgrp", 'R') => recursive = true,
                             (
                                 "chown" | "chmod" | "chgrp",
-                                'R' | 'H' | 'P' | 'L' | 'v' | 'f' | 'h' | 'c',
+                                'H' | 'P' | 'L' | 'v' | 'f' | 'h' | 'c',
                             ) => {}
                             _ => self.unsure(Reason::Unsupported),
                         }
@@ -134,7 +160,7 @@ impl<'a> Analysis<'a> {
         }
         if matches!(tool, "install" | "ln") {
             let exec = executable(mode);
-            if exec.is_none() {
+            if exec.is_none() || mode.contains('X') {
                 self.unsure(Reason::Unsupported);
             }
             if directory {
@@ -201,6 +227,8 @@ impl<'a> Analysis<'a> {
                 }
                 Metadata::Permissions {
                     executable: exec == Some(true),
+                    conditional: exec.is_some() && mode.contains('X'),
+                    recursive,
                 }
             }),
             _ => words.next().map(|_| Metadata::Ownership),
@@ -222,4 +250,19 @@ impl<'a> Analysis<'a> {
             self.effect(cap, Target::Path(file));
         }
     }
+}
+
+#[test]
+fn recursive_conditional_execute_is_not_unconditional_chmod_plus_x() {
+    use crate::{analysis::analyze, policy::Policy};
+    let decode = |args| analyze(Policy::installer_rules(), Call::concrete("chmod", args));
+    let result = decode(&["-R", "a+rX", "tree"]);
+    assert!(result.has(Cap::ModifyMeta) && result.uncertainty.is_empty());
+    assert_eq!(
+        result.label(),
+        Some("change permissions recursively (conditional execute)")
+    );
+    assert!(!result.op.makes_executable());
+    assert!(decode(&["-R", "a+rx", "tree"]).op.makes_executable());
+    assert!(!decode(&["a+rY", "tree"]).uncertainty.is_empty());
 }

@@ -91,7 +91,7 @@ impl<'a> Analysis<'a> {
 
     fn open_files(&mut self, call: Call<'a, '_>) {
         self.op = Op::Utility(Utility::OpenFiles);
-        let mut words = call.args.iter().enumerate();
+        let mut words = call.args.iter().enumerate().peekable();
         let mut options = true;
         while let Some((i, &word)) = words.next() {
             if options && call.known(i) {
@@ -100,6 +100,18 @@ impl<'a> Analysis<'a> {
                         options = false;
                         continue;
                     }
+                    // -F has an optional selector. Never consume a following
+                    // directory flag or arbitrary pathname as a field list.
+                    "-F" => {
+                        if words
+                            .next_if(|(index, selector)| call.known(*index) && **selector == "n")
+                            .is_none()
+                        {
+                            self.unsure(Reason::Unsupported);
+                        }
+                        continue;
+                    }
+                    "-Fn" => continue,
                     "+D" | "+d" | "-p" | "-u" | "-c" => {
                         let Some((_, &arg)) = words.next() else {
                             self.unsure(Reason::Ambiguous);
@@ -223,4 +235,23 @@ impl<'a> Analysis<'a> {
             _ => self.unsure(Reason::Unsupported),
         }
     }
+}
+
+#[test]
+fn lsof_name_field_is_not_a_path() {
+    use crate::{analysis::analyze, policy::Policy};
+    let decode = |args| analyze(Policy::installer_rules(), Call::concrete("lsof", args));
+    for args in [
+        &["-nP", "-F", "n", "+D", "tree"][..],
+        &["-Fn", "+D", "tree"],
+    ] {
+        let result = decode(args);
+        assert!(result.uncertainty.is_empty());
+        assert_eq!(
+            result.effects,
+            [Effect::new(Cap::ReadDir, Target::Path("tree"))]
+        );
+    }
+    let incomplete = decode(&["-F", "+D", "tree"]);
+    assert!(incomplete.has(Cap::ReadDir) && !incomplete.uncertainty.is_empty());
 }
