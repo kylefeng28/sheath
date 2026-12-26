@@ -2,6 +2,7 @@
 mod reconcile;
 use super::{
     Analysis, Cap, Certainty, FindingKind, Findings, Op, Reason, Severity, Target,
+    detectors::{ExecutionObservation, ExecutionOrigin},
     value::Provenance,
 };
 pub use reconcile::reconcile;
@@ -41,17 +42,11 @@ pub struct Identity {
     pub confidence: &'static str,
 }
 
-#[derive(Clone, Debug)]
-pub(crate) struct ExecutedFile {
-    pub path: String,
-    pub written: bool,
-}
-
 #[derive(Default, Clone, Debug, Serialize)]
 pub struct Operation {
     // Snapshot the file's origin at execution, before subsequent writes or deletes.
     #[serde(skip)]
-    pub(crate) executions: Vec<ExecutedFile>,
+    pub(crate) executions: Vec<ExecutionObservation>,
     #[serde(skip)]
     pub(crate) scratch_target: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -177,9 +172,22 @@ impl Operation {
         }
     }
 
+    pub(crate) fn extend_executions(&mut self, mut observations: Vec<ExecutionObservation>) {
+        if self.tool == "[redacted]" {
+            Self::hide_execution_paths(&mut observations);
+        }
+        self.executions.extend(observations);
+    }
+
+    fn hide_execution_paths(observations: &mut [ExecutionObservation]) {
+        for observation in observations {
+            observation.path = None;
+        }
+    }
+
     pub fn redact(&mut self) {
         self.tool = "[redacted]".into();
-        self.executions.clear();
+        Self::hide_execution_paths(&mut self.executions);
         self.host = None;
         self.identity = None;
         for effect in &mut self.effects {
@@ -207,10 +215,13 @@ impl Operation {
         if let Some(host) = &self.host {
             *inventory.requests.entry(host.clone()).or_default() += 1;
         }
-        for file in &self.executions {
-            inventory.executes.insert(file.path.clone());
-            if file.written {
-                inventory.write_then_execute.insert(file.path.clone());
+        for observation in &self.executions {
+            let Some(path) = &observation.path else {
+                continue;
+            };
+            inventory.executes.insert(path.clone());
+            if observation.origin == ExecutionOrigin::PreviouslyWritten {
+                inventory.write_then_execute.insert(path.clone());
             }
         }
         for effect in &self.effects {

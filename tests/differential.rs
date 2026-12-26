@@ -496,6 +496,57 @@ fn executed_paths_survive_wrappers_and_exact_file_streams() {
 }
 
 #[test]
+fn execution_observations_keep_findings_and_inventory_in_sync() {
+    let fixture = Fixture::new();
+    for (source, expected, paths, starred) in [
+        (
+            r#"bash -c "$payload""#,
+            Some("runtime_execution"),
+            json!([]),
+            json!([]),
+        ),
+        (
+            r#"sh -c "$(cat demo)""#,
+            Some("runtime_execution"),
+            json!(["$PWD/demo"]),
+            json!([]),
+        ),
+        (
+            r#"echo hello >demo; sh -c "$(cat demo)""#,
+            Some("written_execution"),
+            json!(["$PWD/demo"]),
+            json!(["$PWD/demo"]),
+        ),
+        (
+            "sh demo; echo hello >demo",
+            None,
+            json!(["$PWD/demo"]),
+            json!([]),
+        ),
+        ("chmod +x demo", None, json!([]), json!([])),
+    ] {
+        for report in fixture.pair(source) {
+            let findings: Vec<_> = report["findings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(|f| f["kind"].as_str())
+                .filter(|k| matches!(*k, "runtime_execution" | "written_execution"))
+                .collect();
+            assert_eq!(findings, expected.as_slice(), "{source}");
+            assert_eq!(report["inventory"]["executes"], paths, "{source}");
+            assert_eq!(
+                report["inventory"]["write_then_execute"], starred,
+                "{source}"
+            );
+            for op in report["operations"].as_array().unwrap() {
+                assert!(op.get("executions").is_none(), "{source}");
+            }
+        }
+    }
+}
+
+#[test]
 fn exec_keeps_a_runtime_path_when_the_child_cannot_be_decoded() {
     let fixture = Fixture::new();
     let source = r#"
@@ -514,6 +565,13 @@ fn exec_keeps_a_runtime_path_when_the_child_cannot_be_decoded() {
         assert_eq!(inv["write_then_execute"], json!([]));
     }
     for report in fixture.pair(source) {
+        assert!(
+            report["findings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|f| f["kind"] == "written_execution" && f["severity"] == "critical")
+        );
         let inv = &report["inventory"];
         assert_eq!(inv["executables"], json!([path]));
         assert_eq!(inv["executes"], json!([path]));

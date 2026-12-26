@@ -24,12 +24,12 @@ impl Operation {
                 self.findings.push(kind);
             }
         }
+        self.extend_executions(flow.executions);
         if self.tool == "[redacted]" {
             return;
         }
         self.severity = self.severity.max(flow.severity);
         self.executable |= flow.executable;
-        self.executions.extend(flow.executions);
         self.host = self.host.take().or(flow.host);
         self.label = self.label.take().or(flow.label);
         for effect in flow.effects {
@@ -115,6 +115,38 @@ mod tests {
             ..Default::default()
         }
     }
+    #[test]
+    fn reconciliation_keeps_execution_origin_when_the_path_is_private() {
+        use crate::analysis::{
+            detectors::{ExecutionObservation, ExecutionOrigin},
+            value::Value,
+        };
+        let mut flow = at(1);
+        let mut write = Value::literal("fixture");
+        write.origin = Some(7);
+        write.possible = true;
+        flow.executions.push(ExecutionObservation::file(
+            Some("private-path".into()),
+            &Value::unknown("version"),
+            Some(&write),
+        ));
+        let mut stage = at(1);
+        stage.redact();
+        stage.merge_flow(flow);
+        let observation = &stage.executions[0];
+        assert_eq!(observation.origin, ExecutionOrigin::PreviouslyWritten);
+        assert!(observation.runtime_dependent && observation.possible);
+        assert!(!observation.conditional);
+        assert_eq!(observation.provenance, Some(7));
+        assert!(observation.path.is_none());
+        assert!(observation.finding().is_some());
+        assert!(
+            !serde_json::to_string(&stage)
+                .unwrap()
+                .contains("private-path")
+        );
+    }
+
     #[test]
     fn missing_stage_never_shifts_provenance() {
         let mut graph = Provenance::default();

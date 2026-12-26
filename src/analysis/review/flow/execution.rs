@@ -2,79 +2,38 @@
 //! open a named file or interpret a reconstructed value as shell syntax.
 use super::{Context, Value, Walker};
 use crate::analysis::{
-    Analysis, Op, Script, Severity,
-    detectors::{self, Execution},
-    report::ExecutedFile,
+    Analysis, Op, Script,
+    detectors::{self, ExecutionObservation},
 };
 
-struct Hit {
-    kind: Execution,
-    origin: Option<usize>,
-    possible: bool,
-    children: Vec<usize>,
-}
-
-impl Hit {
-    fn new(kind: Execution, value: &Value) -> Self {
-        Self {
-            kind,
-            origin: value.origin,
-            possible: value.possible,
-            children: Vec::new(),
-        }
-    }
-}
-
-fn record_stream(value: &Value, files: &mut Vec<ExecutedFile>) {
-    if let Some(path) = &value.file_input
-        && path != "/dev/null"
-    {
-        files.push(ExecutedFile {
-            path: path.clone(),
-            written: value.from_write,
-        });
-    }
-}
-
 impl Walker<'_> {
-    fn executed_path(
-        &self,
-        name: &str,
-        files: &mut Vec<ExecutedFile>,
-        visible: bool,
-    ) -> Option<Hit> {
+    fn executed_path(&self, operand: &Value, visible: bool) -> ExecutionObservation {
+        let name = &operand.text;
         let path = self.scope.path(name);
         let prior = self.files.get(&path);
-        if visible
+        let visible = visible
+            && !operand.sensitive
             && !name.is_empty()
             && name != "-"
             && path != "/dev/null"
             && !name.contains("{}")
-            && (prior.is_some() || !name.starts_with('⟦') || name.contains('/'))
-        {
-            files.push(ExecutedFile {
-                path,
-                written: prior.is_some(),
-            });
-        }
-        prior.map(|v| Hit::new(Execution::Written, v))
+            && (prior.is_some() || !name.starts_with('⟦') || name.contains('/'));
+        ExecutionObservation::file(visible.then_some(path), operand, prior)
     }
 
     fn execution_input(
         &self,
-        tool: &str,
+        tool: &Value,
         args: &[Value],
         input: &Value,
         result: Option<&Analysis<'_>>,
-        files: &mut Vec<ExecutedFile>,
-    ) -> Option<Hit> {
+        observations: &mut Vec<ExecutionObservation>,
+    ) {
         // A bare command is searched in PATH, not necessarily in the cwd.
-        let mut hit = if tool.contains('/') {
-            self.executed_path(tool, files, true)
-        } else {
-            None
-        };
-        let (kind, index) = detectors::code_input(tool, args);
+        if tool.text.contains('/') {
+            observations.push(self.executed_path(tool, true));
+        }
+        let (kind, index) = detectors::code_input(&tool.text, args);
         if let Some(i) = index
             && let Some(code) = args.get(i)
         {
@@ -82,21 +41,14 @@ impl Walker<'_> {
                 Script::File | Script::Source => {
                     // A symbolic exec target has no decoded child to record it.
                     // Preserve explicit paths, but never guess a PATH lookup.
-                    let visible = !code.sensitive
-                        && match result {
-                            Some(r) if r.op == Op::Execute => {
-                                r.children.is_empty() && code.text.contains('/')
-                            }
-                            _ => true,
-                        };
-                    let file = self.executed_path(&code.text, files, visible);
-                    hit = hit.or(file);
-                    if (code.reference || code.substituted)
-                        && !code.text.contains('/')
-                        && let Some(kind) = Execution::code(code)
-                    {
-                        hit.get_or_insert_with(|| Hit::new(kind, code));
-                    }
+                    let visible = match result {
+                        Some(r) if r.op == Op::Execute => {
+                            r.children.is_empty() && code.text.contains('/')
+                        }
+                        _ => true,
+                    };
+                    observations.push(self.executed_path(code, visible));
+                    observations.extend(ExecutionObservation::computed_name(code));
                 }
                 Script::Inline | Script::Eval => {
                     let end = if kind == Script::Eval {
@@ -104,23 +56,20 @@ impl Walker<'_> {
                     } else {
                         i + 1
                     };
-                    for value in &args[i..end] {
-                        record_stream(value, files);
-                        if let Some(kind) = Execution::code(value) {
-                            hit.get_or_insert_with(|| Hit::new(kind, value));
-                        }
-                    }
+                    observations.extend(
+                        args[i..end]
+                            .iter()
+                            .map(|v| ExecutionObservation::stream(v, true)),
+                    );
                 }
                 _ => {}
             }
         }
         if kind == Script::Stdin {
-            record_stream(input, files);
-            if input.from_write {
-                hit.get_or_insert_with(|| Hit::new(Execution::Written, input));
-            }
+            // The pipeline detector handles unknown stdin independently.
+            observations.push(ExecutionObservation::stream(input, false));
         }
-        let Some(result) = result else { return hit };
+        let Some(result) = result else { return };
         for (index, child) in result.children.iter().enumerate() {
             // The inline decoder creates a new literal argv. Wrapper children
             // instead retain the caller's original provenance by operand index.
@@ -136,14 +85,18 @@ impl Walker<'_> {
                 args.get(child.args_start..child.args_start + child.args.len())
                     .unwrap_or_default()
             };
-            if let Some(mut nested) =
-                self.execution_input(child.tool, values, input, Some(&child.result), files)
-            {
+            let start = observations.len();
+            self.execution_input(
+                &Value::literal(child.tool),
+                values,
+                input,
+                Some(&child.result),
+                observations,
+            );
+            for nested in &mut observations[start..] {
                 nested.children.push(index);
-                hit.get_or_insert(nested);
             }
         }
-        hit
     }
 
     pub(super) fn check_execution(
@@ -155,53 +108,53 @@ impl Walker<'_> {
         text: &str,
         ctx: Context,
     ) -> bool {
-        let mut files = Vec::new();
-        record_stream(tool, &mut files);
-        let hit = self
-            .execution_input(&tool.text, args, input, result, &mut files)
-            .or_else(|| {
-                // A substitution in command position consumes its result as code.
-                // Interpolating a version into an otherwise literal path does not.
-                if tool.from_write
-                    || (tool.substituted || tool.reference) && !tool.text.contains(['/', ' '])
-                {
-                    Execution::code(tool).map(|kind| Hit::new(kind, tool))
-                } else {
-                    None
-                }
-            });
-        if let Some(op) = self.plan.operations.last_mut()
-            && op.tool != "[redacted]"
-        {
-            op.executions = files;
+        let mut observations = Vec::new();
+        self.execution_input(tool, args, input, result, &mut observations);
+        // Substitution in command position consumes its result as code.
+        // Interpolating a version into an otherwise literal path does not.
+        let runtime_code = (tool.substituted || tool.reference) && !tool.text.contains(['/', ' ']);
+        if tool.file_input.is_some() || tool.from_write || runtime_code {
+            observations.push(ExecutionObservation::stream(tool, runtime_code));
         }
-        let Some(hit) = hit else { return false };
-        let finding = hit.kind.finding();
-        if let Some(op) = self.plan.operations.last_mut() {
-            op.findings.push(finding.kind);
-            let mut parent = op;
-            for index in hit.children.into_iter().rev() {
-                let Some(child) = parent.children.get_mut(index) else {
-                    break;
-                };
-                child.findings.push(finding.kind);
-                child.provenance.extend(hit.origin);
-                parent = child;
-            }
+
+        let Some(op) = self.plan.operations.last_mut() else {
+            return false;
+        };
+        for observation in &mut observations {
+            observation.conditional = ctx.conditional;
+            observation.children.reverse();
         }
-        self.plan.link_values(hit.origin.as_slice());
+        op.extend_executions(observations);
+        // Keep the existing single action per command. Retain every observation
+        // for inventory, including ordinary invocations without a finding.
+        let Some((observation, (finding, label))) = op
+            .executions
+            .iter()
+            .find_map(|o| o.finding().map(|finding| (o, finding)))
+        else {
+            return false;
+        };
+        let provenance = observation.provenance;
+        let conditional = observation.conditional || observation.possible;
+        op.findings.push(finding.kind);
+        let mut children = &mut op.children;
+        for &index in &observation.children {
+            let Some(child) = children.get_mut(index) else {
+                break;
+            };
+            child.findings.push(finding.kind);
+            child.provenance.extend(provenance);
+            children = &mut child.children;
+        }
+        self.plan.link_values(provenance.as_slice());
+        let severity = finding.severity;
         self.plan.findings.add(finding);
         let text = if result.is_some_and(|r| r.op == Op::Execute) {
             text.strip_prefix("exec ").unwrap_or(text)
         } else {
             text
         };
-        self.plan.action(
-            Severity::Critical,
-            hit.kind.label(),
-            text,
-            ctx.conditional || hit.possible,
-        );
+        self.plan.action(severity, label, text, conditional);
         true
     }
 }

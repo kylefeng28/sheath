@@ -1,6 +1,6 @@
 //! Pure detectors consume facts from either evaluator. No IO or policy decisions.
 mod execution;
-pub(crate) use execution::Execution;
+pub(crate) use execution::{ExecutionObservation, ExecutionOrigin};
 mod obfuscation;
 pub mod paths;
 pub mod transfer;
