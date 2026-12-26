@@ -76,15 +76,7 @@ struct Plan {
 impl Plan {
     fn link_values(&mut self, ids: &[usize]) {
         if let Some(op) = self.operations.last_mut() {
-            for id in ids {
-                if !op.provenance.contains(id) {
-                    if op.provenance.len() >= 32 {
-                        self.provenance.incomplete = true;
-                        break;
-                    }
-                    op.provenance.push(*id);
-                }
-            }
+            op.link_values(ids, &mut self.provenance);
         }
     }
 

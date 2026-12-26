@@ -354,3 +354,100 @@ fn indirect_writers_and_nested_shell_source_share_the_file_table() {
         }
     }
 }
+
+#[test]
+fn find_children_link_only_their_own_writes() {
+    for concrete in [false, true] {
+        for (prefix, written) in [
+            (
+                "echo first > ./a; echo second > ./b;",
+                vec!["$PWD/a", "$PWD/b"],
+            ),
+            ("echo second > ./b;", vec!["$PWD/b"]),
+        ] {
+            let source = format!(r"{prefix} find . -exec ./a {{}} \; -exec ./b {{}} \;");
+            let report = review(&source, concrete);
+            let ops = report["operations"].as_array().unwrap();
+            let parent = ops.last().unwrap();
+            let children = parent["children"].as_array().unwrap();
+            assert_eq!(children.len(), 2);
+            assert_eq!(parent["findings"], serde_json::json!(["written_execution"]));
+            assert_eq!(
+                report["inventory"]["executes"],
+                serde_json::json!(["$PWD/a", "$PWD/b"])
+            );
+            assert_eq!(
+                report["inventory"]["write_then_execute"],
+                serde_json::json!(written)
+            );
+            for (i, path) in ["$PWD/a", "$PWD/b"].iter().enumerate() {
+                let child = &children[i];
+                if let Some(writer) = written.iter().position(|p| p == path) {
+                    let id = ops[writer]["provenance"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .find(|id| {
+                            records(&report)[id.as_u64().unwrap() as usize]["operation"]
+                                == "write_file"
+                        })
+                        .unwrap();
+                    assert_eq!(child["provenance"], serde_json::json!([id]));
+                    assert_eq!(child["findings"], serde_json::json!(["written_execution"]));
+                    assert_eq!(child["severity"], "critical");
+                    assert!(parent["provenance"].as_array().unwrap().contains(id));
+                } else {
+                    assert_eq!(child["provenance"], serde_json::json!([]));
+                    assert_eq!(child["findings"], serde_json::json!([]));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn repeated_child_tools_keep_distinct_runtime_evidence() {
+    for concrete in [false, true] {
+        let report = review(
+            r#"find . -exec sh -c "$first" \; -exec sh -c "$second" \;"#,
+            concrete,
+        );
+        let parent = &report["operations"][0];
+        let children = parent["children"].as_array().unwrap();
+        assert_eq!(children.len(), 2, "{parent}");
+        for child in children {
+            assert_eq!(
+                child["findings"],
+                serde_json::json!(["runtime_execution"]),
+                "{parent}"
+            );
+            assert_eq!(child["provenance"].as_array().unwrap().len(), 1);
+        }
+        assert_ne!(children[0]["provenance"], children[1]["provenance"]);
+        assert_eq!(parent["findings"], serde_json::json!(["runtime_execution"]));
+    }
+}
+
+#[test]
+fn nested_children_preserve_different_execution_kinds() {
+    let source = r#"echo fixture > a; find . -exec env sh a \; -exec env sh -c "$payload" \;"#;
+    for concrete in [false, true] {
+        let report = review(source, concrete);
+        let parent = &report["operations"][1];
+        assert_eq!(
+            parent["findings"],
+            serde_json::json!(["written_execution", "runtime_execution"])
+        );
+        for (i, kind) in ["written_execution", "runtime_execution"]
+            .iter()
+            .enumerate()
+        {
+            let wrapper = &parent["children"][i];
+            let shell = &wrapper["children"][0];
+            assert_eq!(wrapper["findings"], serde_json::json!([kind]));
+            assert_eq!(shell["findings"], wrapper["findings"]);
+            assert_eq!(shell["provenance"], wrapper["provenance"]);
+            assert_eq!(lineage_from(&report, shell).contains(&"write_file"), i == 0);
+        }
+    }
+}
