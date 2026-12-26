@@ -4,6 +4,7 @@ impl<'a> Analysis<'a> {
     // Identify decoding without ever reading or transforming the payload.
     pub(super) fn codec(&mut self, call: Call<'a, '_>, rule: &'a Rule) {
         let mut decode = call.tool == "base64decode";
+        let mut plain_hex = false;
         let mut files = call.args;
         while let Some((&flag, rest)) = files.split_first() {
             if !flag.starts_with('-') || flag == "-" {
@@ -12,14 +13,23 @@ impl<'a> Analysis<'a> {
             files = rest;
             match (call.tool, flag) {
                 (_, "--") => break,
-                ("xxd", "-r" | "-rp" | "-pr" | "-revert")
+                ("xxd", "-rp" | "-pr") => {
+                    decode = true;
+                    plain_hex = true;
+                }
+                ("xxd", "-r" | "-revert")
                 | ("base64" | "base64decode", "-d" | "-D" | "--decode") => decode = true,
-                ("xxd", "-p" | "-plain") => {}
+                ("xxd", "-p" | "-plain") => plain_hex = true,
                 _ => self.unsure(Reason::Unsupported),
             }
         }
         if decode {
             self.op = Op::DecodeBytes;
+            // Without -p the input can contain addresses, padding and seeks.
+            // Keep the decoding intent, but never treat a dump as plain hex.
+            if call.tool == "xxd" && !plain_hex {
+                self.unsure(Reason::Unsupported);
+            }
         }
         if call.tool == "xxd" && files.len() >= 2 {
             self.effect(Cap::WriteFile, Target::Path(files[1]));
