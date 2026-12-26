@@ -105,8 +105,8 @@ impl Walker<'_> {
         }
     }
 
-    // Track binary data symbolically. Never open a source file, start a
-    // decoder or inflate an archive supplied by the script under review.
+    // Recover only exact streams already present in the review. Real files,
+    // subprocesses and archive members are never opened here.
     fn transform_bytes(
         &mut self,
         result: &Analysis<'_>,
@@ -116,7 +116,7 @@ impl Walker<'_> {
     ) -> Output {
         let mut origins = Vec::new();
         let mut value = Value::unknown("runtime");
-        let mut files = false;
+        let mut files = Vec::new();
         let mut stdin = false;
         for effect in &result.effects {
             if effect.cap != Cap::ReadFile {
@@ -124,18 +124,42 @@ impl Walker<'_> {
             }
             match effect.target {
                 Target::Path(path) => {
-                    files = true;
                     let file = self.read_file(&self.scope.path(path));
                     value.inherit(&file);
                     origins.extend(file.origin);
+                    files.push(file);
                 }
                 Target::Stdin => stdin = true,
                 _ => {}
             }
         }
-        if !files || stdin {
+        if files.is_empty() || stdin {
             value.inherit(input);
             origins.extend(input.origin);
+        }
+        let source = match files.as_slice() {
+            [] => Some(input),
+            [file] if !stdin => Some(file),
+            _ => None,
+        };
+        if matches!(
+            operation,
+            "base64_decode" | "hex_decode" | "gzip_decompress" | "zstd_decompress"
+        ) {
+            if let Some(source) = source
+                && result.uncertainty.is_empty()
+            {
+                match self.plan.provenance.recover(operation, source) {
+                    Ok(mut recovered) => {
+                        recovered.inherit(source);
+                        value = recovered;
+                    }
+                    Err(reason) => self.plan.warn(reason),
+                }
+            } else {
+                self.plan
+                    .warn("Analysis incomplete: ambiguous decoder input or options");
+            }
         }
         value.possible |= ctx.conditional || origins.len() > 1;
         value.trace.decoded |= matches!(
@@ -364,7 +388,7 @@ impl Walker<'_> {
                         .action(Medium, "decode data", text, ctx.conditional);
                 }
                 let operation = match name {
-                    "base64" => "base64_decode",
+                    "base64" | "base64decode" => "base64_decode",
                     "xxd" => "hex_decode",
                     _ => "decode",
                 };

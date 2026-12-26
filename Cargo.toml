@@ -6,9 +6,12 @@ default-run = "sheath"
 
 [dependencies]
 aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys"] }
+base64 = "0.23"
 brush-core = "0.6"
 brush-parser = { version = "0.5", features = ["serde"] }
 command-fds = "0.3.4"
+flate2 = "1"
+hex = "0.4"
 reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
 rustyline = { version = "19", default-features = false, features = ["with-dirs", "with-file-history", "custom-bindings"] }
 serde = { version = "1.0.228", features = ["derive"] }
@@ -18,3 +21,4 @@ similar = "2.7"
 tempfile = "3"
 tokio = { version = "1", features = ["macros", "rt"] }
 toml = "0.8"
+zstd = { version = "0.13", default-features = false }

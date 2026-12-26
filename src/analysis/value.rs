@@ -1,5 +1,6 @@
 //! Bounded, data-only value flow for both review modes. Text is presentation
 //! data; graph edges and the symbolic bit carry meaning independently.
+mod recovery;
 use super::detectors;
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -34,6 +35,8 @@ pub struct Record {
 pub struct Provenance {
     pub records: Vec<Record>,
     pub incomplete: bool,
+    #[serde(skip)]
+    recovery: recovery::Budget,
 }
 
 impl Provenance {
@@ -60,7 +63,7 @@ impl Provenance {
             operation,
             inputs,
             kind,
-            unresolved: value.symbolic,
+            unresolved: value.symbolic && value.binary.is_none(),
             possible,
         });
         Some(id)
@@ -94,6 +97,10 @@ impl Provenance {
 
     pub fn step(&mut self, value: &mut Value, operation: &'static str) {
         self.observe(value);
+        // Shell variables cannot preserve arbitrary bytes through substitution.
+        if matches!(operation, "substitution" | "assignment") {
+            value.binary = None;
+        }
         let input = value.origin;
         self.transform(value, operation, input);
     }
@@ -101,6 +108,12 @@ impl Provenance {
 
 #[derive(Default, Clone, PartialEq)]
 pub struct Value {
+    // Binary intermediates may flow through pipes and simulated files only.
+    // They are never passed to the parser or serialized in the graph.
+    pub binary: Option<std::sync::Arc<[u8]>>,
+    pub recovery_depth: u8,
+    pub expansion_limit: Option<usize>,
+    pub sensitive: bool,
     pub symbolic: bool,
     pub possible: bool,
     pub reference: bool,
@@ -151,6 +164,11 @@ impl Value {
     }
     pub fn inherit(&mut self, other: &Self) {
         self.trace.merge(other.trace);
+        self.sensitive |= other.sensitive;
+        self.recovery_depth = self.recovery_depth.max(other.recovery_depth);
+        if let Some(limit) = other.expansion_limit {
+            self.expansion_limit = Some(self.expansion_limit.unwrap_or(limit).min(limit));
+        }
         self.possible |= other.possible;
         self.truncated |= other.truncated;
         if self.source.is_none() || (!self.remote() && other.remote()) {
@@ -180,6 +198,7 @@ impl Value {
             self.inherit(&other);
             self.trace.joins = joins;
             self.symbolic |= other.symbolic;
+            self.binary = None;
             self.text.push_str(&other.text);
             self.digest = None;
             let origin = self.origin;
@@ -194,7 +213,10 @@ impl Value {
             return;
         }
         let origin = self.origin;
-        if !other.is_some_and(|v| v.text == self.text && v.symbolic == self.symbolic) {
+        if !other.is_some_and(|v| {
+            v.text == self.text && v.symbolic == self.symbolic && v.binary == self.binary
+        }) {
+            self.binary = None;
             self.text = Self::unknown(name).text;
             self.symbolic = true;
         }
