@@ -1,0 +1,2 @@
+*-install.sh -text whitespace=-trailing-space
+snapshots/**/*.txt text eol=lf

@@ -1,0 +1,57 @@
+{
+  "aws": {
+    "url": "https://awscli.amazonaws.com/v2/install.sh",
+    "sha256": "14491acef7619fb49e98f62d37c49a1cc86937d4053e5a96599c0bc04ac01b01",
+    "updated_utc": "2026-12-26T11:00:14+00:00"
+  },
+  "claude": {
+    "url": "https://claude.ai/install.sh",
+    "sha256": "2c5506d110560bf618bbe88f678f2c2a0047c86a9c6585fc84976120b1de0b44",
+    "updated_utc": "2026-12-26T11:00:15+00:00"
+  },
+  "codex": {
+    "url": "https://chatgpt.com/codex/install.sh",
+    "sha256": "a1b306ce2341477eb7d1394055936020e2e1e2889ef02381b2265b57b37b991d",
+    "updated_utc": "2026-12-26T11:00:13+00:00"
+  },
+  "herdr-app": {
+    "url": "https://releases.herdr.dev/app/install.sh",
+    "sha256": "b636d66cf54eb42e16e47fb2be419a9ff2ded0dc1ecc3db46fb2cc193dda92c2",
+    "updated_utc": "2026-12-26T11:00:14+00:00"
+  },
+  "hermes": {
+    "url": "https://hermes-agent.nousresearch.com/install.sh",
+    "sha256": "3ed57075cda8a8301b3f39347852db0dbaad6fdd9c2f3c92c8719fd7b93cb084",
+    "updated_utc": "2026-12-26T11:00:13+00:00"
+  },
+  "kiro-cli": {
+    "url": "https://cli.kiro.dev/install",
+    "sha256": "a8bce4c6b740deb61009e3ad10995ec3027a51e6345025f1a2e5048ffdbf4b84",
+    "updated_utc": "2026-12-26T11:00:13+00:00"
+  },
+  "mise": {
+    "url": "https://mise.run",
+    "sha256": "109589f6d90f6a9c33f2dd36bf84c12a85daddcb809cbf0b478b2a3eebe048ad",
+    "updated_utc": "2026-12-26T11:00:16+00:00"
+  },
+  "opencode": {
+    "url": "https://opencode.ai/v2/install",
+    "sha256": "46db1938207f40fa82c49e5c3ea55e774e3fc684eda4f0567a3e8b4ee036397b",
+    "updated_utc": "2026-12-26T11:00:14+00:00"
+  },
+  "pi-hole": {
+    "url": "https://install.pi-hole.net",
+    "sha256": "755d4fe51cdfa29352df9e172f950acbe4da1d0a497ed9f3ba6e72c4c4bc29ba",
+    "updated_utc": "2026-12-26T11:00:12+00:00"
+  },
+  "rustup": {
+    "url": "https://sh.rustup.rs",
+    "sha256": "ebecdaf415e016c8f33721c5f8fddcd6bfb50e35a571113ff581baa9de4283a1",
+    "updated_utc": "2026-12-26T11:00:15+00:00"
+  },
+  "uv": {
+    "url": "https://astral.sh/uv/install.sh",
+    "sha256": "1cf969be5fcc047c827961e3d01261692caa370a456a3c422cdb1e8baed247f3",
+    "updated_utc": "2026-12-26T11:00:12+00:00"
+  }
+}
