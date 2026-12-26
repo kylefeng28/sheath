@@ -195,32 +195,6 @@ async fn download(url: Url) -> Result<Vec<u8>, String> {
     Ok(data)
 }
 
-fn basename(s: &str) -> &str {
-    s.rsplit('/').next().unwrap_or(s)
-}
-
-fn curl_url(stage: &Stage) -> Option<&str> {
-    let mut url = None;
-    let mut args = stage.args.iter();
-    while let Some(arg) = args.next() {
-        if arg == "--proto" && args.next().map(String::as_str) == Some("=https") {
-            continue;
-        }
-        if arg.starts_with("https://") && url.is_none() {
-            url = Some(arg.as_str());
-        } else if !(matches!(
-            arg.as_str(),
-            "--silent" | "--show-error" | "--location" | "--fail" | "--tlsv1.2" | "--"
-        ) || arg
-            .strip_prefix('-')
-            .is_some_and(|flags| !flags.is_empty() && flags.chars().all(|c| "fsSL".contains(c))))
-        {
-            return None;
-        }
-    }
-    url
-}
-
 enum Source<'a> {
     Named(&'a str),
     Clipboard,
@@ -285,8 +259,7 @@ pub fn intercept(stages: &[Stage]) -> Option<Result<Request<'_>, String>> {
     if let [source, _] = stages
         && !redirected
         && source.sensitive.is_empty()
-        && basename(&source.name) == "curl"
-        && let Some(url) = curl_url(source)
+        && let Some(url) = source.review_url.and_then(|index| source.args.get(index))
     {
         return Some(Ok(Request {
             source: Source::Named(url),

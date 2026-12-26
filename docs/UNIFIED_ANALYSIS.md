@@ -50,6 +50,18 @@ Both review commands render the same ordered actions. Sheath adds its concrete p
 
 [Printf evaluation](../src/analysis/value/printf.rs) preserves up to 4 KiB of literal output, including NUL and non-UTF-8 bytes, for bounded downstream decoders. Binary input reaching a shell gets a byte count in the review. Variable assignments, command substitutions and unresolved arguments cannot establish an exact binary stream. Recovered content stays out of JSON and is never executed.
 
+### Where a new command rule belongs
+
+| Decision | Shared owner | What the caller still decides |
+|---|---|---|
+| Command behavior | [Utility decoders](../src/analysis/utilities.rs) and [intents](../src/analysis/intent.rs) select operands, capability severity and action descriptions, including wrapper children. | The walker applies these facts to variables, conditions, and file origins. |
+| Byte streams | [Stream types](../src/analysis/stream.rs) identify the transform and the subset eligible for recovery. | The walker supplies known input bytes. Display labels never select a decoder. |
+| Paths and redirects | [Redirect modes](../src/analysis/redirect.rs) map Brush syntax to effects. File targets share suffix construction and lexical normalization. | The planner restricts executable redirects and checks physical path aliases. Symbolic review can describe additional syntax. |
+| Shell input | [Pipe facts](../src/analysis/detectors/mod.rs) follow decoded wrapper children, including lock commands. | The REPL also blocks ambiguous shell arguments as a precaution. For example, review recognizes that the final word in `env echo sh` is data, while the execution guard still blocks piping to that stage. |
+| Automatic source review | [Request decoding](../src/analysis/download.rs) identifies an eligible HTTPS URL by argument index on a direct curl invocation. Children never pass their index to a wrapper. | Only the REPL intercept can use that index to request a review. It checks the pipeline shape, redirects and sensitive expansions first. Both analysis commands treat the reviewed pipeline as data. |
+
+When adding a rule, test the direct and wrapped forms in [differential tests](../tests/differential.rs). Include a negative case whenever a new decoder can affect execution or fetching.
+
 ## Starting point and remaining gaps
 
 The existing classifier already handles common POSIX tools, filters, transfers, wrappers, package scopes and compression. The adapters also recognize changes in system and user binary directories. The original divergence was most visible when a tool's effects were correctly inferred but only one caller warned about the destination or the source of its input.

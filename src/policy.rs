@@ -34,6 +34,7 @@ pub struct Review {
     pub operation: analysis::report::Operation,
     pub findings: Findings,
     pub pipe: analysis::detectors::PipeFacts,
+    pub review_url: Option<usize>,
     pub role: Option<String>,
     pub access: Vec<Access>,
     pub child_prompt: bool,
@@ -44,6 +45,7 @@ pub struct Stage {
     pub operation: analysis::report::Operation,
     pub findings: Findings,
     pub pipe: analysis::detectors::PipeFacts,
+    pub review_url: Option<usize>,
     pub name: String,
     pub backend: Option<Backend>,
     pub always_prompt: bool,
@@ -342,6 +344,7 @@ impl Policy {
         let result = analysis::analyze(self.rules(), Call::concrete(name, &words));
         let mut review = Review {
             pipe: result.pipe,
+            review_url: result.review_url,
             role: result.label().map(str::to_owned),
             ..Review::default()
         };
@@ -355,6 +358,7 @@ impl Policy {
             let baseline = analysis::analyze(Self::installer_rules(), Call::concrete(name, &words));
             review.findings.merge(&baseline.findings);
             review.pipe = baseline.pipe;
+            review.review_url = baseline.review_url;
             let mut embedded = Review::default();
             self.collect_access(cwd, baseline, &mut embedded);
 

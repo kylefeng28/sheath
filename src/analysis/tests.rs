@@ -578,3 +578,42 @@ fn compression_aliases_choose_the_stream_without_using_display_text() {
         );
     }
 }
+
+#[test]
+fn automatic_review_requires_a_single_literal_https_get() {
+    let url = "https://example.invalid/script";
+    for args in [
+        &["--proto", "=https", "--tlsv1.2", "-fsSL", url][..],
+        &[
+            "--silent",
+            "--show-error",
+            "--location",
+            "--fail",
+            "--",
+            url,
+        ],
+    ] {
+        let result = analyze_words("curl", args);
+        assert!(result.uncertainty.is_empty());
+        assert_eq!(result.review_url, Some(args.len() - 1));
+        assert!(result.pipe.download);
+    }
+    for (tool, args) in [
+        ("curl", &["--data", "body", url][..]),
+        ("curl", &["--proto", "=http", url]),
+        ("curl", &["--", "-s", url]),
+        ("curl", &["-o", "-", url]),
+        ("curl", &["--max-time", "10", url]),
+        ("curl", &["-q", url]),
+        ("curl", &[url, url]),
+        ("curl", &["http://example.invalid"]),
+        ("wget", &[url]),
+        ("env", &["curl", url]),
+    ] {
+        assert_eq!(
+            analyze_words(tool, args).review_url,
+            Option::None,
+            "{tool} {args:?}"
+        );
+    }
+}

@@ -26,6 +26,7 @@ pub use verification::Verification;
 mod compression;
 mod stream;
 pub use stream::{Compression, Decoder, Stream};
+mod download;
 mod filters;
 mod operands;
 mod packages;
@@ -398,6 +399,8 @@ impl Op<'_> {
 pub struct Analysis<'a> {
     // Request body operands are indices, never copies of their values.
     pub body_args: Vec<usize>,
+    // Index in this command only. Never forward an index from a child.
+    pub review_url: Option<usize>,
     pub findings: Findings,
     pub pipe: detectors::PipeFacts,
     pub role: Option<&'a str>,
