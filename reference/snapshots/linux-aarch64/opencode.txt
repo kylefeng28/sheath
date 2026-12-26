@@ -4,6 +4,9 @@
   Risk     HIGH    REVIEW ONLY
   Analysis incomplete · Unresolved command or operands
 
+Information flow · review only
+  INCOMPLETE · 12 unresolved flow(s) involving network, ordinary-file · details in --json
+
 [MEDIUM] decoded numeric escapes: [conditional]
   obfuscated: printf "\033[?25l" >& 4
   deobfuscated: <U+001B>[?25l

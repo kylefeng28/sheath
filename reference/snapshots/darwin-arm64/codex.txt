@@ -7,6 +7,23 @@
  DANGER · The script may execute content it wrote earlier.
 
  DANGER · Runtime input can determine which code runs.
+
+Information flow · review only
+  [HIGH] line 958 · POSSIBLE integrity · untrusted-input → user-tools · missing user-install
+  [HIGH] line 958 · POSSIBLE integrity · untrusted-input → user-tools · missing user-install [conditional]
+  [HIGH] line 959 · POSSIBLE integrity · untrusted-input → user-tools · missing user-install
+  [HIGH] line 959 · POSSIBLE integrity · untrusted-input → user-tools · missing user-install [conditional]
+  [HIGH] line 961 · POSSIBLE integrity · untrusted-input → user-tools · missing user-install
+  [HIGH] line 961 · POSSIBLE integrity · untrusted-input → user-tools · missing user-install [conditional]
+  [HIGH] line 965 · POSSIBLE integrity · untrusted-input → user-tools · missing user-install
+  [HIGH] line 965 · POSSIBLE integrity · untrusted-input → user-tools · missing user-install [conditional]
+  [HIGH] line 969 · DENY integrity · untrusted-input → user-tools · missing user-install
+  [HIGH] line 969 · POSSIBLE integrity · untrusted-input → user-tools · missing user-install [conditional]
+  [HIGH] line 970 · POSSIBLE integrity · untrusted-input → user-tools · missing user-install
+  [HIGH] line 970 · POSSIBLE integrity · untrusted-input → user-tools · missing user-install [conditional]
+  [HIGH] line 1257 · DENY integrity · untrusted-input → user-tools · missing user-install
+  [HIGH] line 1270 · POSSIBLE integrity · untrusted-input → user-tools · missing user-install [conditional]
+  INCOMPLETE · 71 unresolved flow(s) involving network, ordinary-file, user-tools · details in --json
   [HIGH] binary change · changes files in a user binary directory
 
 Warnings

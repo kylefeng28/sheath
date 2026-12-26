@@ -180,6 +180,9 @@ impl FlowFinding {
     pub(crate) fn severity(&self) -> Severity {
         self.severity
     }
+    pub(crate) fn sink(&self) -> &'static str {
+        self.sink
+    }
     pub(crate) fn incomplete(&self) -> bool {
         self.kind == Kind::Incomplete
     }

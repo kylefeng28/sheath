@@ -75,7 +75,11 @@ pub(crate) fn render(
     out.push_str(&alerts);
     if !report.flow_findings.is_empty() {
         writeln!(out, "\n{}", style.heading("Information flow · review only")).unwrap();
-        for flow in report.flow_findings.iter().take(100) {
+        let (unresolved, conflicts): (Vec<_>, Vec<_>) = report
+            .flow_findings
+            .iter()
+            .partition(|flow| flow.incomplete());
+        for flow in conflicts.iter().take(100) {
             let severity = flow.severity();
             let badge = format!("[{}]", severity.label().to_uppercase());
             write!(out, "  {} ", style.paint(severity.color(), &badge)).unwrap();
@@ -84,11 +88,26 @@ pub(crate) fn render(
             }
             writeln!(out, "{}", flow.summary()).unwrap();
         }
-        if report.flow_findings.len() > 100 {
+        if conflicts.len() > 100 {
             writeln!(
                 out,
                 "  … {} more flow findings in --json",
-                report.flow_findings.len() - 100
+                conflicts.len() - 100
+            )
+            .unwrap();
+        }
+        if !unresolved.is_empty() {
+            let sinks = unresolved
+                .iter()
+                .map(|flow| flow.sink())
+                .collect::<std::collections::BTreeSet<_>>()
+                .into_iter()
+                .collect::<Vec<_>>()
+                .join(", ");
+            writeln!(
+                out,
+                "  INCOMPLETE · {} unresolved flow(s) involving {sinks} · details in --json",
+                unresolved.len()
             )
             .unwrap();
         }

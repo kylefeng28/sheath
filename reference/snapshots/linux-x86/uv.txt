@@ -4,6 +4,13 @@
   Risk     HIGH    REVIEW ONLY
   Analysis incomplete · Incomplete value or source tracking
 
+Information flow · review only
+  [HIGH] line 1 · POSSIBLE integrity · untrusted-input → user-tools · missing user-install
+  [HIGH] line 1388 · POSSIBLE integrity · untrusted-input → user-tools · missing user-install [conditional]
+  [HIGH] line 1618 · POSSIBLE integrity · untrusted-input → user-tools · missing user-install [conditional]
+  [HIGH] line 1637 · POSSIBLE integrity · untrusted-input → user-tools · missing user-install [conditional]
+  INCOMPLETE · 12 unresolved flow(s) involving network, ordinary-file, user-tools · details in --json
+
 [MEDIUM] decoded numeric escapes: [conditional]
   obfuscated: _bitness=$(get_bitness "$_current_exe")
   deobfuscated: <U+007F>ELF<U+0001>

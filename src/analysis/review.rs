@@ -63,6 +63,7 @@ struct PipelineFindings {
 
 #[derive(Default)]
 struct Plan {
+    home: Option<std::path::PathBuf>,
     resolution: Option<Resolution>,
     platform: Platform,
     operations: Vec<Operation>,
@@ -298,6 +299,7 @@ pub(crate) fn build_for(
     inputs: Option<Inputs>,
 ) -> Report {
     let mut plan = Plan {
+        home: std::env::var_os("HOME").map(Into::into),
         resolution: inputs.map(Resolution::new),
         platform,
         ..Default::default()

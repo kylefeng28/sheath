@@ -6,6 +6,9 @@
 
  DANGER · Runtime input can determine which code runs.
 
+Information flow · review only
+  INCOMPLETE · 1 unresolved flow(s) involving ordinary-file · details in --json
+
 [MEDIUM] decoded numeric escapes: [conditional]
   obfuscated: _bitness=$(get_bitness "$_current_exe")
   deobfuscated: <U+007F>ELF<U+0001>

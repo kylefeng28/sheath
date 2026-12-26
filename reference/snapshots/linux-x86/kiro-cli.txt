@@ -6,6 +6,9 @@
 
  DANGER · Runtime input can determine which code runs.
 
+Information flow · review only
+  INCOMPLETE · 10 unresolved flow(s) involving network, ordinary-file · details in --json
+
 Warnings
   ! Runtime value from https://prod.download.cli.kiro.dev/stable/latest/manifest.json cannot be resolved statically
   ! Script reads input. The response is unknown at analysis time

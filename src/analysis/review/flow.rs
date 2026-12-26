@@ -23,12 +23,14 @@ use std::{
 
 mod execution;
 mod filters;
+mod information;
 mod posix;
 use crate::analysis::value::printf;
 mod utilities;
 
 use crate::analysis::{
     detectors,
+    flow_policy::Labels,
     value::{Files, Provenance, Value},
 };
 
@@ -84,6 +86,7 @@ impl Scope {
 
 #[derive(Default)]
 struct Output {
+    status: Labels,
     printed: bool,
     returned: bool,
     value: Value,
@@ -107,12 +110,19 @@ impl Output {
 
 #[derive(Default, Clone, Copy)]
 struct Context {
+    control: Labels,
     conditional: bool,
     capture: bool,
     depth: usize,
 }
 
 impl Context {
+    fn controlled_by(mut self, output: &Output) -> Self {
+        self.control.join(&output.status);
+        self.control.join(&output.value.labels);
+        self
+    }
+
     fn branch(self) -> Self {
         Self {
             conditional: true,
@@ -198,6 +208,11 @@ impl Walker<'_> {
                 }
                 let uncertain = index > 0 && result.success.is_none();
                 let skipped = uncertain.then(|| (self.scope.clone(), self.files.clone()));
+                let ctx = if index > 0 {
+                    ctx.controlled_by(&result)
+                } else {
+                    ctx
+                };
                 let ctx = if uncertain { ctx.branch() } else { ctx };
                 let mut input = Value::default();
                 let previous = std::mem::take(&mut result);
@@ -240,6 +255,7 @@ impl Walker<'_> {
                         }
                         Command::Compound(b, r) => {
                             let mut output_path = None;
+                            let mut group_index = None;
                             let mut append = false;
                             if let Some(r) = r {
                                 let mut group = analysis::report::Operation {
@@ -255,8 +271,10 @@ impl Walker<'_> {
                                         append = mode == Redirect::Append;
                                     }
                                 }
+                                group_index = Some(self.plan.operations.len());
                                 self.plan.operations.push(group);
                             }
+                            let input_labels = input.labels;
                             let mut prior = None;
                             if stage > 0 {
                                 prior = self
@@ -272,6 +290,14 @@ impl Walker<'_> {
                             );
                             if stage > 0 {
                                 self.group_input = prior;
+                            }
+                            if let Some(group_index) = group_index {
+                                self.check_flows(
+                                    group_index,
+                                    output.value.labels,
+                                    input_labels,
+                                    None,
+                                );
                             }
                             self.emit(output, output_path, append)
                         }
@@ -355,13 +381,18 @@ impl Walker<'_> {
                 let mut merged: Option<(Scope, Files)> = None;
                 let mut result = Output::default();
                 let mut fallthrough = true;
+                let mut ctx = ctx;
                 for (condition, body) in std::iter::once((Some(&b.condition), &b.then)).chain(
                     b.elses
                         .iter()
                         .flatten()
                         .map(|c| (c.condition.as_ref(), &c.body)),
                 ) {
-                    let known = condition.map_or(Some(true), |c| self.list(c, ctx).success);
+                    let known = condition.map_or(Some(true), |c| {
+                        let condition = self.list(c, ctx);
+                        ctx = ctx.controlled_by(&condition);
+                        condition.success
+                    });
                     if known == Some(false) {
                         continue;
                     }
@@ -412,6 +443,8 @@ impl Walker<'_> {
             }
             Block::CaseClause(b) => {
                 let value = self.word(&b.value.value, ctx);
+                let mut ctx = ctx;
+                ctx.control.join(&value.labels);
                 let mut exact = value.known();
                 for case in &b.cases {
                     let mut matched = false;
@@ -449,7 +482,7 @@ impl Walker<'_> {
             Block::WhileClause(b) | Block::UntilClause(b) => {
                 let condition = self.list(&b.0, ctx);
                 if condition.success != Some(matches!(block, Block::UntilClause(_))) {
-                    self.optional_list(&b.1.list, ctx);
+                    self.optional_list(&b.1.list, ctx.controlled_by(&condition));
                 }
             }
             Block::BraceGroup(b) => return self.list(&b.list, ctx),
@@ -595,7 +628,9 @@ impl Walker<'_> {
                         .text
                         .truncate(output.value.text.trim_end_matches('\n').len());
                     if output.value.text.is_empty() {
+                        let labels = output.value.labels;
                         output.value = Value::unknown("runtime");
+                        output.value.labels.join(&labels);
                     }
                     output.value.substituted = true;
                     self.plan.provenance.step(&mut output.value, "substitution");
@@ -616,6 +651,7 @@ impl Walker<'_> {
         let outer = self.assignment.replace(raw.to_owned());
         let mut value = self.word(rhs, ctx);
         self.assignment = outer;
+        value.labels.join(&ctx.control);
         self.plan.resolve_assignment(name, &mut value);
         if value.trace.numeric && rhs.contains("$'") {
             self.plan.decoded(raw, &value.text, ctx.conditional);
@@ -783,13 +819,33 @@ impl Walker<'_> {
             },
             None => Value {
                 source: Some(path.into()),
-                ..Value::unknown("file")
+                ..Value::derived("file")
             },
         };
+        value
+            .labels
+            .join(&Labels::from_path(path, self.plan.home.as_deref()));
         value.file_input = Some(path.to_owned());
         value.sensitive |= detectors::transfer::sensitive(path);
         self.plan.provenance.step(&mut value, "read_file");
         value
+    }
+
+    fn check_flows(
+        &mut self,
+        index: usize,
+        labels: Labels,
+        stdin: Labels,
+        analysis: Option<&analysis::Analysis<'_>>,
+    ) -> Labels {
+        information::evaluate(
+            &mut self.plan.operations[index],
+            analysis,
+            &self.files,
+            self.plan.home.as_deref(),
+            labels,
+            stdin,
+        )
     }
 
     fn simple(
@@ -799,6 +855,24 @@ impl Walker<'_> {
         input: Value,
         producer: Option<&Command>,
         group: &mut PipelineFindings,
+    ) -> Output {
+        let mut labels = ctx.control;
+        let mut output = self.command(cmd, ctx, input, producer, group, &mut labels);
+        output.status.join(&labels);
+        if !output.value.text.is_empty() {
+            output.value.labels.join(&labels);
+        }
+        output
+    }
+
+    fn command(
+        &mut self,
+        cmd: &SimpleCommand,
+        ctx: Context,
+        input: Value,
+        producer: Option<&Command>,
+        group: &mut PipelineFindings,
+        labels: &mut Labels,
     ) -> Output {
         let direct = producer.map(ToString::to_string);
         let inherited = if direct.is_none() {
@@ -951,6 +1025,10 @@ impl Walker<'_> {
             Some(path) => self.read_file(path),
             None => input,
         };
+        labels.join(&tool.labels);
+        for arg in &values {
+            labels.join(&arg.labels);
+        }
         let file_origin = |word: &str| {
             self.files
                 .get(&self.scope.path(word))
@@ -1019,6 +1097,7 @@ impl Walker<'_> {
                 || rules.tool_name(&command).is_none()
                 || self.functions.contains_key(&command))
         {
+            *labels = self.check_flows(index, *labels, input.labels, None);
             self.piped_shell(&text, producer, &input, ctx);
             return Output::default();
         }
@@ -1035,7 +1114,8 @@ impl Walker<'_> {
                 self.plan
                     .action(High, "execute", &text, ctx.conditional || tool.symbolic);
             }
-            return self.opaque_output(stdout_path, append);
+            *labels = self.check_flows(index, *labels, input.labels, None);
+            return self.opaque_output(stdout_path, append, *labels);
         }
         if let Some(body) = self.functions.get(&command).cloned() {
             let saved = self.scope.clone();
@@ -1061,6 +1141,8 @@ impl Walker<'_> {
             }
             self.scope.args = saved.args;
             result.returned = false;
+            labels.join(&result.value.labels);
+            *labels = self.check_flows(index, *labels, input.labels, None);
             return self.emit(result, stdout_path, append);
         }
         let a: Vec<_> = args.iter().map(String::as_str).collect();
@@ -1076,6 +1158,12 @@ impl Walker<'_> {
         );
         if !command.is_empty() {
             self.plan.operations[index].decode(&result, &|p| self.scope.path(p));
+        }
+        // A scratch path is assigned in apply(). Other operations need
+        // their input versions captured before apply() can replace them.
+        let scratch = matches!(result.op, analysis::Op::Temp(_));
+        if !scratch {
+            *labels = self.check_flows(index, *labels, input.labels, Some(&result));
         }
         let critical = self.check_execution(&tool, &values, &input, Some(&result), &text, ctx);
         if let Some(finding) = detectors::transfer::inspect(
@@ -1121,7 +1209,11 @@ impl Walker<'_> {
                 return Output::data(input);
             }
         }
-        if let Some(output) = self.apply(&result, &input, &text, ctx, critical) {
+        if let Some(mut output) = self.apply(&result, &input, &text, ctx, critical) {
+            if scratch {
+                *labels = self.check_flows(index, *labels, input.labels, Some(&result));
+            }
+            output.value.labels.join(labels);
             if ctx.capture
                 && !piped
                 && !redirected
@@ -1162,14 +1254,16 @@ impl Walker<'_> {
                 self.plan
                     .warn("Script reads input. The response is unknown at analysis time");
             }
-            let output = self.utility(utility, &values, &text, ctx);
+            let mut output = self.utility(utility, &values, &text, ctx, &input);
+            output.value.labels.join(labels);
             return self.emit(output, stdout_path, append);
         }
         if !result.effects.is_empty()
             && result.effects.iter().all(|effect| effect.cap.read_only())
             && name != "cut"
         {
-            let output = self.filter(&result, &input);
+            let mut output = self.filter(&result, &input);
+            output.value.labels.join(labels);
             return self.emit(output, stdout_path, append);
         }
         if unsupported && result.effects.is_empty() {
@@ -1226,6 +1320,7 @@ impl Walker<'_> {
                 for arg in &values {
                     value.inherit(arg);
                 }
+                value.labels.join(labels);
                 value.symbolic |= symbolic.contains(&true);
                 self.plan.provenance.transform(
                     &mut value,
@@ -1260,8 +1355,9 @@ impl Walker<'_> {
                 if name == "cut" && input.digest.is_some() && a.contains(&"-f1") {
                     return Output::data(input);
                 }
-                let mut value = Value::unknown("runtime");
+                let mut value = Value::derived("runtime");
                 value.inherit(&input);
+                value.labels.join(labels);
                 self.plan
                     .provenance
                     .transform(&mut value, "filter", input.origin);
@@ -1295,13 +1391,21 @@ impl Walker<'_> {
             &rendered,
             ctx.conditional || rendered.contains('⟦'),
         );
-        self.opaque_output(stdout_path, append)
+        self.opaque_output(stdout_path, append, *labels)
     }
 
-    fn opaque_output(&mut self, path: Option<String>, append: bool) -> Output {
+    fn opaque_output(&mut self, path: Option<String>, append: bool, labels: Labels) -> Output {
+        let mut value = Value::unknown("output");
+        value.labels.join(&labels);
         if path.is_none() {
-            return Output::default();
+            return Output {
+                value: Value {
+                    labels: value.labels,
+                    ..Value::default()
+                },
+                ..Output::default()
+            };
         }
-        self.emit(Output::data(Value::unknown("output")), path, append)
+        self.emit(Output::data(value), path, append)
     }
 }

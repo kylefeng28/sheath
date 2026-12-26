@@ -6,6 +6,10 @@
 
  DANGER · The script may execute content it wrote earlier.
 
+Information flow · review only
+  [HIGH] line 1177 · DENY integrity · untrusted-input → shell-policy · missing policy-admin [conditional]
+  INCOMPLETE · 36 unresolved flow(s) involving ordinary-file, shell-policy · details in --json
+
 [MEDIUM] decoded numeric escapes: [conditional]
   obfuscated: printf '\r\033[K'
   deobfuscated: <U+000D><U+001B>[K

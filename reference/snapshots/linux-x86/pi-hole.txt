@@ -7,6 +7,10 @@
  DANGER · Runtime input can determine which code runs.
 
  WARNING · Hidden or control characters may disguise the script.
+
+Information flow · review only
+  [HIGH] line 1320 · POSSIBLE integrity · untrusted-input → system-tools · missing system-release [conditional]
+  INCOMPLETE · 74 unresolved flow(s) involving network, ordinary-file, system-tools · details in --json
   [CRITICAL] hidden character · control character U+001B at 2363:12
   [HIGH] sensitive path · accesses system configuration
   [HIGH] package change · package manager · system

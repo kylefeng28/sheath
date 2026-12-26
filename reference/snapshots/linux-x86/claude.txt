@@ -5,6 +5,9 @@
   Analysis incomplete · Unresolved command or operands
 
  DANGER · The script may execute content it wrote earlier.
+
+Information flow · review only
+  INCOMPLETE · 10 unresolved flow(s) involving network, ordinary-file · details in --json
   [HIGH] download execution · executes a downloaded file
 
 Warnings

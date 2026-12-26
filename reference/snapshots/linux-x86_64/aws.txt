@@ -3,6 +3,10 @@
   Host     linux/x86_64
   Risk     HIGH    REVIEW ONLY
   Analysis incomplete · Incomplete value or source tracking
+
+Information flow · review only
+  [HIGH] line 1 · POSSIBLE integrity · untrusted-input → credentials · missing credential-admin
+  INCOMPLETE · 6 unresolved flow(s) involving credentials, network, ordinary-file · details in --json
   [HIGH] sensitive path · accesses credentials or key storage
 
 Warnings

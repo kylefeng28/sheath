@@ -5,6 +5,11 @@
   Analysis incomplete · Unresolved command or operands
 
  DANGER · Text piped into a shell can execute arbitrary commands.
+
+Information flow · review only
+  [HIGH] line 79 · DENY integrity · untrusted-input → user-tools · missing user-install
+  [HIGH] line 135 · DENY integrity · untrusted-input → user-tools · missing user-install
+  INCOMPLETE · 3 unresolved flow(s) involving network, ordinary-file · details in --json
   [CRITICAL] download execution · downloaded content reaches a command interpreter
   [HIGH] binary change · changes files in a user binary directory
 

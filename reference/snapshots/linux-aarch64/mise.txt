@@ -5,6 +5,12 @@
   Analysis incomplete · Incomplete value or source tracking
 
  DANGER · Runtime input can determine which code runs.
+
+Information flow · review only
+  [HIGH] line 477 · DENY integrity · untrusted-input → user-tools · missing user-install
+  [HIGH] line 478 · DENY integrity · untrusted-input → user-tools · missing user-install
+  [HIGH] line 490 · DENY integrity · untrusted-input → user-tools · missing user-install
+  INCOMPLETE · 5 unresolved flow(s) involving network, ordinary-file · details in --json
   [HIGH] binary change · changes files in a user binary directory
 
 Warnings

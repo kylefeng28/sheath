@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 mod binaries;
 pub mod detectors;
 mod findings;
+pub(crate) mod flow_policy;
 mod intent;
 mod redirect;
 pub use redirect::Redirect;
