@@ -200,9 +200,12 @@ impl Walker<'_> {
         input: &Value,
         text: &str,
         ctx: Context,
+        execution_reported: bool,
     ) -> Option<Output> {
         let uncertain = result.uncertainty.iter().any(|r| *r != Reason::Runtime);
-        if self.describe(result, text, ctx) {
+        if (execution_reported && matches!(result.op, Op::Script(_) | Op::Execute))
+            || self.describe(result, text, ctx)
+        {
             if let Some(stream) = result.stream() {
                 return Some(self.transform_bytes(result, input, stream, ctx));
             }

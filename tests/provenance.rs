@@ -63,8 +63,13 @@ fn download_execution(report: &Value) -> Option<&str> {
 // Walk back only from the final command. Unrelated nodes earlier in the
 // report cannot make this assertion pass.
 fn lineage(report: &Value) -> Vec<&str> {
+    lineage_from(
+        report,
+        report["operations"].as_array().unwrap().last().unwrap(),
+    )
+}
+fn lineage_from<'a>(report: &'a Value, op: &Value) -> Vec<&'a str> {
     let graph = records(report);
-    let op = report["operations"].as_array().unwrap().last().unwrap();
     let mut reached = vec![false; graph.len()];
     for id in op["provenance"].as_array().unwrap() {
         reached[id.as_u64().unwrap() as usize] = true;
@@ -238,4 +243,83 @@ fn continued_output_does_not_erase_file_origin() {
     );
     assert_eq!(download_execution(&report), Some("critical"));
     assert!(lineage(&report).contains(&"append_file"));
+}
+
+#[test]
+fn written_content_reaching_execution_is_critical_in_both_reviews() {
+    for suffix in [
+        "chmod +x /tmp/a; /tmp/a",
+        "/tmp/a",
+        "sh /tmp/a",
+        "sh </tmp/a",
+        r#"bash -c "zsh /tmp/a""#,
+        r#"bash -c "$(cat /tmp/a)""#,
+        "chmod +x /tmp/a; $(/tmp/a)",
+        "chmod +x /tmp/a; $(echo /tmp/a)",
+        "$(cat /tmp/a)",
+        r#"code=$(cat /tmp/a); eval "$code""#,
+        "env sh /tmp/a",
+        "source /tmp/a",
+        "cp /tmp/a /tmp/b; exec /tmp/b",
+    ] {
+        for concrete in [true, false] {
+            let report = review(&format!("echo echo hello > /tmp/a; {suffix}"), concrete);
+            assert_eq!(report["severity"], "critical", "{suffix}");
+            let actions = report["operations"].as_array().unwrap();
+            let executed = actions
+                .iter()
+                .find(|op| {
+                    op["findings"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|kind| kind == "written_execution")
+                })
+                .unwrap_or_else(|| panic!("{suffix}: {actions:?}"));
+            assert_eq!(executed["severity"], "critical");
+            assert!(
+                lineage_from(&report, executed).contains(&"write_file"),
+                "{suffix}: {report}"
+            );
+        }
+    }
+}
+
+#[test]
+fn dynamic_code_and_ordinary_data_have_different_risks() {
+    for concrete in [true, false] {
+        for source in [
+            r#"bash -c "$runtime_payload""#,
+            r#"sh -c "$(cat input)""#,
+            r#"env bash -c "$runtime_payload""#,
+            r#"read code; eval "$code""#,
+            "$(cat input)",
+        ] {
+            let report = review(source, concrete);
+            assert_eq!(report["severity"], "critical", "{source}");
+            assert!(
+                report["findings"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|f| f["kind"] == "runtime_execution"),
+                "{source}"
+            );
+        }
+        for source in [
+            "bash -c 'echo hello'",
+            "code='echo hello'; sh -c \"$code\"",
+            "echo hello > a; echo a; cat a",
+            "echo hello > a; echo $(cat a)",
+            "echo hello > a; bash -c 'echo a'",
+            "echo hello > a; chmod +x a",
+            "echo hello > a; rm a; sh a",
+            "echo hello > a; sh other a",
+            "echo hello > a; mv a b; ./a",
+            "echo hello > a; ./another",
+            "echo hello > a; echo 'sh a'",
+        ] {
+            assert_eq!(review(source, concrete)["severity"], "high", "{source}");
+        }
+    }
 }

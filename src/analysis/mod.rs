@@ -457,6 +457,7 @@ impl<'a> Analysis<'a> {
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Child<'a> {
+    pub args_start: usize,
     pub tool: &'a str,
     pub args: Vec<&'a str>,
     pub result: Analysis<'a>,

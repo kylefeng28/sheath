@@ -47,6 +47,8 @@ pub(crate) fn render(
     let mut alerts = String::new();
     for kind in [
         FindingKind::ShellPipe,
+        FindingKind::WrittenExecution,
+        FindingKind::RuntimeExecution,
         FindingKind::HiddenCharacter,
         FindingKind::ObfuscatedCommand,
     ] {
@@ -84,7 +86,10 @@ pub(crate) fn render(
         // The pipeline and assembly alerts already include their evidence.
         if matches!(
             finding.kind,
-            FindingKind::ShellPipe | FindingKind::ObfuscatedCommand
+            FindingKind::ShellPipe
+                | FindingKind::ObfuscatedCommand
+                | FindingKind::WrittenExecution
+                | FindingKind::RuntimeExecution
         ) {
             continue;
         }
@@ -140,7 +145,10 @@ pub(crate) fn render(
         .unwrap();
     }
     out.push_str(&alerts);
-    if report.findings.has(FindingKind::ObfuscatedCommand) {
+    if report.findings.has(FindingKind::ObfuscatedCommand)
+        || report.findings.has(FindingKind::WrittenExecution)
+        || report.findings.has(FindingKind::RuntimeExecution)
+    {
         writeln!(
             out,
             "{}",

@@ -151,6 +151,7 @@ impl<'a> Analysis<'a> {
             depth + 1,
         );
         self.children.push(Child {
+            args_start: start + 1,
             tool,
             args: args.to_vec(),
             result,

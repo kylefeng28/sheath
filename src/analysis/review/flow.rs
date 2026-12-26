@@ -21,6 +21,7 @@ use std::{
     rc::Rc,
 };
 
+mod execution;
 mod filters;
 mod posix;
 use crate::analysis::value::printf;
@@ -612,7 +613,7 @@ impl Walker<'_> {
                     if output.value.text.is_empty() {
                         output.value = Value::unknown("runtime");
                     }
-                    output.value.binary = None;
+                    output.value.substituted = true;
                     self.plan.provenance.step(&mut output.value, "substitution");
                     output.value
                 }
@@ -774,10 +775,16 @@ impl Walker<'_> {
     }
 
     fn read_file(&mut self, path: &str) -> Value {
-        let mut value = self.downloads.get(path).cloned().unwrap_or_else(|| Value {
-            source: Some(path.into()),
-            ..Value::unknown("file")
-        });
+        let mut value = match self.downloads.get(path) {
+            Some(stored) => Value {
+                from_write: true,
+                ..stored.clone()
+            },
+            None => Value {
+                source: Some(path.into()),
+                ..Value::unknown("file")
+            },
+        };
         value.sensitive |= detectors::transfer::sensitive(path);
         self.plan.provenance.step(&mut value, "read_file");
         value
@@ -807,7 +814,7 @@ impl Walker<'_> {
             .as_ref()
             .map(|w| self.word(&w.value, ctx))
             .unwrap_or_default();
-        let command = tool.text;
+        let command = tool.text.clone();
         let name = command.rsplit('/').next().unwrap_or_default();
         let declaration = matches!(name, "local" | "declare" | "typeset");
         let assigns = declaration || matches!(name, "export" | "readonly");
@@ -936,7 +943,8 @@ impl Walker<'_> {
         let index = self.plan.operations.len();
         self.plan.operations.push(operation);
         let raw = cmd.to_string();
-        let code_arg = detectors::code_index(name, &args).and_then(|i| values.get(i));
+        let (_, code_index) = detectors::code_input(name, &args);
+        let code_arg = code_index.and_then(|i| values.get(i));
         let input = match &stdin_path {
             Some(path) => self.read_file(path),
             None => input,
@@ -1013,6 +1021,7 @@ impl Walker<'_> {
             return Output::default();
         }
         if tool.symbolic || rules.tool_name(&command).is_none() {
+            let critical = self.check_execution(&tool, &values, &input, None, &text, ctx);
             self.plan.operations[index]
                 .uncertainty
                 .push(if tool.symbolic {
@@ -1020,8 +1029,10 @@ impl Walker<'_> {
                 } else {
                     Reason::UnknownTool
                 });
-            self.plan
-                .action(High, "execute", &text, ctx.conditional || tool.symbolic);
+            if !critical {
+                self.plan
+                    .action(High, "execute", &text, ctx.conditional || tool.symbolic);
+            }
             return Output::default();
         }
         if let Some(body) = self.functions.get(&command).cloned() {
@@ -1064,6 +1075,7 @@ impl Walker<'_> {
         if !command.is_empty() {
             self.plan.operations[index].decode(&result, &|p| self.scope.path(p));
         }
+        let critical = self.check_execution(&tool, &values, &input, Some(&result), &text, ctx);
         if let Some(finding) = detectors::transfer::inspect(
             &result,
             input.sensitive,
@@ -1110,7 +1122,7 @@ impl Walker<'_> {
                 return Output::data(input);
             }
         }
-        if let Some(output) = self.apply(&result, &input, &text, ctx) {
+        if let Some(output) = self.apply(&result, &input, &text, ctx, critical) {
             return self.emit(output, stdout_path, append);
         }
         // Plain TOML groups need no second option parser. Only the rendering

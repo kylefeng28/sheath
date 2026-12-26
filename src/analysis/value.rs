@@ -116,6 +116,8 @@ pub struct Value {
     pub recovery_depth: u8,
     pub expansion_limit: Option<usize>,
     pub sensitive: bool,
+    pub from_write: bool,
+    pub substituted: bool,
     pub symbolic: bool,
     pub possible: bool,
     pub reference: bool,
@@ -125,6 +127,12 @@ pub struct Value {
     pub text: String,
     pub source: Option<String>,
     pub digest: Option<String>,
+}
+
+impl AsRef<str> for Value {
+    fn as_ref(&self) -> &str {
+        &self.text
+    }
 }
 
 impl Value {
@@ -180,6 +188,8 @@ impl Value {
     pub fn inherit(&mut self, other: &Self) {
         self.trace.merge(other.trace);
         self.sensitive |= other.sensitive;
+        self.from_write |= other.from_write;
+        self.substituted |= other.substituted;
         self.recovery_depth = self.recovery_depth.max(other.recovery_depth);
         if let Some(limit) = other.expansion_limit {
             self.expansion_limit = Some(self.expansion_limit.unwrap_or(limit).min(limit));

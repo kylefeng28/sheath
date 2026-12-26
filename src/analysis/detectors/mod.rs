@@ -1,4 +1,6 @@
 //! Pure detectors consume facts from either evaluator. No IO or policy decisions.
+mod execution;
+pub(crate) use execution::Execution;
 mod obfuscation;
 pub mod paths;
 pub mod transfer;
@@ -152,8 +154,8 @@ pub fn download_execution(interpreted: bool) -> Finding {
 }
 
 // Return the argument interpreted as shell code or an executable, if any.
-pub fn code_index(name: &str, args: &[impl AsRef<str>]) -> Option<usize> {
-    super::program::input(basename(name), args).1
+pub fn code_input(name: &str, args: &[impl AsRef<str>]) -> (super::Script, Option<usize>) {
+    super::program::input(basename(name), args)
 }
 
 impl Findings {
