@@ -5,6 +5,7 @@ use crate::{
 };
 pub(crate) mod cli;
 mod clipboard;
+mod resolution;
 
 use crate::policy::{Cap, Policy, Stage};
 use aws_lc_rs::digest::{self, SHA1_FOR_LEGACY_USE_ONLY, SHA256};
@@ -202,6 +203,7 @@ enum Source<'a> {
 }
 
 pub struct Request<'a> {
+    resolution: resolution::Options,
     platform: review::Platform,
     source: Source<'a>,
     inventory: bool,
@@ -210,11 +212,26 @@ pub struct Request<'a> {
 
 fn request(mut args: &[String], standalone: bool) -> Result<Request<'_>, String> {
     let (mut inventory, mut json) = (false, false);
+    let mut resolution = resolution::Options::default();
     let (mut os, mut arch) = (None, None);
+    let mut source = None;
+    let usage = if standalone {
+        cli::USAGE
+    } else {
+        "usage: unpipe [OPTIONS] URL_OR_FILE | --clipboard"
+    };
     while let Some((flag, rest)) = args.split_first() {
+        args = rest;
         match flag.as_str() {
             "--inventory" if !inventory => inventory = true,
             "--json" if !json => json = true,
+            "--resolve-url" | "--resolve-value" => {
+                let (value, tail) = rest
+                    .split_first()
+                    .ok_or_else(|| format!("unpipe: missing value for {flag}"))?;
+                resolution.add(flag, value)?;
+                args = tail;
+            }
             "--os" | "--arch" => {
                 let slot = if flag == "--os" { &mut os } else { &mut arch };
                 if slot.is_some() {
@@ -233,28 +250,25 @@ fn request(mut args: &[String], standalone: bool) -> Result<Request<'_>, String>
                 }
                 *slot = Some(value.as_str());
                 args = tail;
-                continue;
             }
-            _ => break,
+            "--" if source.is_none() && rest.len() == 1 => {
+                source = Some(Source::Named(&rest[0]));
+                break;
+            }
+            _ if source.is_some() => return Err(usage.into()),
+            "--clipboard" => source = Some(Source::Clipboard),
+            "-" if standalone => source = Some(Source::Stdin),
+            s if !s.starts_with('-') => source = Some(Source::Named(s)),
+            _ => return Err(usage.into()),
         }
-        args = rest;
     }
-    let source = match args {
-        [] if standalone && !io::stdin().is_terminal() => Source::Stdin,
-        [s] if s == "-" && standalone => Source::Stdin,
-        [s] if s == "--clipboard" => Source::Clipboard,
-        [s] if !s.starts_with('-') => Source::Named(s),
-        [flag, s] if flag == "--" => Source::Named(s),
-        _ => {
-            return Err(if standalone {
-                cli::USAGE
-            } else {
-                "usage: unpipe [--os OS] [--arch ARCH] [--json] [--inventory] URL_OR_FILE | --clipboard"
-            }
-            .into());
-        }
+    let source = match source {
+        Some(source) => source,
+        None if standalone && !io::stdin().is_terminal() => Source::Stdin,
+        None => return Err(usage.into()),
     };
     Ok(Request {
+        resolution,
         platform: review::Platform::new(os, arch),
         source,
         inventory,
@@ -285,6 +299,7 @@ pub fn intercept(stages: &[Stage]) -> Option<Result<Request<'_>, String>> {
         && let Some(url) = source.review_url.and_then(|index| source.args.get(index))
     {
         return Some(Ok(Request {
+            resolution: resolution::Options::default(),
             platform: review::Platform::default(),
             source: Source::Named(url),
             inventory: false,
@@ -314,6 +329,7 @@ pub async fn review(
 async fn render(
     shell: &Shell,
     Request {
+        resolution,
         platform,
         source,
         inventory,
@@ -379,6 +395,8 @@ async fn render(
         return Err("NUL in script · refusing binary input".into());
     }
     let text = std::str::from_utf8(&bytes).map_err(|_| "script is not UTF-8")?;
+    let inputs = resolution::resolve(shell, text, &platform, resolution).await;
+    let analyze = || review::build_for(shell, text, None, platform, Some(inputs));
     if json {
         // JSON keeps the same named-source baseline without prompts, diffs,
         // terminal colors, source labels or cache chatter on either stream.
@@ -388,8 +406,7 @@ async fn render(
                 eprintln!("unpipe: cache unavailable: {}", e.kind());
             }
         }
-        return serde_json::to_string(&review::build_for(shell, text, None, platform))
-            .map_err(|e| e.to_string());
+        return serde_json::to_string(&analyze()).map_err(|e| e.to_string());
     }
     let style = Style::output(repl.is_none());
     let header = format!(
@@ -415,12 +432,7 @@ async fn render(
         };
         compare(editor, &key, text, Style::output(false));
     }
-    let report = crate::preview::review::render(
-        &review::build_for(shell, text, None, platform),
-        style,
-        inventory,
-        None,
-    );
+    let report = crate::preview::review::render(&analyze(), style, inventory, None);
     Ok(if standalone {
         format!("{header}\n{report}")
     } else {

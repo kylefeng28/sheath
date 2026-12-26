@@ -9,6 +9,7 @@
 
 Warnings
   ! Runtime value from https://mise.jdx.dev/releases.tsv cannot be resolved statically
+    Offline: --resolve-value 'index=<value>' · Trusted single-token endpoint only: --resolve-url 'https://mise.jdx.dev/releases.tsv'
   ! Analysis limit reached. Review remaining commands manually
   ! Analysis incomplete: ambiguous decoder input or options
   ! Analysis incomplete: value or provenance limit reached

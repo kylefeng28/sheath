@@ -1,5 +1,6 @@
 //! Walk syntax only. Never ask Brush to evaluate an installer word.
 mod flow;
+mod resolution;
 use super::report::escape::{redact_request, visible};
 use crate::{
     analysis::{
@@ -12,6 +13,8 @@ use crate::{
     policy::Stage,
 };
 use brush_core::Shell;
+use resolution::Resolution;
+pub(crate) use resolution::{Inputs, endpoint, identifier};
 
 use std::collections::BTreeMap;
 
@@ -60,6 +63,7 @@ struct PipelineFindings {
 
 #[derive(Default)]
 struct Plan {
+    resolution: Option<Resolution>,
     platform: Platform,
     operations: Vec<Operation>,
     provenance: Provenance,
@@ -291,7 +295,7 @@ fn bounded(s: &str, limit: usize) -> String {
 }
 
 pub(crate) fn build(shell: &Shell, text: &str, stages: Option<&[Stage]>) -> Report {
-    build_for(shell, text, stages, Platform::default())
+    build_for(shell, text, stages, Platform::default(), None)
 }
 
 pub(crate) fn build_for(
@@ -299,8 +303,10 @@ pub(crate) fn build_for(
     text: &str,
     stages: Option<&[Stage]>,
     platform: Platform,
+    inputs: Option<Inputs>,
 ) -> Report {
     let mut plan = Plan {
+        resolution: inputs.map(Resolution::new),
         platform,
         ..Default::default()
     };

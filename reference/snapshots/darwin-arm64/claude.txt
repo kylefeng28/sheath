@@ -9,8 +9,11 @@
 
 Warnings
   ! Runtime value from https://downloads.claude.ai/claude-code-releases/latest cannot be resolved statically
+    Offline: --resolve-value 'version=<value>' · Trusted single-token endpoint only: --resolve-url 'https://downloads.claude.ai/claude-code-releases/latest'
   ! Runtime value from https://downloads.claude.ai/claude-code-releases/⟦version⟧/manifest.json cannot be resolved statically
+    Offline: --resolve-value 'manifest_json=<value>'
   ! Runtime value from https://downloads.claude.ai/claude-code-releases/⟦version⟧/manifest.zst.json cannot be resolved statically
+    Offline: --resolve-value 'zst_manifest_json=<value>'
   ! Analysis incomplete: ambiguous decoder input or options
   ! Possible downloaded-file execution: file origin depends on runtime conditions
 

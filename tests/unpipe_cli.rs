@@ -148,3 +148,118 @@ fn platform_options_are_independent_and_reject_malformed_values() {
         assert!(output.stdout.is_empty());
     }
 }
+
+#[test]
+fn url_lookup_is_off_by_default_and_restricted_to_an_explicit_match() {
+    let home = tempfile::tempdir().unwrap();
+    let source =
+        br#"v=$(curl https://example.invalid/latest); curl "https://example.invalid/$v/tool""#;
+    let offline = run(home.path(), &["-"], source);
+    assert!(offline.status.success() && offline.stderr.is_empty());
+    assert!(String::from_utf8_lossy(&offline.stdout).contains("⟦v⟧/tool"));
+
+    let mismatch = run(
+        home.path(),
+        &["--resolve-url", "https://example.invalid/other", "-"],
+        source,
+    );
+    assert!(mismatch.status.success());
+    assert_eq!(mismatch.stdout, offline.stdout);
+    assert!(String::from_utf8_lossy(&mismatch.stderr).contains("unused URL approval"));
+
+    for args in [
+        &["--resolve-url"][..],
+        &[
+            "--resolve-url",
+            "https://example.invalid/latest?id=123",
+            "-",
+        ],
+    ] {
+        let invalid = run(home.path(), args, source);
+        assert_eq!(invalid.status.code(), Some(2));
+        assert!(invalid.stdout.is_empty());
+    }
+}
+
+#[test]
+fn offline_values_and_hints_work_on_either_side_of_source() {
+    let home = tempfile::tempdir().unwrap();
+    let source = br#"version=$(curl -fsSL https://example.invalid/latest)
+    arch=$(some-command)
+    curl "https://example.invalid/$version/$arch/$channel/tool" -o demo
+    sh -c "$version""#;
+    let initial = run(home.path(), &["-"], source);
+    let text = String::from_utf8(initial.stdout).unwrap();
+    assert!(
+        text.contains("--resolve-url 'https://example.invalid/latest'"),
+        "{text}"
+    );
+    assert!(text.contains("--resolve-value 'version=<value>'"), "{text}");
+    let output = run(
+        home.path(),
+        &[
+            "--resolve-value",
+            "channel=nightly",
+            "-",
+            "--resolve-value",
+            "version=2.1.358",
+            "--resolve-value",
+            "arch=arm64",
+            "--inventory",
+        ],
+        source,
+    );
+    assert!(
+        output.status.success() && output.stderr.is_empty(),
+        "{output:?}"
+    );
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        text.contains("https://example.invalid/2.1.358/arm64/nightly/tool"),
+        "{text}"
+    );
+    assert!(text.contains("execute runtime code"), "{text}");
+    fs::write(home.path().join("fixture"), "mkdir \"$name\"").unwrap();
+    let output = run(
+        home.path(),
+        &["fixture", "--json", "--resolve-value", "name=a=b"],
+        b"",
+    );
+    let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(json["inventory"]["dirs"], serde_json::json!(["$PWD/a=b"]));
+}
+
+#[test]
+fn ambiguous_sources_and_invalid_overrides_fail_before_review() {
+    let home = tempfile::tempdir().unwrap();
+    for args in [
+        &["file", "--inventory", "other"][..],
+        &["-", "--resolve-value", "no_equals"],
+        &["--resolve-value", "bad-name=x", "-"],
+        &["--resolve-value", "name=\n", "-"],
+        &[
+            "--resolve-value",
+            "name=x",
+            "-",
+            "--resolve-value",
+            "name=y",
+        ],
+        &["-", "--resolve-url", "http://example.invalid/path"],
+        &["-", "--resolve-url"],
+        &["--", "-file", "--json"],
+    ] {
+        let output = run(home.path(), args, b"echo fixture");
+        assert_eq!(output.status.code(), Some(2), "{args:?}");
+        assert!(output.stdout.is_empty());
+    }
+}
+
+#[test]
+fn filtered_download_suggests_only_an_offline_override() {
+    let home = tempfile::tempdir().unwrap();
+    let source = b"tag=$(curl https://example.invalid/index | head -n 1); mkdir $tag";
+    let output = run(home.path(), &["-"], source);
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(text.contains("--resolve-value 'tag=<value>'"), "{text}");
+    assert!(!text.contains("--resolve-url"), "{text}");
+}

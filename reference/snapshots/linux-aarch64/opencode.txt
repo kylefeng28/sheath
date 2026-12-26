@@ -19,6 +19,7 @@
 
 Warnings
   ! Runtime value from https://opencode.ai/update/api/latest/cli/npm cannot be resolved statically
+    Offline: --resolve-value 'metadata=<value>' · Trusted single-token endpoint only: --resolve-url 'https://opencode.ai/update/api/latest/cli/npm'
 
 Script messages (untrusted)
   │ -e \033[38;5;214mWarning: Unknown option ''\033[0m

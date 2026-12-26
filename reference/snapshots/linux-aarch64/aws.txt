@@ -7,6 +7,7 @@
 
 Warnings
   ! Runtime value from https://awscli.amazonaws.com/v2/version.txt cannot be resolved statically
+    Offline: --resolve-value 'out=<value>'
   ! Analysis limit reached. Review remaining commands manually
   ! Analysis incomplete: value or provenance limit reached
 

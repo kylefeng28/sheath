@@ -72,10 +72,21 @@ impl Walker<'_> {
             return Output::default();
         }
         if ctx.capture {
-            self.plan.warn(format!(
+            let warning = format!(
                 "Runtime value from {} cannot be resolved statically",
                 super::excerpt(url)
-            ));
+            );
+            self.plan.warn(warning.clone());
+            if let Some(resolution) = &mut self.plan.resolution {
+                let index = self
+                    .plan
+                    .evidence
+                    .excerpts
+                    .warnings
+                    .iter()
+                    .position(|w| w == &warning);
+                resolution.capture(&value, index);
+            }
         }
         Output::data(value)
     }

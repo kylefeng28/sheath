@@ -147,3 +147,32 @@ impl<'a> Analysis<'a> {
         };
     }
 }
+
+impl Analysis<'_> {
+    /// A sampled URL stays symbolic for normal analysis. Recheck only the
+    /// URL operand for the reviewer's exact allowlist, never for dispatch.
+    pub(super) fn simple_capture(&self, tool: &str, args: &[&str], symbolic: &[bool]) -> bool {
+        if self.review_url.is_some() {
+            return true;
+        }
+        let Op::Download { url: Some(url), .. } = self.op else {
+            return false;
+        };
+        if tool != "curl" || !url.starts_with("https://") || url.contains('⟦') {
+            return false;
+        }
+        let mut flags = symbolic.to_vec();
+        for (flag, arg) in flags.iter_mut().zip(args) {
+            if *arg == url {
+                *flag = false;
+            }
+        }
+        let mut check = Analysis::default();
+        check.download(Call {
+            tool,
+            args,
+            symbolic: &flags,
+        });
+        check.review_url.is_some()
+    }
+}

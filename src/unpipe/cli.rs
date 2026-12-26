@@ -1,7 +1,7 @@
 use brush_core::{ProfileLoadBehavior, RcLoadBehavior, Shell};
 use std::process::ExitCode;
 
-pub(super) const USAGE: &str = "usage: unpipe [--os OS] [--arch ARCH] [--json] [--inventory] [FILE | HTTPS_URL | --clipboard | -]";
+pub(super) const USAGE: &str = "usage: unpipe [OPTIONS] [FILE | HTTPS_URL | --clipboard | -]";
 
 pub async fn run_unpipe() -> ExitCode {
     let Ok(args) = std::env::args_os()
@@ -19,9 +19,15 @@ pub async fn run_unpipe() -> ExitCode {
 
 Review a shell script without executing it. Reads piped stdin by default.
   -             Read stdin until EOF
-  --clipboard   Read clipboard text once, without fetching URLs
+  --clipboard   Read clipboard text once (offline by default)
   --json        Write one versioned JSON report to stdout without prompts
   --inventory   Include inferred filesystem paths
+Options may precede or follow the source.
+  --resolve-value NAME=VALUE
+                Supply runtime text offline (repeatable). Overrides URL samples.
+  --resolve-url HTTPS_URL
+                Approve one exact captured curl URL (repeatable, up to 8).
+                Exposes your IP to that host. Only approve trusted public endpoints.
   --os OS       Simulate uname -s (e.g. linux or darwin)
   --arch ARCH   Simulate uname -m (e.g. x86_64, aarch64 or arm64)
   -- FILE       Review a filename beginning with a dash

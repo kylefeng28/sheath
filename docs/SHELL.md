@@ -116,8 +116,9 @@ once using macOS `pbpaste`, Wayland `wl-paste` or X11 `xclip`/`xsel` in
   for explicit stdin. Only pipe from a trusted producer. Your shell runs
   the command on the left of the pipe before Unpipe can review its output.
 - Clipboard and stdin are UTF-8 script text up to 1 MiB. Unpipe never
-  caches these inputs or follows URLs found in them. Reports may contain
-  sensitive text. Supplying a URL argument explicitly downloads the script.
+  caches these inputs. Reviews of clipboard, stdin and local files are
+  offline by default. Supplying a URL as the source downloads the script.
+  Reports may contain sensitive text.
 - Reports go to stdout. Cache history and errors go to stderr. Exit status
   0 means the review completed, **even for CRITICAL findings**. Status 1
   indicates a review error and 2 indicates invalid usage.
@@ -127,6 +128,90 @@ archive and SHA-256 checksum under `target/dist/`. The **Package Unpipe**
 GitHub Actions workflow builds macOS and Linux artifacts on manual runs or
 `unpipe-v*` tags. Extract the archive and place the single `unpipe` executable
 in a directory on your PATH.
+
+### Resolve runtime values
+
+**Use `--resolve-value` for an offline review.** Options can go before or after
+the single script source. Repeat the flag for different variables. Use `-- FILE`
+at the end for a filename starting with a dash.
+
+```sh
+unpipe reference/install-scripts/claude-install.sh --resolve-value version=2.1.358
+unpipe --resolve-value channel=stable ./installer.sh --resolve-value arch=arm64
+```
+
+On Darwin arm64, the first example shows these URLs without contacting either endpoint.
+
+```text
+https://downloads.claude.ai/claude-code-releases/2.1.358/manifest.json
+https://downloads.claude.ai/claude-code-releases/2.1.358/darwin-arm64/claude
+```
+
+- `--resolve-value NAME=VALUE` supplies literal text for unresolved named
+  variables and assignments, including non-network values. Known literals
+  and sensitive values are preserved. Use shell variable names and 1–1024
+  printable ASCII bytes. Quote the entire argument if needed. Duplicate
+  names are rejected. Avoid secrets in command history, process lists and reports.
+- `--resolve-url HTTPS_URL` authorizes one GET for an exact matching captured
+  curl assignment. Repeat for up to eight distinct URLs. Duplicate URLs
+  are fetched at most once. A manual value takes priority for that variable.
+
+The analyzer keeps runtime provenance for both kinds of input. Samples help
+display paths and commands but cannot establish trust or eliminate uncertain
+branches. A warning suggests the variable name when unpipe can trace the
+assignment. A URL suggestion identifies a possible request, **not a safety
+recommendation**. Use `--resolve-value` first for URLs containing placeholders.
+
+### Network resolution and tracking risks
+
+**Leave URL resolution off for ClickFix prompts and unfamiliar installers.**
+Review local bytes first. Independently verify each endpoint before authorizing
+it. Never paste an approval flag supplied by the installer. This example sends
+a network request if the installer contains the matching assignment.
+
+```sh
+unpipe reference/install-scripts/claude-install.sh \
+  --resolve-url https://downloads.claude.ai/claude-code-releases/latest
+```
+
+1. Unpipe looks for a simple curl whose output flows into an assignment such
+   as `version=$(curl -fsSL "$base/latest")`. Helper functions can return the
+   same output. Filters, uploads, custom headers and file outputs are
+   ineligible. The analyzer can consider conditional or untaken branches.
+2. After each successful sample, unpipe checks the remaining approvals again.
+   A derived URL is eligible only if it exactly matches another explicitly
+   supplied URL. Flag order does not need to follow dependency order.
+   The example above never fetches the manifest or binary.
+3. Approvals require a canonical HTTPS domain on the default port. IP
+   literals, credentials, query strings, fragments and percent escapes are
+   rejected. The resolver selects one public IPv4 address, pins it for the
+   connection and checks TLS against the hostname. IPv6-only hosts are unsupported.
+4. Each lookup has an eight-second timeout. The client disables redirects,
+   retries and proxies and sends no script headers, credentials or cookies.
+   Only HTTP 200 with a single token up to 256 bytes including an optional
+   final LF or CRLF is accepted. Tokens start with an ASCII letter or digit
+   and can also contain periods, underscores, plus signs and hyphens.
+   JSON, multiline responses and shell code are unsupported.
+5. Failed or unmatched approvals leave symbolic values in place. Diagnostics
+   go to stderr. The resolver never caches responses. These flags apply to
+   one explicit review in standalone unpipe or the REPL. Automatic pipe
+   interception and `sheath analyze` never enable them. Supplying a URL
+   as the script source still downloads that script separately.
+
+A ClickFix script could capture a unique identifier from
+`https://evil.example/generate-id` and interpolate it into
+`https://evil.example/generate-payload?id=${UNIQUE_ID}`. The second URL has
+a forbidden query string. Even a path-based variant needs its own exact
+approval. **The first request alone can identify a victim** through the IP
+address, timing, DNS lookup or a personalized path, even if the response is
+rejected. A valid version string can encode an identifier. A server can also
+return different answers during review and installation.
+
+The resolver uses the reviewer's actual network regardless of `--os` and
+`--arch`. Public IP filtering cannot detect every internal route or prevent
+side effects at public endpoints. Keep resolution off where direct egress is
+inappropriate. See the [OWASP SSRF prevention guidance](https://cheatsheetseries.owasp.org/cheatsheets/Server_Side_Request_Forgery_Prevention_Cheat_Sheet.html)
+and [IANA special-purpose IPv4 registry](https://www.iana.org/assignments/iana-ipv4-special-registry/iana-ipv4-special-registry.xhtml).
 
 ### Inside Sheath
 

@@ -22,7 +22,9 @@ Warnings
   ! Analysis limit reached. Review remaining commands manually
   ! Nested substitutions exceed the analysis limit
   ! Runtime value from https://api.github.com/repos/pi-hole/FTL/releases/latest cannot be resolved statically
+    Offline: --resolve-value 'FTLlatesttag=<value>'
   ! Runtime value from ⟦checkSumFile⟧ cannot be resolved statically
+    Offline: --resolve-value 'remoteSha1=<value>'
   ! Analysis incomplete: value or provenance limit reached
 
 Script messages (untrusted)

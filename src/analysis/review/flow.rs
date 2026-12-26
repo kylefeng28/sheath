@@ -528,15 +528,15 @@ impl Walker<'_> {
                     indirect: false,
                 }) => match parameter {
                     Parameter::Named(n) => {
-                        self.scope
-                            .vars
-                            .get(n)
-                            .cloned()
-                            .unwrap_or_else(|| match n.as_str() {
-                                "HOME" => Value::literal("$HOME"),
-                                "PWD" => Value::literal(&self.scope.cwd),
-                                _ => Value::reference(n),
-                            })
+                        let mut value = self.scope.vars.get(n).cloned().unwrap_or_else(|| match n
+                            .as_str()
+                        {
+                            "HOME" => Value::literal("$HOME"),
+                            "PWD" => Value::literal(&self.scope.cwd),
+                            _ => Value::reference(n),
+                        });
+                        self.plan.override_value(n, &mut value);
+                        value
                     }
                     Parameter::Special(SpecialParameter::PositionalParameterCount) => {
                         Value::literal(self.scope.args.len().to_string())
@@ -616,6 +616,7 @@ impl Walker<'_> {
         let outer = self.assignment.replace(raw.to_owned());
         let mut value = self.word(rhs, ctx);
         self.assignment = outer;
+        self.plan.resolve_assignment(name, &mut value);
         if value.trace.numeric && rhs.contains("$'") {
             self.plan.decoded(raw, &value.text, ctx.conditional);
         }
@@ -1121,6 +1122,15 @@ impl Walker<'_> {
             }
         }
         if let Some(output) = self.apply(&result, &input, &text, ctx, critical) {
+            if ctx.capture
+                && !piped
+                && !redirected
+                && self.assignment.is_some()
+                && let Some(resolution) = &mut self.plan.resolution
+                && result.simple_capture(name, a, &symbolic)
+            {
+                resolution.eligible(&output.value);
+            }
             if result.op == analysis::Op::Script(analysis::Script::Inline)
                 && detectors::is_shell(name)
                 && result.children.is_empty()
