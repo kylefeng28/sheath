@@ -2,7 +2,7 @@
 
 **Goal** — Define a command's effects and security findings once. Given equivalent input facts, the REPL, `sheath analyze` and Unpipe should agree on what can change and why it matters. Only the REPL can authorize and execute a reviewed command.
 
-**Scope** — All five phases now have implementations in the existing Rust crate. The coverage below applies to modeled command forms. See [the shell guide](SHELL.md) for supported commands and policy configuration.
+**Scope** — Phases 1–5 established shared classification. Phases 6–9 cover remaining differences in evaluation, evidence and regression testing. The coverage below applies to modeled command forms. See [the shell guide](SHELL.md) for supported commands and policy configuration.
 
 ## Final architecture
 
@@ -136,6 +136,40 @@ Build one owned report containing ordered operations, their effects and children
 | `provenance` | Operations reference IDs in `provenance.records`. Inputs point backward to earlier records. Each record describes a value kind and transformation. The `possible` flag preserves branch uncertainty. The `unresolved` flag marks unavailable output even when a transformation is known. |
 | `inventory` | Unique path sets derived from effects and request counts by known host. Directory navigation and unresolved find matches are excluded from file counts. |
 | `severity`, `incomplete` | Highest observed severity and an explicit indication of unresolved operations, warnings or exceeded budgets. Opaque output can still have a known operation. A complete report never certifies safety. |
+
+## Phase 6 — Reconcile operations and executable identity
+
+Match a concrete pipeline stage to the symbolic command at its source location. A count or position alone cannot identify the right command. Retain distinct effects, children, findings and value origins. Prefer validated concrete operands for expansions. Suppress stale symbolic aliases and keep unmatched evidence with an explicit indication of uncertainty. Never add inferred permissions to the execution plan.
+
+1. Preserve the invoked name, lookup result, trust category and classification confidence in concrete JSON. A relative executable called `./cat` has no established relationship to the system utility. Missing bare tools still permit a name-based estimate.
+2. Share permission inference for `ldd`, `lsof`, locks and common shell utilities. Leave branch evaluation, traps and variable state in the walker. Keep unknown forms conservative.
+3. Normalize null-device redirects and wrapper children across consumers. Preserve the redirect in the approval path. Give temporary creations a symbolic identity without claiming an actual filename.
+
+**Exit criteria** — Compare direct, wrapped, redirected and local-lookalike invocations. A custom policy may change permissions but must preserve security evidence. No duplicate wrapper effect, unresolved path replacement or misattributed provenance should survive reconciliation.
+
+## Phase 7 — Share evidence and risk explanations
+
+Move security evidence into the owned report. Keep raw excerpts private to escaped text presentation. JSON should explain risk through safe categories and reasons without exposing source, payloads, credentials or sensitive environment values. Surface incomplete analysis and reasons when a review stops early.
+
+Both text previews should show the highest risk, standalone numeric reconstructions, shell payload evidence and critical alerts above and below the review. Preserve Sheath's permission list and Unpipe's script narrative. Keep the command-line syntax error contract explicit. Sheath rejects malformed command strings with status 2, while Unpipe can deliver a partial script review.
+
+**Exit criteria** — Test standalone escaped text, a harmless shell pipeline, hidden characters and truncation. A reviewer can identify why a report has its severity even when no individual file operation accounts for it. Colors and layout never affect JSON.
+
+## Phase 8 — Recover bounded data and trace sensitive transfers
+
+Follow the [ClickFix contract](CLICKFIX.md). Recover deterministic data from supported literal Base64, reverse-hex and compressed streams entirely in process. Bound input, cumulative output, expansion and nesting. Invalid, unavailable or oversized data stays unresolved, preserving the ordered chain and downstream findings. Never execute reconstructed data or retrieve a referenced resource.
+
+Connect known file reads and piped data to modeled curl and wget upload operands. Report possible transfer of sensitive inputs with a sanitized host. Keep credentials, headers and bodies out of evidence. A network request alone cannot establish a transfer of private data.
+
+**Exit criteria** — Use inert fixture bytes, synthetic private paths and reserved hosts. Check layered transforms, invalid and truncated streams, budget exhaustion, and positive and negative upload cases. Retain critical shell warnings when recovery fails.
+
+## Phase 9 — Differential regression gate
+
+Run both CLI binaries from isolated temporary directories with identical source as data. Compare structured operations recursively, including capability targets, certainty, redirects, findings, risk, uncertainty, inventory and provenance. Normalize only documented representations such as home and working-directory prefixes. Test stable text evidence separately.
+
+Keep explicit cases for expected differences in real glob expansion, environment lookup, executable resolution, policy overlays, sensitive-value redaction and input errors. Include compound syntax that selects the same symbolic evaluator. Never feed fixture text to a shell or a network client.
+
+**Exit criteria** — The differential tests run with the normal Cargo suite. Unexpected differences fail with the input and differing facts. Check the JSON fixture, execution sentinels, formatting and Clippy before release.
 
 ## Security invariants
 
